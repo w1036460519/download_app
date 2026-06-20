@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+
+import 'components/animations.dart';
 import 'download_manager.dart';
 import 'download_task.dart';
 import 'engine/magnet/magnet_task_handler.dart';
@@ -12,7 +14,6 @@ import 'log_manager.dart';
 import 'settings_page.dart';
 import 'task_manager.dart';
 import 'task_status.dart';
-import 'components/animations.dart';
 import 'utils/responsive_layout.dart';
 
 /// 筛选类型
@@ -289,7 +290,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.file_open_outlined),
+              leading: const Icon(CupertinoIcons.doc_text),
               title: const Text('选择 Torrent 文件'),
               onTap: () {
                 Navigator.pop(context);
@@ -297,7 +298,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.link),
+              leading: const Icon(CupertinoIcons.link),
               title: const Text('输入 Magnet 链接'),
               onTap: () {
                 Navigator.pop(context);
@@ -305,7 +306,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.close),
+              leading: const Icon(CupertinoIcons.xmark),
               title: const Text('取消'),
               onTap: () => Navigator.pop(context),
             ),
@@ -566,113 +567,150 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         switch (screenType) {
           case ScreenType.mobile:
             return _buildMobileLayout(context);
-          case ScreenType.tablet:
-            return _buildTabletLayout(context);
           case ScreenType.desktop:
-            return _buildDesktopLayout(context);
+            return _buildSidebarLayout(context);
         }
       },
     );
   }
 
-  /// 桌面端布局：宽侧边栏 + 主内容 + 可选详情面板
-  Widget _buildDesktopLayout(BuildContext context) {
+  /// 有侧边栏布局（>= 600px）：侧边栏 + 主内容
+  Widget _buildSidebarLayout(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
-        child: Row(
-          children: [
-            SizedBox(width: 280, child: _buildSidebar(context)),
-            const VerticalDivider(width: 1, thickness: 1),
-            Expanded(
-              flex: 2,
-              child: _currentView == _ViewType.settings
-                  ? const SettingsBody()
-                  : _buildMainContent(context),
-            ),
-          ],
-        ),
+      body: Row(
+        children: [
+          SizedBox(width: 260, child: _buildSidebar(context)),
+          const VerticalDivider(width: 1, thickness: 1),
+          Expanded(
+            child: _currentView == _ViewType.settings
+                ? _buildDesktopSettingsArea()
+                : _buildMainContent(context),
+          ),
+        ],
       ),
-      floatingActionButton: _currentView == _ViewType.tasks
-          ? SpringScale(
-              onTap: _showAddTaskSheet,
-              child: FloatingActionButton(
-                onPressed: _showAddTaskSheet,
-                child: const Icon(Icons.add),
-              ),
-            )
-          : null,
+      floatingActionButton: null,
     );
   }
 
-  /// 平板端布局：窄侧边栏 + 主内容
-  Widget _buildTabletLayout(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Row(
-          children: [
-            SizedBox(width: 220, child: _buildSidebar(context)),
-            const VerticalDivider(width: 1, thickness: 1),
-            Expanded(
-              child: _currentView == _ViewType.settings
-                  ? const SettingsBody()
-                  : _buildMainContent(context),
-            ),
-          ],
-        ),
-      ),
-      floatingActionButton: _currentView == _ViewType.tasks
-          ? SpringScale(
-              onTap: _showAddTaskSheet,
-              child: FloatingActionButton(
-                onPressed: _showAddTaskSheet,
-                child: const Icon(Icons.add),
-              ),
-            )
-          : null,
-    );
+  /// 桌面端设置区域（无需预留顶部，由左侧栏统一处理）
+  Widget _buildDesktopSettingsArea() {
+    return const SettingsBody();
   }
 
-  /// 移动端布局：底部 NavigationBar + 主内容
+  /// 移动端布局：顶部操作栏 + 主内容
   Widget _buildMobileLayout(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isSettings = _currentView == _ViewType.settings;
     return Scaffold(
       body: SafeArea(
         child: Column(
           children: [
+            // macOS 隐藏标题栏时，移动端无侧边栏，需手动预留交通灯区域
+            if (Platform.isMacOS) const SizedBox(height: 28),
+            // 顶部操作栏
+            if (isSettings)
+              // 设置页：返回按鈕 + 居中标题
+              SizedBox(
+                height: 44,
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 100,
+                      child: TextButton.icon(
+                        onPressed: () =>
+                            setState(() => _currentView = _ViewType.tasks),
+                        icon: const Icon(Icons.arrow_back_ios, size: 16),
+                        label: const Text('下载'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: colorScheme.primary,
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Center(
+                        child: Text(
+                          '设置',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                            color: colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 100),
+                  ],
+                ),
+              )
+            else
+              const SizedBox.shrink(),
             Expanded(
-              child: _currentView == _ViewType.settings
+              child: isSettings
                   ? const SettingsBody()
                   : _buildMainContent(context),
             ),
-            if (_isBatchMode) _buildBatchDeleteBar(),
+            // 底部筛选栏（仅下载页展示）
+            if (!isSettings) _buildMobileBottomFilter(context),
           ],
         ),
       ),
-      bottomNavigationBar: _isBatchMode
-          ? null
-          : NavigationBar(
-              selectedIndex: _FilterType.values.indexOf(_filterType),
-              onDestinationSelected: (index) {
-                setState(() {
-                  _filterType = _FilterType.values[index];
-                  _currentView = _ViewType.tasks;
-                });
-              },
-              destinations: _FilterType.values.map((type) {
-                return NavigationDestination(
-                  icon: Icon(_filterIcon(type)),
-                  label: _filterLabel(type),
-                );
-              }).toList(),
-            ),
-      floatingActionButton: _currentView == _ViewType.tasks && !_isBatchMode
-          ? SpringScale(
-              onTap: _showAddTaskSheet,
-              child: FloatingActionButton(
-                onPressed: _showAddTaskSheet,
-                child: const Icon(Icons.add),
+      floatingActionButton: null,
+    );
+  }
+
+  /// 移动端底部筛选栏：SegmentedButton 居中，下载中 Tab 附带速度信息
+  Widget _buildMobileBottomFilter(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final speedStr = _formatSpeed(_totalDownloadRate);
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: colorScheme.outlineVariant, width: 0.5),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+      child: Row(
+        children: [
+          // SegmentedButton 居中
+          Expanded(
+            child: Center(
+              child: SegmentedButton<_FilterType>(
+                segments: _FilterType.values.map((type) {
+                  final isDownloading = type == _FilterType.downloading;
+                  final label = isDownloading && _totalDownloadRate > 0
+                      ? '下载中 $speedStr'
+                      : _filterLabel(type);
+                  return ButtonSegment<_FilterType>(
+                    value: type,
+                    label: Text(label),
+                  );
+                }).toList(),
+                selected: {_filterType},
+                onSelectionChanged: (val) => setState(() {
+                  _filterType = val.first;
+                }),
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
               ),
-            )
-          : null,
+            ),
+          ),
+          // 设置图标
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            color: colorScheme.onSurface,
+            iconSize: 22,
+            padding: const EdgeInsets.all(6),
+            constraints: const BoxConstraints(),
+            onPressed: () => setState(() => _currentView = _ViewType.settings),
+          ),
+        ],
+      ),
     );
   }
 
@@ -683,6 +721,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       width: 260,
       child: Column(
         children: [
+          // macOS 隐藏标题栏时为交通灯按钒区域预留安全距离
+          if (Platform.isMacOS) const SizedBox(height: 28),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -726,17 +766,21 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
           InkWell(
             onTap: () => setState(() => _currentView = _ViewType.settings),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              color: _currentView == _ViewType.settings
-                  ? colorScheme.primaryContainer
-                  : null,
+              margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: _currentView == _ViewType.settings
+                    ? colorScheme.primary
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+              ),
               child: Row(
                 children: [
                   Icon(
                     Icons.settings_outlined,
                     size: 20,
                     color: _currentView == _ViewType.settings
-                        ? colorScheme.primary
+                        ? Colors.white
                         : null,
                   ),
                   const SizedBox(width: 12),
@@ -744,8 +788,11 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                     '设置',
                     style: TextStyle(
                       fontSize: 16,
+                      fontWeight: _currentView == _ViewType.settings
+                          ? FontWeight.w600
+                          : null,
                       color: _currentView == _ViewType.settings
-                          ? colorScheme.primary
+                          ? Colors.white
                           : null,
                     ),
                   ),
@@ -763,6 +810,9 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     final isSelected = _filterType == type;
     final count = _countByStatus(type);
     final colorScheme = Theme.of(context).colorScheme;
+    // 选中：蓝色背景 + 白色内容；未选中：透明背景 + 默认色
+    final bgColor = isSelected ? colorScheme.primary : Colors.transparent;
+    final fgColor = isSelected ? Colors.white : null;
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: () => setState(() {
@@ -772,23 +822,28 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: isSelected ? colorScheme.secondaryContainer : null,
+          color: bgColor,
           borderRadius: BorderRadius.circular(8),
         ),
         child: Row(
           children: [
-            Icon(
-              _filterIcon(type),
-              color: isSelected ? colorScheme.secondary : null,
-              size: 20,
-            ),
+            Icon(_filterIcon(type), color: fgColor, size: 20),
             const SizedBox(width: 12),
-            Expanded(child: Text(_filterLabel(type))),
+            Expanded(
+              child: Text(
+                _filterLabel(type),
+                style: TextStyle(
+                  color: fgColor,
+                  fontWeight: isSelected ? FontWeight.w600 : null,
+                ),
+              ),
+            ),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
+                // 选中时角标用半透明白色，未选中用系统分割线色
                 color: isSelected
-                    ? colorScheme.secondary
+                    ? Colors.white.withOpacity(0.25)
                     : colorScheme.surfaceContainerHighest,
                 borderRadius: BorderRadius.circular(10),
               ),
@@ -797,8 +852,9 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                 style: TextStyle(
                   fontSize: 11,
                   color: isSelected
-                      ? colorScheme.onSecondary
+                      ? Colors.white
                       : colorScheme.onSurfaceVariant,
+                  fontWeight: isSelected ? FontWeight.w600 : null,
                 ),
               ),
             ),
@@ -845,23 +901,169 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   Widget _buildMainContent(BuildContext context) {
     final tasks = _filteredTasks;
     final colorScheme = Theme.of(context).colorScheme;
+    final hasSidebar = ResponsiveValue.hasSidebar(context);
+    final downloadingCount = _taskManager.tasks
+        .where((t) => t.isDownloading)
+        .length;
+    final totalCount = _taskManager.tasks.length;
+    final selectedCount = _selectedTaskIds.length;
+
+    // 统一按钮尺寸（框面端大尺寸）
+    const btnH = 34.0;
+    const btnFontSize = 14.0;
+    const btnRadius = 8.0;
+    const btnPadH = 12.0;
+
+    final btnStyle = OutlinedButton.styleFrom(
+      minimumSize: const Size(0, btnH),
+      padding: const EdgeInsets.symmetric(horizontal: btnPadH),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      side: BorderSide(color: colorScheme.outlineVariant),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(btnRadius),
+      ),
+      textStyle: const TextStyle(fontSize: btnFontSize),
+    );
+
+    // 选择/取消按钮
+    final selectBtn = OutlinedButton(
+      onPressed: () {
+        setState(() {
+          _isBatchMode = !_isBatchMode;
+          if (!_isBatchMode) _selectedTaskIds.clear();
+        });
+      },
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, btnH),
+        padding: const EdgeInsets.symmetric(horizontal: btnPadH),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        foregroundColor: _isBatchMode
+            ? colorScheme.error
+            : colorScheme.onSurface,
+        side: BorderSide(
+          color: _isBatchMode ? colorScheme.error : colorScheme.outlineVariant,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(btnRadius),
+        ),
+        textStyle: const TextStyle(fontSize: btnFontSize),
+      ),
+      child: Text(_isBatchMode ? '取消' : '选择'),
+    );
+
+    // 删除按钮
+    final deleteBtn = OutlinedButton(
+      onPressed: selectedCount > 0 ? _showBatchDeleteDialog : null,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, btnH),
+        padding: const EdgeInsets.symmetric(horizontal: btnPadH),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        foregroundColor: selectedCount > 0
+            ? colorScheme.error
+            : colorScheme.outline,
+        side: BorderSide(
+          color: selectedCount > 0
+              ? colorScheme.error
+              : colorScheme.outlineVariant,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(btnRadius),
+        ),
+        textStyle: const TextStyle(fontSize: btnFontSize),
+      ),
+      child: Text('删除($selectedCount)'),
+    );
+
     return Column(
       children: [
+        // 标题行（仅桌面端展示）
+        if (hasSidebar)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Row(
+              children: [
+                Text(
+                  _filterLabel(_filterType),
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '共 ${tasks.length} 个任务',
+                  style: TextStyle(fontSize: 13, color: colorScheme.outline),
+                ),
+              ],
+            ),
+          ),
+        // 操作按钮行（始终展示，Wrap 自适应防溢出）
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          padding: EdgeInsets.fromLTRB(
+            hasSidebar ? 16 : 12,
+            hasSidebar ? 0 : 8,
+            12,
+            hasSidebar ? 8 : 6,
+          ),
           child: Row(
             children: [
-              Text(
-                _filterLabel(_filterType),
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
+              // 左侧按钮组：Wrap 实现自动换行
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    selectBtn,
+                    if (_isBatchMode) ...[
+                      deleteBtn,
+                    ] else ...[
+                      // 全部开始
+                      OutlinedButton(
+                        onPressed: downloadingCount < totalCount
+                            ? () async {
+                                for (final t in _taskManager.tasks) {
+                                  if (t.isPaused)
+                                    await _downloadManager.resumeTask(t);
+                                }
+                              }
+                            : null,
+                        style: btnStyle,
+                        child: const Text('全部开始'),
+                      ),
+                      // 全部暂停
+                      OutlinedButton(
+                        onPressed: downloadingCount > 0
+                            ? () async {
+                                for (final t in _taskManager.tasks) {
+                                  if (t.isDownloading)
+                                    await _downloadManager.pauseTask(t);
+                                }
+                              }
+                            : null,
+                        style: btnStyle,
+                        child: const Text('全部暂停'),
+                      ),
+                      // 桌面端展示删除按钮（移动端隐藏）
+                      if (hasSidebar) deleteBtn,
+                    ],
+                  ],
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                '共 ${tasks.length} 个任务',
-                style: TextStyle(fontSize: 13, color: colorScheme.outline),
+              // 新建任务（右靠齐，不参与 Wrap）
+              FilledButton.icon(
+                onPressed: _showAddTaskSheet,
+                icon: const Icon(CupertinoIcons.add, size: 15),
+                label: const Text('新建任务'),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 0,
+                  ),
+                  minimumSize: const Size(0, btnH),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  textStyle: const TextStyle(fontSize: btnFontSize),
+                ),
               ),
             ],
           ),
@@ -874,7 +1076,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                     children: [
                       BounceIn(
                         child: Icon(
-                          Icons.cloud_download_outlined,
+                          CupertinoIcons.cloud_download,
                           size: 64,
                           color: colorScheme.outlineVariant,
                         ),
@@ -950,10 +1152,10 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                   isActive: isDownloading,
                   child: Icon(
                     isFinished
-                        ? Icons.check
+                        ? CupertinoIcons.checkmark
                         : isPaused
-                        ? Icons.pause
-                        : Icons.cloud_download_outlined,
+                        ? CupertinoIcons.pause
+                        : CupertinoIcons.cloud_download,
                     color: isFinished
                         ? colorScheme.primary
                         : isPaused
@@ -1022,7 +1224,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                       SpringScale(
                         onTap: () => _togglePause(task),
                         child: Icon(
-                          isPaused ? Icons.play_arrow : Icons.pause,
+                          isPaused ? CupertinoIcons.play : CupertinoIcons.pause,
                           color: colorScheme.primary,
                           size: 22,
                         ),
@@ -1031,7 +1233,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                     SpringScale(
                       onTap: () => _showDeleteDialog(task),
                       child: Icon(
-                        Icons.delete_outline,
+                        CupertinoIcons.delete,
                         color: colorScheme.error,
                         size: 22,
                       ),
@@ -1089,7 +1291,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                Icons.delete_outline,
+                CupertinoIcons.delete,
                 color: _selectedTaskIds.isEmpty
                     ? colorScheme.outline
                     : colorScheme.error,
@@ -1110,7 +1312,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                Icons.pause,
+                CupertinoIcons.pause,
                 color: hasDownloading
                     ? colorScheme.primary
                     : colorScheme.outline,
@@ -1131,7 +1333,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                Icons.play_arrow,
+                CupertinoIcons.play,
                 color: hasPaused ? colorScheme.primary : colorScheme.outline,
                 size: 22,
               ),
@@ -1147,13 +1349,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   static IconData _filterIcon(_FilterType type) {
     switch (type) {
       case _FilterType.all:
-        return Icons.list;
+        return CupertinoIcons.list_bullet;
       case _FilterType.downloading:
-        return Icons.cloud_download_outlined;
+        return CupertinoIcons.cloud_download;
       case _FilterType.paused:
-        return Icons.pause;
+        return CupertinoIcons.pause;
       case _FilterType.completed:
-        return Icons.check_circle_outline;
+        return CupertinoIcons.checkmark_circle;
     }
   }
 

@@ -1,18 +1,20 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'components/animations.dart';
+import 'components/number_stepper.dart';
 import 'components/picker_page.dart';
 import 'settings_manager.dart';
 
 /// 设置内容体（可嵌入任意容器）
 ///
 /// 包含外观、下载、代理三个设置分组。
-/// 使用 Material Card + ListTile 构建。
+/// 统一使用 Padding + Row 布局，标签左对齐，控件右对齐。
 class SettingsBody extends StatefulWidget {
   const SettingsBody({super.key});
 
@@ -27,7 +29,6 @@ class _SettingsBodyState extends State<SettingsBody> {
   late TextEditingController _proxyPortController;
   late TextEditingController _proxyUsernameController;
   late TextEditingController _proxyPasswordController;
-  late TextEditingController _concurrentController;
 
   // 桌面端下载路径显示
   String _desktopDownloadPathDisplay = '';
@@ -50,9 +51,6 @@ class _SettingsBodyState extends State<SettingsBody> {
     _proxyPasswordController = TextEditingController(
       text: _settings.proxyPassword,
     );
-    _concurrentController = TextEditingController(
-      text: '${_settings.maxConcurrentDownloads}',
-    );
   }
 
   /// 加载桌面端下载路径显示文本
@@ -72,7 +70,6 @@ class _SettingsBodyState extends State<SettingsBody> {
     _proxyPortController.dispose();
     _proxyUsernameController.dispose();
     _proxyPasswordController.dispose();
-    _concurrentController.dispose();
     super.dispose();
   }
 
@@ -139,46 +136,33 @@ class _SettingsBodyState extends State<SettingsBody> {
     return _SectionCard(
       title: '外观',
       children: [
-        ListTile(title: const Text('主题风格'), trailing: _buildThemeTrailing()),
+        SizedBox(
+          height: 44,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                const Text('主题风格'),
+                const Spacer(),
+                _buildThemeTrailing(),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
 
   Widget _buildThemeTrailing() {
-    final isDesktop = _settings.isDesktop;
-    if (isDesktop) {
-      return SegmentedButton<AppThemeMode>(
-        segments: const [
-          ButtonSegment(value: AppThemeMode.system, label: Text('系统')),
-          ButtonSegment(value: AppThemeMode.light, label: Text('浅色')),
-          ButtonSegment(value: AppThemeMode.dark, label: Text('深色')),
-        ],
-        selected: {_settings.themeMode},
-        onSelectionChanged: (s) =>
-            setState(() => _settings.themeMode = s.first),
-        showSelectedIcon: false,
-      );
-    }
-    return InkWell(
-      borderRadius: BorderRadius.circular(4),
-      onTap: () => _navigateToPicker<AppThemeMode>(
-        title: '主题风格',
-        items: AppThemeMode.values,
-        value: _settings.themeMode,
-        labelBuilder: _themeModeLabel,
-        onSelected: (mode) => setState(() => _settings.themeMode = mode),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_themeModeLabel(_settings.themeMode)),
-            const SizedBox(width: 4),
-            const Icon(Icons.chevron_right, size: 18),
-          ],
-        ),
-      ),
+    return SegmentedButton<AppThemeMode>(
+      segments: const [
+        ButtonSegment(value: AppThemeMode.system, label: Text('系统')),
+        ButtonSegment(value: AppThemeMode.light, label: Text('浅色')),
+        ButtonSegment(value: AppThemeMode.dark, label: Text('深色')),
+      ],
+      selected: {_settings.themeMode},
+      onSelectionChanged: (s) => setState(() => _settings.themeMode = s.first),
+      showSelectedIcon: false,
     );
   }
 
@@ -186,79 +170,103 @@ class _SettingsBodyState extends State<SettingsBody> {
 
   Widget _buildDownloadSection() {
     final children = <Widget>[
-      ListTile(
-        dense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-        title: const Text('同时下载数'),
-        trailing: SizedBox(
-          width: 60,
-          child: TextField(
-            controller: _concurrentController,
-            keyboardType: const TextInputType.numberWithOptions(),
-            inputFormatters: [
-              FilteringTextInputFormatter.digitsOnly,
-              _ConcurrentDownloadsFormatter(),
+      // 同时下载数步进器行
+      SizedBox(
+        height: 44,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              const Text('同时下载数'),
+              const Spacer(),
+              NumberStepper(
+                value: _settings.maxConcurrentDownloads,
+                min: 1,
+                max: 10,
+                onChanged: (v) =>
+                    setState(() => _settings.maxConcurrentDownloads = v),
+              ),
             ],
-            textAlign: TextAlign.right,
-            decoration: const InputDecoration(
-              isDense: true,
-              border: InputBorder.none,
-              contentPadding: EdgeInsets.zero,
-            ),
-            onChanged: (value) {
-              final n = int.tryParse(value);
-              if (n != null && n >= 1 && n <= 10) {
-                _settings.maxConcurrentDownloads = n;
-              }
-            },
           ),
         ),
       ),
     ];
 
     if (_settings.isMobile) {
-      children.add(
-        SwitchListTile(
-          title: const Text('移动网络下载'),
-          value: _settings.mobileNetworkEnabled ?? false,
-          onChanged: (value) => setState(() {
-            _settings.mobileNetworkEnabled = value;
-          }),
+      children.addAll([
+        const Divider(height: 1, thickness: 0.5),
+        // 移动网络下载开关行
+        SizedBox(
+          height: 44,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                const Text('移动网络下载'),
+                const Spacer(),
+                Transform.scale(
+                  scale: 0.7,
+                  child: Switch(
+                    value: _settings.mobileNetworkEnabled ?? false,
+                    onChanged: (v) =>
+                        setState(() => _settings.mobileNetworkEnabled = v),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-      );
-      children.add(_buildMobileDownloadPathTile());
+        const Divider(height: 1, thickness: 0.5),
+        // 下载位置选择行
+        SizedBox(height: 44, child: _buildMobileDownloadPathRow()),
+      ]);
     }
 
     if (_settings.isDesktop) {
-      children.add(_buildDesktopDownloadPathTile());
+      children.addAll([
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: Divider(height: 1, thickness: 0.5),
+        ),
+        // 下载路径选择行
+        SizedBox(height: 44, child: _buildDesktopDownloadPathRow()),
+      ]);
     }
 
     return _SectionCard(title: '下载设置', children: children);
   }
 
-  Widget _buildMobileDownloadPathTile() {
-    return ListTile(
-      title: const Text('下载位置'),
-      trailing: InkWell(
-        borderRadius: BorderRadius.circular(4),
-        onTap: () => _navigateToPicker<MobileDownloadLocation>(
-          title: '下载位置',
-          items: MobileDownloadLocation.values,
-          value: _settings.mobileDownloadLocation,
-          labelBuilder: (loc) => loc.label,
-          onSelected: (loc) => _onMobileDownloadLocationChanged(loc),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(_settings.mobileDownloadLocation.label),
-              const SizedBox(width: 4),
-              const Icon(Icons.chevron_right, size: 18),
-            ],
+  Widget _buildMobileDownloadPathRow() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          const Text('下载位置'),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _navigateToPicker<MobileDownloadLocation>(
+                title: '下载位置',
+                items: MobileDownloadLocation.values,
+                value: _settings.mobileDownloadLocation,
+                labelBuilder: (loc) => loc.label,
+                onSelected: (loc) => _onMobileDownloadLocationChanged(loc),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  Text(_settings.mobileDownloadLocation.label),
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.chevron_right,
+                    size: 18,
+                    color: CupertinoColors.placeholderText.resolveFrom(context),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -293,38 +301,44 @@ class _SettingsBodyState extends State<SettingsBody> {
     await _loadDownloadPathDisplay();
   }
 
-  Widget _buildDesktopDownloadPathTile() {
+  Widget _buildDesktopDownloadPathRow() {
     final displayPath = _desktopDownloadPathDisplay;
     final valueText = displayPath.isNotEmpty
         ? displayPath
         : _settings.effectiveDownloadPath;
 
-    return ListTile(
-      title: const Text('下载路径'),
-      trailing: InkWell(
-        borderRadius: BorderRadius.circular(4),
-        onTap: _pickDesktopFolder,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 260),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    valueText,
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          const Text('下载路径'),
+          const SizedBox(width: 16),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _pickDesktopFolder,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  Flexible(
+                    child: Text(
+                      valueText,
+                      textAlign: TextAlign.right,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 4),
-                const Icon(Icons.chevron_right, size: 18),
-              ],
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.chevron_right,
+                    size: 18,
+                    color: CupertinoColors.placeholderText.resolveFrom(context),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -344,136 +358,183 @@ class _SettingsBodyState extends State<SettingsBody> {
 
   Widget _buildProxySection() {
     final rows = <Widget>[
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: Row(
-          children: [
-            const Text("代理"),
-            const Spacer(),
-            Transform.scale(
-              scale: 0.7,
-              child: Switch(
-                value: _settings.proxyEnabled,
-                onChanged: (v) => setState(() => _settings.proxyEnabled = v),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ];
-
-    if (_settings.proxyEnabled) {
-      rows.addAll([
-        Padding(
+      // 代理开关行 + 全宽分割线
+      SizedBox(
+        height: 44,
+        child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             children: [
-              const Text('服务器'),
-              const SizedBox(width: 16),
-              Expanded(
-                child: TextField(
-                  decoration: InputDecoration(
-                    hintText: '代理服务器地址',
-                    isDense: true,
-                    border: InputBorder.none,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                  textAlign: TextAlign.right,
-                  onChanged: (value) => _settings.proxyHost = value,
+              const Text('代理'),
+              const Spacer(),
+              Transform.scale(
+                scale: 0.7,
+                child: Switch(
+                  value: _settings.proxyEnabled,
+                  onChanged: (v) => setState(() => _settings.proxyEnabled = v),
                 ),
               ),
             ],
           ),
         ),
-        ListTile(
-          dense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-          title: const Text('端口'),
-          trailing: SizedBox(
-            width: 80,
-            child: TextField(
-              controller: _proxyPortController,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                hintText: '1-65535',
-                isDense: true,
-                border: InputBorder.none,
-                contentPadding: EdgeInsets.zero,
-              ),
-              textAlign: TextAlign.right,
-              onChanged: (value) {
-                final port = int.tryParse(value) ?? 0;
-                _settings.proxyPort = port.clamp(0, 65535);
-              },
+      ),
+      const Divider(height: 1, thickness: 0.5),
+    ];
+
+    if (_settings.proxyEnabled) {
+      rows.addAll([
+        // 服务器输入行 + 缩进分割线
+        SizedBox(
+          height: 44,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                const Text('服务器'),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: TextField(
+                    controller: _proxyHostController,
+                    decoration: const InputDecoration(
+                      hintText: '代理服务器地址',
+                      isDense: true,
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                    textAlign: TextAlign.right,
+                    onChanged: (value) => _settings.proxyHost = value,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-        SwitchListTile(
-          title: const Text('认证'),
-          value: _settings.proxyAuthEnabled,
-          onChanged: (v) => setState(() => _settings.proxyAuthEnabled = v),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: Divider(height: 1, thickness: 0.5),
         ),
+        // 端口输入行 + 缩进分割线
+        SizedBox(
+          height: 44,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                const Text('端口'),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: TextField(
+                    controller: _proxyPortController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      hintText: '1-65535',
+                      isDense: true,
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                    textAlign: TextAlign.right,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (value) {
+                      final port = int.tryParse(value) ?? 0;
+                      _settings.proxyPort = port.clamp(0, 65535);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: Divider(height: 1, thickness: 0.5),
+        ),
+        // 认证开关行 + 全宽分割线
+        SizedBox(
+          height: 44,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                const Text('认证'),
+                const Spacer(),
+                Transform.scale(
+                  scale: 0.7,
+                  child: Switch(
+                    value: _settings.proxyAuthEnabled,
+                    onChanged: (v) =>
+                        setState(() => _settings.proxyAuthEnabled = v),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const Divider(height: 1, thickness: 0.5),
       ]);
 
       if (_settings.proxyAuthEnabled) {
         rows.addAll([
-          ListTile(
-            dense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-            title: const Text('用户名'),
-            trailing: SizedBox(
-              width: 160,
-              child: TextField(
-                controller: _proxyUsernameController,
-                decoration: const InputDecoration(
-                  hintText: '代理认证用户名',
-                  isDense: true,
-                  border: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
-                ),
-                textAlign: TextAlign.right,
-                onChanged: (value) => _settings.proxyUsername = value,
+          // 用户名输入行 + 缩进分割线
+          SizedBox(
+            height: 44,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  const Text('用户名'),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: TextField(
+                      controller: _proxyUsernameController,
+                      decoration: const InputDecoration(
+                        hintText: '代理认证用户名',
+                        isDense: true,
+                        border: InputBorder.none,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                      textAlign: TextAlign.right,
+                      onChanged: (value) => _settings.proxyUsername = value,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-          ListTile(
-            dense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-            title: const Text('密码'),
-            trailing: SizedBox(
-              width: 160,
-              child: TextField(
-                controller: _proxyPasswordController,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  hintText: '代理认证密码',
-                  isDense: true,
-                  border: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
-                ),
-                textAlign: TextAlign.right,
-                onChanged: (value) => _settings.proxyPassword = value,
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Divider(height: 1, thickness: 0.5),
+          ),
+          // 密码输入行（最后一行，无分割线）
+          SizedBox(
+            height: 44,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  const Text('密码'),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: TextField(
+                      controller: _proxyPasswordController,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        hintText: '代理认证密码',
+                        isDense: true,
+                        border: InputBorder.none,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                      textAlign: TextAlign.right,
+                      onChanged: (value) => _settings.proxyPassword = value,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
         ]);
       }
-
-      rows.add(
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Text(
-            '你的凭证可能以不加密方式发送',
-            style: TextStyle(
-              fontSize: 12,
-              color: Theme.of(context).colorScheme.outline,
-            ),
-          ),
-        ),
-      );
     }
-
-    return _SectionCard(title: '代理', children: rows);
+    return _SectionCard(title: '代理设置', children: rows);
   }
 }
 
@@ -509,20 +570,6 @@ class _SectionCard extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-/// 限制输入值为 1-10
-class _ConcurrentDownloadsFormatter extends TextInputFormatter {
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    if (newValue.text.isEmpty) return newValue;
-    final n = int.tryParse(newValue.text);
-    if (n == null || n < 1 || n > 10) return oldValue;
-    return newValue;
   }
 }
 
