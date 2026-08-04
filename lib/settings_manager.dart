@@ -1,8 +1,11 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'utils/nickname_util.dart';
 
 /// 主题模式
 ///
@@ -30,35 +33,6 @@ enum AppThemeMode {
     return AppThemeMode.values.firstWhere(
       (e) => e.name == value,
       orElse: () => AppThemeMode.system,
-    );
-  }
-}
-
-/// 移动端下载位置
-///
-/// | 值 | 枚举      | 说明             |
-/// |----|-----------|------------------|
-/// | 0  | documents | 应用文档目录   |
-/// | 1  | downloads | 系统下载目录   |
-enum MobileDownloadLocation {
-  /// 应用文档目录（getApplicationDocumentsDirectory，无需额外权限）
-  documents(0, '默认位置'),
-
-  /// 系统下载目录（getDownloadsDirectory，Android 需要存储权限）
-  downloads(1, '下载目录');
-
-  final int value;
-  final String description;
-  const MobileDownloadLocation(this.value, this.description);
-
-  /// 显示名称
-  String get label => description;
-
-  /// 从字符串解析
-  static MobileDownloadLocation fromString(String value) {
-    return MobileDownloadLocation.values.firstWhere(
-      (e) => e.name == value,
-      orElse: () => MobileDownloadLocation.documents,
     );
   }
 }
@@ -94,7 +68,7 @@ class SettingsManager extends ChangeNotifier {
   static const String _keyProxyUsername = 'proxy_username';
   static const String _keyProxyPassword = 'proxy_password';
   static const String _keyThemeMode = 'theme_mode';
-  static const String _keyMobileDownloadLocation = 'mobile_download_location';
+  static const String _keyNickname = 'nickname';
 
   // ========== 配置项 ==========
 
@@ -193,6 +167,16 @@ class SettingsManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 用户昵称（首次启动随机生成动物昵称并持久化，此后保持不变）
+  String _nickname = '';
+  String get nickname => _nickname;
+  set nickname(String value) {
+    if (_nickname == value) return;
+    _nickname = value;
+    _prefs?.setString(_keyNickname, value);
+    notifyListeners();
+  }
+
   /// 主题模式
   AppThemeMode _themeMode = AppThemeMode.system;
   AppThemeMode get themeMode => _themeMode;
@@ -200,17 +184,6 @@ class SettingsManager extends ChangeNotifier {
     if (_themeMode == value) return;
     _themeMode = value;
     _prefs?.setString(_keyThemeMode, value.name);
-    notifyListeners();
-  }
-
-  /// 移动端下载位置（默认 documents）
-  MobileDownloadLocation _mobileDownloadLocation =
-      MobileDownloadLocation.documents;
-  MobileDownloadLocation get mobileDownloadLocation => _mobileDownloadLocation;
-  set mobileDownloadLocation(MobileDownloadLocation value) {
-    if (_mobileDownloadLocation == value) return;
-    _mobileDownloadLocation = value;
-    _prefs?.setString(_keyMobileDownloadLocation, value.name);
     notifyListeners();
   }
 
@@ -232,52 +205,119 @@ class SettingsManager extends ChangeNotifier {
     _themeMode = AppThemeMode.fromString(
       _prefs?.getString(_keyThemeMode) ?? 'system',
     );
-    _mobileDownloadLocation = MobileDownloadLocation.fromString(
-      _prefs?.getString(_keyMobileDownloadLocation) ?? 'documents',
-    );
+
+    // 昵称为空视为首次启动，随机生成动物昵称并持久化
+    _nickname = _prefs?.getString(_keyNickname) ?? '';
+    if (_nickname.isEmpty) {
+      _nickname = generateAnimalNickname();
+      _prefs?.setString(_keyNickname, _nickname);
+    }
   }
 
   // ========== 计算属性 ==========
 
-  /// 解析下载路径：配置值优先，否则返回平台默认路径
+  /// UI 展示用：用户配置路径优先，无配置时返回空字符串。
+  ///
+  /// 系统默认路径由 [resolveDownloadPath] 异步解析，同步 getter 无法直接返回。
+  /// 调用方如需展示默认路径，应异步调用 [resolveDownloadPath] 并在初始化流程中刷新。
   String get effectiveDownloadPath {
-    if (_downloadPath.isNotEmpty) return _downloadPath;
-
-    if (kIsWeb) return '';
-
-    if (Platform.isMacOS || Platform.isLinux) {
-      return '${Platform.environment['HOME']}/Downloads';
-    }
-    if (Platform.isWindows) {
-      final userProfile = Platform.environment['USERPROFILE'] ?? '';
-      return '$userProfile\\Downloads';
-    }
-    if (Platform.isAndroid || Platform.isIOS) {
-      return ''; // 移动端由 mobileDownloadLocation 决定，见 getMobileDownloadPath
-    }
-    return '';
+    return _downloadPath;
   }
 
-  /// 获取移动端下载路径（异步，需要调用 path_provider）
-  ///
-  /// 根据 [mobileDownloadLocation] 返回对应目录：
-  /// - [MobileDownloadLocation.documents] → getApplicationDocumentsDirectory
-  /// - [MobileDownloadLocation.downloads] → getDownloadsDirectory
-  Future<String?> getMobileDownloadPath() async {
-    switch (_mobileDownloadLocation) {
-      case MobileDownloadLocation.documents:
-        final dir = await getApplicationDocumentsDirectory();
-        return dir.path;
-      case MobileDownloadLocation.downloads:
-        final dir = await getDownloadsDirectory();
-        return dir?.path;
+  /// 尝试确保目录可写，失败返回 false。
+  Future<bool> _ensureWritable(String path) async {
+    try {
+      final dir = Directory(path);
+      if (!dir.existsSync()) await dir.create(recursive: true);
+      // 尝试写入临时文件验证可写性
+      final testFile = File(p.join(path, '.write_test'));
+      await testFile.writeAsString('');
+      await testFile.delete();
+      return true;
+    } catch (_) {
+      return false;
     }
+  }
+
+  /// 解析最终可写下载目录。
+  ///
+  /// 按以下顺序尝试候选目录，第一个通过可写性验证的目录即被返回：
+  /// 1. 系统下载目录（[getDownloadsDirectory]）
+  /// 2. 应用外部私有目录（[getExternalStorageDirectory]）
+  /// 3. 应用 Documents 目录（[getApplicationDocumentsDirectory]）
+  /// 4. 应用 Support 目录（[getApplicationSupportDirectory]）
+  ///
+  /// 每个候选目录获取后都会创建目录并写入临时文件验证可写性。
+  /// 若全部候选均失败则抛出异常。
+  Future<String> resolveDownloadPath() async {
+    final candidates = <Future<String?> Function()>[
+      () async => (await getDownloadsDirectory())?.path,
+      () async => (await getExternalStorageDirectory())?.path,
+      () async => (await getApplicationDocumentsDirectory()).path,
+      () async => (await getApplicationSupportDirectory()).path,
+    ];
+
+    for (final candidate in candidates) {
+      try {
+        final path = await candidate();
+        if (path != null && path.isNotEmpty && await _ensureWritable(path)) {
+          return path;
+        }
+      } catch (e) {
+        debugPrint('[DEBUG] 下载目录候选失败: $e');
+      }
+    }
+
+    throw StateError('无法获取可写下载目录');
+  }
+
+  /// 检查下载路径并返回最终可用路径。
+  ///
+  /// 优先使用用户自定义路径；未配置或不可写时，调用 [resolveDownloadPath]
+  /// 按优先级解析系统可写目录。
+  Future<(bool, String?)> checkAndResolveDownloadPath(
+    BuildContext context,
+  ) async {
+    // 1. 用户自定义路径
+    final configured = _downloadPath.trim();
+    if (configured.isNotEmpty && await _ensureWritable(configured)) {
+      return (true, configured);
+    }
+
+    // 2. 按优先级解析系统可写目录
+    try {
+      return (true, await resolveDownloadPath());
+    } catch (e) {
+      debugPrint('[ERROR] 解析下载目录失败: $e');
+      return (false, null);
+    }
+  }
+
+  /// 通用信息弹窗
+  Future<void> showInfoDialog(
+    BuildContext context, {
+    required String title,
+    required String content,
+  }) {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(content),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 是否为桌面平台
   bool get isDesktop =>
-      !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
+      Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 
   /// 是否为移动平台
-  bool get isMobile => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+  bool get isMobile => Platform.isAndroid || Platform.isIOS;
 }

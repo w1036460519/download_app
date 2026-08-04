@@ -31,19 +31,20 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.9
-  cupertino_ui: ^0.0.1
+  # The following adds the Material Icons font to your application.
+  # Use with the Icons class for Material Design icons.
   material_ui: ^0.0.1
   ffi: ^2.2.0
-  file_picker: ^11.0.2
-  path_provider: ^2.1.5
+  file_selector: ^1.0.3
+  path_provider: ^2.1.6
   sqflite: ^2.4.3
   path: ^1.9.1
   shared_preferences: ^2.5.5
-  permission_handler: ^12.0.3
   animations: ^2.2.0
+  # 边下边播播放栈：media_kit（MIT）+ 打包 LGPL 兼容 libmpv
+  media_kit: ^1.1.10
+  media_kit_video: ^1.2.4
+  media_kit_libs_video: ^1.0.4
 dev_dependencies:
   flutter_test:
     sdk: flutter

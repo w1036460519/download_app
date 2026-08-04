@@ -1,4 +1,3 @@
-import '../../database_manager.dart';
 import '../../download_task.dart';
 import '../../task_status.dart';
 
@@ -50,6 +49,7 @@ class MagnetDownloadTask extends DownloadTask {
     this.magnetUri,
     this.torrentPath,
     super.filename,
+    super.wrapDir,
     super.infoHash,
     super.createTime,
     super.taskStatus,
@@ -58,7 +58,6 @@ class MagnetDownloadTask extends DownloadTask {
     super.totalDone,
     super.downloadRate,
     super.uploadRate,
-    super.taskParts,
   }) : super(taskType: DownloadTaskType.magnet);
 
   /// 是否为磁力链接来源
@@ -91,6 +90,7 @@ class MagnetDownloadTask extends DownloadTask {
       magnetUri: map['magnetUri'] as String?,
       torrentPath: map['torrentPath'] as String?,
       filename: map['filename'],
+      wrapDir: map['wrapDir'],
       infoHash: map['infoHash'],
       createTime: DateTime.parse(map['addedTime']),
       taskStatus: status,

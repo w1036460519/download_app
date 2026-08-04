@@ -1,13 +1,27 @@
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
 
-/// 屏幕断点定义
+/// 屏幕断点定义（Material 三段式）
 ///
-/// Flutter 官方推荐断点：
-/// - 移动端: < 600px — 不展示侧边栏
-/// - 桁面端: >= 600px — 展示侧边栏
+/// - 紧凑: < 600px — 无侧栏，底部导航
+/// - 中等: 600-940px — 紧凑侧栏（图标+文字）
+/// - 展开: >= 940px — 展开侧栏
 class ScreenBreakpoints {
   /// 侧边栏显示断点（Flutter 官方推荐）
   static const double sidebar = 600;
+
+  /// 展开态侧栏断点（Material 三段式：600-940 紧凑侧栏，>=940 展开侧栏）
+  static const double medium = 940;
+
+  /// 按宽度归类屏幕类型
+  static ScreenType typeOf(double width) {
+    if (width < sidebar) {
+      return ScreenType.compact;
+    }
+    if (width < medium) {
+      return ScreenType.medium;
+    }
+    return ScreenType.expanded;
+  }
 
   /// 是否展示侧边栏
   static bool hasSidebar(double width) => width >= sidebar;
@@ -16,31 +30,30 @@ class ScreenBreakpoints {
   static bool isMobile(double width) => width < sidebar;
 }
 
-/// 屏幕类型枚举
+/// 屏幕类型枚举（Material 三段式）
 enum ScreenType {
-  /// 移动端（无侧边栏）
-  mobile,
+  /// 紧凑（< 600px）：无侧栏，底部导航
+  compact,
 
-  /// 桁面端（有侧边栏）
-  desktop,
+  /// 中等（600-940px）：紧凑侧栏，图标+文字紧凑排列
+  medium,
+
+  /// 展开（>= 940px）：展开侧栏，整行图标+文字
+  expanded,
 }
 
 /// 响应式构建器
 ///
-/// 根据屏幕宽度自动切换布局：
-/// - 移动端 (< 600px)：无侧边栏布局
-/// - 桁面端 (>= 600px)：有侧边栏布局
+/// 根据可用宽度自动切换三段式布局，窗口尺寸变化时动态重建：
 ///
-/// 使用示例：
 /// ```dart
 /// ResponsiveBuilder(
 ///   builder: (context, screenType) {
-///     switch (screenType) {
-///       case ScreenType.mobile:
-///         return MobileLayout();
-///       case ScreenType.desktop:
-///         return DesktopLayout();
-///     }
+///     return switch (screenType) {
+///       ScreenType.compact => MobileLayout(),
+///       ScreenType.medium => CompactRailLayout(),
+///       ScreenType.expanded => ExtendedRailLayout(),
+///     };
 ///   },
 /// )
 /// ```
@@ -53,11 +66,7 @@ class ResponsiveBuilder extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final screenType = ScreenBreakpoints.hasSidebar(width)
-            ? ScreenType.desktop
-            : ScreenType.mobile;
-        return builder(context, screenType);
+        return builder(context, ScreenBreakpoints.typeOf(constraints.maxWidth));
       },
     );
   }

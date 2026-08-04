@@ -1,10 +1,6 @@
-import 'dart:ffi';
-
 import 'package:ffi/ffi.dart';
 
-import '../../database_manager.dart';
 import '../../download_task.dart';
-import '../../task_part.dart';
 import '../../task_status.dart';
 import 'download_wrapper_binding.dart';
 
@@ -25,9 +21,6 @@ class HttpDownloadTask extends DownloadTask {
   /// HTTP Last-Modified
   String? lastModified;
 
-  /// 探测状态：1=需探测, 0=已探测完成
-  int probing;
-
   /// 剩余字节数；-1 表示未知
   int remaining;
 
@@ -45,6 +38,7 @@ class HttpDownloadTask extends DownloadTask {
     required super.name,
     required super.savePath,
     super.filename,
+    super.wrapDir,
     super.infoHash,
     super.createTime,
     super.taskStatus,
@@ -53,12 +47,10 @@ class HttpDownloadTask extends DownloadTask {
     super.totalDone,
     super.downloadRate,
     super.uploadRate,
-    super.taskParts,
     required this.url,
     this.supportRange = 0,
     this.etag,
     this.lastModified,
-    this.probing = 0,
     this.remaining = -1,
     this.eta = -1,
     this.message = '',
@@ -73,7 +65,6 @@ class HttpDownloadTask extends DownloadTask {
     'supportRange': supportRange,
     'etag': etag,
     'lastModified': lastModified,
-    'probing': probing,
   };
 
   factory HttpDownloadTask.fromMap(Map<String, dynamic> map) {
@@ -86,6 +77,7 @@ class HttpDownloadTask extends DownloadTask {
       url: map['url'] ?? map['infoHash'] ?? '',
       savePath: map['savePath'] ?? map['outputPath'] ?? '',
       filename: map['filename'],
+      wrapDir: map['wrapDir'],
       infoHash: map['infoHash'] ?? map['url'],
       createTime: DateTime.parse(map['addedTime']),
       taskStatus: status,
@@ -95,26 +87,24 @@ class HttpDownloadTask extends DownloadTask {
       supportRange: map['supportRange'] ?? 0,
       etag: map['etag'],
       lastModified: map['lastModified'],
-      probing: map['probing'] ?? 0,
     );
   }
 
-  /// 从 C 端 `tw_progress_t` 结构体构造（替代原 `HttpTask.fromStruct`）
-  factory HttpDownloadTask.fromStruct(TwProgress p) {
-    // 提取分片状态（taskId 在 handler 层通过 URL 查找后赋值，此处默认为 0）
-    final parts = <HttpDownloadPartTask>[];
-    if (p.partStates.address != 0 && p.partCount > 0) {
-      for (int i = 0; i < p.partCount; i++) {
-        parts.add(HttpDownloadPartTask.fromStruct(p.partStates[i]));
-      }
-    }
+  /// 从 C 端 `dw_progress_t` 结构体构造（替代原 `HttpTask.fromStruct`）
+  ///
+  /// HTTP 协议下识别键为下载 URL，同时作为 infoHash 与 url 字段来源。
+  factory HttpDownloadTask.fromStruct(DwProgress p) {
+    final url = p.url.address != 0 ? p.url.toDartString() : '';
+    final wrap = p.wrapDir.address != 0 ? p.wrapDir.toDartString() : '';
 
     return HttpDownloadTask(
+      id: p.id != 0 ? p.id : null,
       name: p.filename.address != 0 ? p.filename.toDartString() : '',
       savePath: p.outputPath.address != 0 ? p.outputPath.toDartString() : '',
-      url: p.url.address != 0 ? p.url.toDartString() : '',
+      url: url,
       filename: p.filename.address != 0 ? p.filename.toDartString() : null,
-      infoHash: p.url.address != 0 ? p.url.toDartString() : null,
+      wrapDir: wrap.isNotEmpty ? wrap : null,
+      infoHash: url.isNotEmpty ? url : null,
       taskStatus: TaskStatus.fromValue(p.taskStatus),
       progress: p.progress,
       totalSize: p.totalSize,
@@ -127,87 +117,12 @@ class HttpDownloadTask extends DownloadTask {
       lastModified: p.lastModified.address != 0
           ? p.lastModified.toDartString()
           : '',
-      probing: p.probing,
       message: p.message.address != 0 ? p.message.toDartString() : '',
-      traceId: p.traceId.address != 0 ? p.traceId.toDartString() : '',
-      taskParts: parts,
     );
   }
 
   @override
   String toString() =>
       'HttpDownloadTask(url: $url, taskStatus: $taskStatus, '
-      'progress: $progress, downloadRate: $downloadRate, '
-      'parts: ${taskParts.length})';
-}
-
-/// HTTP 分片任务
-///
-/// 继承 [DownloadPartTask]，扩展 HTTP 分片特有字段。
-/// start / end / done 已在基类中定义。
-class HttpDownloadPartTask extends DownloadPartTask {
-  /// 分片实时速率（B/s）
-  final double speed;
-
-  /// 分片状态（对应 [DwTaskStatus] 值）
-  final int status;
-
-  /// 失败原因（对应 [DwReason] 值）
-  final int reason;
-
-  HttpDownloadPartTask({
-    super.id,
-    required super.taskId,
-    required super.index,
-    super.progress,
-    super.start,
-    super.end,
-    super.done,
-    this.speed = 0.0,
-    this.status = 0,
-    this.reason = 0,
-  });
-
-  /// 从 C 端结构体深拷贝
-  factory HttpDownloadPartTask.fromStruct(TwPartState p, {int taskId = 0}) {
-    return HttpDownloadPartTask(
-      taskId: taskId,
-      index: p.index,
-      progress: p.progress,
-      start: p.start,
-      end: p.end,
-      done: p.done,
-      speed: p.speed,
-      status: p.status,
-      reason: p.reason,
-    );
-  }
-
-  @override
-  Map<String, dynamic> toMap() => {
-    ...super.toMap(),
-    'speed': speed,
-    'status': status,
-    'reason': reason,
-  };
-
-  factory HttpDownloadPartTask.fromMap(Map<String, dynamic> map) {
-    return HttpDownloadPartTask(
-      id: map['id'] as int?,
-      taskId: map['taskId'] as int,
-      index: map['partIndex'] as int,
-      progress: map['progress'] as double? ?? -1.0,
-      start: map['start'] as int? ?? -1,
-      end: map['end'] as int? ?? -1,
-      done: map['done'] as int? ?? -1,
-      speed: map['speed'] as double? ?? 0.0,
-      status: map['status'] as int? ?? 0,
-      reason: map['reason'] as int? ?? 0,
-    );
-  }
-
-  @override
-  String toString() =>
-      'HttpDownloadPartTask(#$index: ${(progress * 100).toStringAsFixed(1)}%, '
-      'done=$done/$size, speed=${speed.toStringAsFixed(0)} B/s)';
+      'progress: $progress, downloadRate: $downloadRate)';
 }
