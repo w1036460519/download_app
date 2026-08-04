@@ -1,19 +1,16 @@
 /// 统一任务状态枚举
 ///
-/// 前 4 个值与 libcurl_wrapper 的 `tw_task_status_t` 完全对齐，
-/// 确保 HTTP 下载任务的状态可以直接透传，无需映射。
-/// 额外状态（queued / parsing / parsed）为 download_app 扩展，
-/// 供 Torrent 任务和调度队列使用。
+/// 与 download_wrapper 的 `dw_task_status_t` 完全对齐，
+/// 确保下载任务的状态可以直接透传，无需映射。
 ///
 /// | 值 | 枚举        | 来源                          | 说明           |
 /// |----|------------|-------------------------------|---------------|
-/// | 0  | downloading | libcurl: TW_TASK_STATUS_DOWNLOADING | 下载中        |
-/// | 1  | paused      | libcurl: TW_TASK_STATUS_PAUSED      | 暂停          |
-/// | 2  | completed   | libcurl: TW_TASK_STATUS_COMPLETED   | 已完成（终态） |
-/// | 3  | error       | libcurl: TW_TASK_STATUS_ERROR       | 错误（终态）   |
-/// | 4  | queued      | download_app 扩展                    | 队列等待中     |
-/// | 5  | parsing     | download_app/torrent 扩展            | 解析中        |
-/// | 6  | parsed      | download_app/torrent 扩展            | 解析完成      |
+/// | 0  | downloading | dw: DW_TASK_STATUS_DOWNLOADING | 下载中（元数据就绪且已确认选择） |
+/// | 1  | paused      | dw: DW_TASK_STATUS_PAUSED      | 暂停（含 BT 待选择文件回落） |
+/// | 2  | completed   | dw: DW_TASK_STATUS_COMPLETED   | 已完成（终态） |
+/// | 3  | error       | dw: DW_TASK_STATUS_ERROR       | 错误（终态）   |
+/// | 4  | queued      | dw: DW_TASK_STATUS_QUEUED      | 队列等待中     |
+/// | 5  | resolving   | dw: DW_TASK_STATUS_RESOLVING   | 解析中（BT 等待元数据/定名，占下载名额） |
 enum TaskStatus {
   /// 下载中
   downloading(0, '下载中'),
@@ -27,14 +24,11 @@ enum TaskStatus {
   /// 错误（终态）
   error(3, '失败'),
 
-  /// 队列等待中（扩展状态，用于调度队列）
+  /// 队列等待中（用于调度队列）
   queued(4, '队列等待中'),
 
-  /// 解析中（扩展状态，用于 Torrent 磁力链接元数据获取）
-  parsing(5, '解析中'),
-
-  /// 解析完成（扩展状态，元数据已接收，等待用户选择文件）
-  parsed(6, '解析完成');
+  /// 解析中（BT 等待元数据/唯一名定名；就绪后按确认位转下载或回落暂停待选择）
+  resolving(5, '解析中');
 
   final int value;
   final String description;
@@ -50,36 +44,40 @@ enum TaskStatus {
 }
 
 // ============================================================
-//  libcurl_wrapper C ABI 枚举（与 download_wrapper.h 一一对应）
+//  download_wrapper C ABI 枚举（与 download_wrapper.h 一一对应）
 // ============================================================
 
-/// 同步返回码 / 终态原因（与 tw_reason_t 对应）
+/// 同步返回码 / 终态原因（与 dw_reason_t 对应）
 ///
 /// 既作为进度回调中 reason 字段（仅 status == error 时有效），
 /// 也作为 add / resume / pause / delete 的同步返回码。
 ///
-/// | 值 | 枚举          | C 宏                  | 说明                        |
-/// |----|--------------|-----------------------|-----------------------------|
-/// | 0  | none         | TW_REASON_NONE        | 成功 / 无错误                |
-/// | 1  | internal     | TW_REASON_INTERNAL    | 系统错误：写盘失败、库内异常  |
-/// | 2  | network      | TW_REASON_NETWORK     | 网络问题：超时、连接失败      |
-/// | 3  | invalidInput | TW_REASON_INVALID_INPUT | 输入问题：URL非法、文件已存在 |
-/// | 4  | auth         | TW_REASON_AUTH        | 认证问题：HTTP 401/403       |
+/// | 值 | 枚举   | C 宏                  | 说明                            |
+/// |----|-------|-----------------------|--------------------------------|
+/// | 0  | none  | DW_REASON_NONE        | 成功 / 无错误                    |
+/// | 1  | internal | DW_REASON_INTERNAL | (已弃用) 系统内部错误             |
+/// | 2  | network  | DW_REASON_NETWORK  | 网络问题：超时、连接失败          |
+/// | 3  | invalidInput | DW_REASON_INVALID_INPUT | (已弃用) 输入参数错误      |
+/// | 4  | auth     | DW_REASON_AUTH     | 认证问题：HTTP 401/403           |
+/// | 5  | error    | DW_REASON_ERROR    | 通用不可重试错误（统一错误码）     |
 enum DwReason {
   /// 成功 / 无错误
   none(0, '操作成功'),
 
-  /// 系统 / 代码 bug：写盘失败、ftruncate 失败、库内异常
+  /// (已弃用) 系统 / 代码 bug：写盘失败、ftruncate 失败、库内异常
   internal(1, '系统内部错误'),
 
   /// 网络问题：超时 / 连接失败 / 断流 / HTTP 5xx
   network(2, '网络错误'),
 
-  /// 输入问题：URL 非法 / 目标文件已存在 / ResumeData 失效 / HTTP 4xx
+  /// (已弃用) 输入问题：URL 非法 / 目标文件已存在 / ResumeData 失效 / HTTP 4xx
   invalidInput(3, '输入参数错误'),
 
   /// 认证问题：HTTP 401/403、FTP 鉴权失败等
-  auth(4, '认证失败');
+  auth(4, '认证失败'),
+
+  /// 通用不可重试错误：替代 internal + invalidInput
+  error(5, '操作失败');
 
   final int value;
   final String description;
@@ -90,17 +88,17 @@ enum DwReason {
     for (final reason in DwReason.values) {
       if (reason.value == value) return reason;
     }
-    return DwReason.internal;
+    return DwReason.error;
   }
 }
 
-/// 日志级别（与 tw_log_level_t 对应）
+/// 日志级别（与 dw_log_level_t 对应）
 ///
 /// | 值 | 枚举    | C 宏           | 说明     |
 /// |----|--------|----------------|----------|
-/// | 0  | debug  | TW_LOG_DEBUG   | 调试日志 |
-/// | 1  | info   | TW_LOG_INFO    | 信息日志 |
-/// | 2  | error  | TW_LOG_ERROR   | 错误日志 |
+/// | 0  | debug  | DW_LOG_DEBUG   | 调试日志 |
+/// | 1  | info   | DW_LOG_INFO    | 信息日志 |
+/// | 2  | error  | DW_LOG_ERROR   | 错误日志 |
 enum DwLogLevel {
   /// 调试日志
   debug(0, '调试级别日志'),
@@ -121,4 +119,39 @@ enum DwLogLevel {
     }
     return DwLogLevel.info;
   }
+}
+
+// ============================================================
+//  任务类型
+// ============================================================
+
+/// 任务类型枚举
+/// 1 = Torrent 文件, 2 = HTTP, 3 = Magnet 磁力链接
+class DownloadTaskType {
+  static const int torrent = 1;
+  static const int http = 2;
+  static const int magnet = 3;
+
+  /// 根据链接前缀判断任务类型
+  ///
+  /// 优先级：magnet > .torrent > http/https
+  ///   - `magnet:?xt=...`            → [magnet]
+  ///   - `/path/to/file.torrent`     → [torrent]
+  ///   - `https://example.com/x.torrent` → [torrent]
+  ///   - `http(s)://...`              → [http]
+  ///   - 其他/空                    → [http]（fallback）
+  static int fromLink(String link) {
+    final lower = link.toLowerCase().trim();
+    if (lower.startsWith('magnet:')) return magnet;
+    if (lower.endsWith('.torrent') || lower.contains('.torrent?')) {
+      return torrent;
+    }
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+      return http;
+    }
+    return http;
+  }
+
+  /// 是否为 Torrent 系任务（torrent 文件 或 magnet 链接）
+  static bool isTorrentBased(int type) => type == torrent || type == magnet;
 }

@@ -1,10 +1,10 @@
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
 import '../utils/responsive_layout.dart';
 
 /// 悬停效果容器
 ///
 /// 为桌面端提供鼠标悬停交互反馈，移动端自动降级为普通点击。
-/// 
+///
 /// 特性：
 /// - 桌面端：悬停时改变透明度/背景色，显示手型光标
 /// - 移动端：仅响应点击/长按，无悬停效果
@@ -22,26 +22,26 @@ import '../utils/responsive_layout.dart';
 class HoverEffect extends StatefulWidget {
   /// 默认子组件
   final Widget child;
-  
+
   /// 悬停时显示的子组件（可选）
   /// 如果未提供，则通过透明度变化实现悬停效果
   final Widget? hoverChild;
-  
+
   /// 点击回调
   final VoidCallback? onTap;
-  
+
   /// 右键点击回调（仅桌面端）
   final VoidCallback? onSecondaryTap;
-  
+
   /// 长按回调（仅移动端）
   final VoidCallback? onLongPress;
-  
+
   /// 悬停时的目标透明度（默认 0.85）
   final double hoverOpacity;
-  
+
   /// 动画持续时间
   final Duration animationDuration;
-  
+
   const HoverEffect({
     required this.child,
     this.hoverChild,
@@ -52,18 +52,18 @@ class HoverEffect extends StatefulWidget {
     this.animationDuration = const Duration(milliseconds: 150),
     super.key,
   });
-  
+
   @override
   State<HoverEffect> createState() => _HoverEffectState();
 }
 
 class _HoverEffectState extends State<HoverEffect> {
   bool _isHovered = false;
-  
+
   @override
   Widget build(BuildContext context) {
     final isDesktop = ResponsiveValue.isDesktop(context);
-    
+
     // 移动端：直接使用 GestureDetector
     if (!isDesktop) {
       return GestureDetector(
@@ -72,13 +72,13 @@ class _HoverEffectState extends State<HoverEffect> {
         child: widget.child,
       );
     }
-    
+
     // 桌面端：添加 MouseRegion 和右键支持
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
-      cursor: widget.onTap != null 
-          ? SystemMouseCursors.click 
+      cursor: widget.onTap != null
+          ? SystemMouseCursors.click
           : SystemMouseCursors.basic,
       child: GestureDetector(
         onTap: widget.onTap,
@@ -111,7 +111,7 @@ class HoverHighlightCard extends StatefulWidget {
   final VoidCallback? onTap;
   final VoidCallback? onSecondaryTap;
   final Color? highlightColor;
-  
+
   const HoverHighlightCard({
     required this.child,
     this.onTap,
@@ -119,27 +119,26 @@ class HoverHighlightCard extends StatefulWidget {
     this.highlightColor,
     super.key,
   });
-  
+
   @override
   State<HoverHighlightCard> createState() => _HoverHighlightCardState();
 }
 
 class _HoverHighlightCardState extends State<HoverHighlightCard> {
   bool _isHovered = false;
-  
+
   @override
   Widget build(BuildContext context) {
     final isDesktop = ResponsiveValue.isDesktop(context);
-    final defaultHighlightColor = CupertinoColors.systemGrey5.resolveFrom(context);
+    final defaultHighlightColor = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.08);
     final highlightColor = widget.highlightColor ?? defaultHighlightColor;
-    
+
     if (!isDesktop) {
-      return GestureDetector(
-        onTap: widget.onTap,
-        child: widget.child,
-      );
+      return GestureDetector(onTap: widget.onTap, child: widget.child);
     }
-    
+
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),
@@ -149,7 +148,7 @@ class _HoverHighlightCardState extends State<HoverHighlightCard> {
         onSecondaryTap: widget.onSecondaryTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          color: _isHovered ? highlightColor : CupertinoColors.transparent,
+          color: _isHovered ? highlightColor : Colors.transparent,
           child: widget.child,
         ),
       ),
@@ -166,7 +165,7 @@ class _HoverHighlightCardState extends State<HoverHighlightCard> {
 /// HoverScale(
 ///   scale: 1.05,
 ///   onTap: () => performAction(),
-///   child: Icon(CupertinoIcons.add),
+///   child: Icon(Icons.add),
 /// )
 /// ```
 class HoverScale extends StatefulWidget {
@@ -174,7 +173,7 @@ class HoverScale extends StatefulWidget {
   final VoidCallback? onTap;
   final double scale;
   final Duration duration;
-  
+
   const HoverScale({
     required this.child,
     this.onTap,
@@ -182,25 +181,22 @@ class HoverScale extends StatefulWidget {
     this.duration = const Duration(milliseconds: 200),
     super.key,
   });
-  
+
   @override
   State<HoverScale> createState() => _HoverScaleState();
 }
 
 class _HoverScaleState extends State<HoverScale> {
   bool _isHovered = false;
-  
+
   @override
   Widget build(BuildContext context) {
     final isDesktop = ResponsiveValue.isDesktop(context);
-    
+
     if (!isDesktop) {
-      return GestureDetector(
-        onTap: widget.onTap,
-        child: widget.child,
-      );
+      return GestureDetector(onTap: widget.onTap, child: widget.child);
     }
-    
+
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovered = true),
       onExit: (_) => setState(() => _isHovered = false),

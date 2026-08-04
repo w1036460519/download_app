@@ -1,13 +1,9 @@
-import 'dart:async';
-import 'dart:io';
-
-import 'package:download_app/database_manager.dart';
 import 'package:download_app/download_task.dart';
 import 'package:download_app/log_manager.dart';
+import 'package:download_app/settings_manager.dart';
 import 'package:download_app/task_handler.dart';
 import 'package:download_app/task_manager.dart';
 import 'package:download_app/task_status.dart';
-import 'package:download_app/utils/str_util.dart';
 
 import 'download_wrapper_binding.dart';
 
@@ -16,10 +12,8 @@ import 'download_wrapper_binding.dart';
 /// 基于 download_wrapper.dylib (libcurl) 实现 HTTP 下载。
 /// 使用 URL 作为任务唯一标识（幂等键），映射到 DownloadTask.infoHash 字段。
 ///
-/// 持久化策略：
-/// - 控制状态（pause/resume）→ [DownloadTask.saveTaskStatus]
-/// - 进度回调 → [DownloadTask.save] + 分片保存
-/// - 扩展字段（etag 等）→ [DatabaseManager.updateHttpExtensionFields]
+/// 持久化与队列调度全部下沉到库内（dw_*）：本处理器仅负责
+/// 提交（add/pause/resume/delete）与进度回调驱动内存态刷新，不触碰数据库。
 class HttpTaskHandler implements TaskHandler {
   static HttpTaskHandler? _instance;
 
@@ -43,13 +37,14 @@ class HttpTaskHandler implements TaskHandler {
       return;
     }
 
-    // 初始化 FFI 库
+    // 加载并绑定 FFI 库
     DownloadWrapperBinding.initialize();
 
-    // 配置 Downloader
+    // 配置并初始化 Downloader（首次调用触发 dw_init，库内完成 DB 打开与任务恢复）
     final result = DownloadWrapperBinding.setConfig(
       defaultParts: 4,
       maxRetries: 10,
+      maxConcurrentDownloads: SettingsManager.instance.maxConcurrentDownloads,
       logLevel: DwLogLevel.info,
       statusCallbackIntervalMs: 1000,
     );
@@ -59,7 +54,7 @@ class HttpTaskHandler implements TaskHandler {
       return;
     }
 
-    // 注册进度回调
+    // 注册 HTTP 进度回调
     DownloadWrapperBinding.setProgressCallback(_onProgress);
 
     // 注册日志回调
@@ -80,165 +75,32 @@ class HttpTaskHandler implements TaskHandler {
 
     _initialized = true;
     LogManager.instance.i('HTTP Downloader 初始化成功');
-
-    // 恢复下载中的任务
-    await _loadDownloadingTasks();
   }
 
   /// 进度回调处理
   ///
-  /// 职责分层：
-  /// 1. 更新内存中的 HttpDownloadTask（UI 实时刷新）
-  /// 2. 持久化：task.save()（状态+进度） + 分片保存 + 扩展字段保存
+  /// 仅更新内存中的 HttpDownloadTask（UI 实时刷新），持久化由库内完成。
   void _onProgress(HttpDownloadTask httpTask) {
-    final url = httpTask.url;
-    if (StrUtil.isBlank(url)) return;
+    final id = httpTask.id;
+    if (id == null) return;
 
-    final task = TaskManager.instance[url];
-    if (task == null || task.id == null) return;
-
-    final taskStatus = httpTask.taskStatus;
+    final task = TaskManager.instance[id];
+    if (task == null) return;
 
     // 更新任务状态和进度
-    task.taskStatus = taskStatus;
+    task.taskStatus = httpTask.taskStatus;
     task.progress = httpTask.progress >= 0 ? httpTask.progress : -1.0;
     task.totalSize = httpTask.totalSize > 0 ? httpTask.totalSize : -1;
     task.totalDone = httpTask.totalDone >= 0 ? httpTask.totalDone : -1;
     task.downloadRate = httpTask.downloadRate >= 0 ? httpTask.downloadRate : -1;
     task.uploadRate = -1;
     task.filename = httpTask.filename;
-
-    // 更新分片进度
-    if (httpTask.taskParts.isNotEmpty) {
-      task.taskParts = List<DownloadPartTask>.from(httpTask.taskParts);
+    // 重名包层目录名随引擎探测定名产生，进度帧携带即回填
+    if (httpTask.wrapDir != null && httpTask.wrapDir!.isNotEmpty) {
+      task.wrapDir = httpTask.wrapDir;
     }
 
     TaskManager.instance.notifyChanged();
-
-    DatabaseManager.updateHttpTaskProgress(
-      task.id!,
-      taskStatus: httpTask.taskStatus,
-      progress: httpTask.progress,
-      totalSize: httpTask.totalSize,
-      totalDone: httpTask.totalDone,
-      supportRange: httpTask.supportRange,
-      etag: httpTask.etag,
-      lastModified: httpTask.lastModified,
-      probing: httpTask.probing,
-      filename: httpTask.filename,
-    );
-
-    // 分片表单独保存（先删旧分片再批量插入，内部事务保证原子性）
-    if (httpTask.taskParts.isNotEmpty) {
-      // FFI 层构造时 taskId 默认为 0，保存前修正为实际 taskId
-      final partsWithId = httpTask.taskParts.map((p) {
-        final part = p as HttpDownloadPartTask;
-        return HttpDownloadPartTask(
-          taskId: task.id!,
-          index: part.index,
-          progress: part.progress,
-          start: part.start,
-          end: part.end,
-          done: part.done,
-          speed: part.speed,
-          status: part.status,
-          reason: part.reason,
-        );
-      }).toList();
-      DatabaseManager.saveTaskParts(task.id!, partsWithId);
-    }
-  }
-
-  /// 合并已完成区间重叠的分片，用于 UI 展示
-  ///
-  /// 合并规则：按 [start] 升序排序后，若前一分片的已完成区间
-  /// [start, start+done) 与后一分片的 [start] 重叠或相邻，则合并：
-  /// - 保留前一个的 [index] 和 [start]
-  /// - [done] 取两者中覆盖范围更大的值
-  /// 合并结果只保留 index / start / done，供 UI 展示使用
-  List<DownloadPartTask> _mergeTaskParts(List<DownloadPartTask> parts) {
-    if (parts.isEmpty) return [];
-
-    // 按 start 升序（start 为 -1 的排到最后）
-    final sorted = [...parts]
-      ..sort((a, b) {
-        if (a.start < 0) return 1;
-        if (b.start < 0) return -1;
-        return a.start.compareTo(b.start);
-      });
-
-    final result = <DownloadPartTask>[];
-    for (final p in sorted) {
-      // start 或 done 为 -1 表示还未分配，直接保留
-      if (p.start < 0 || p.done < 0) {
-        result.add(
-          DownloadPartTask(
-            taskId: p.taskId,
-            index: p.index,
-            start: p.start,
-            done: p.done,
-          ),
-        );
-        continue;
-      }
-
-      if (result.isEmpty) {
-        result.add(
-          DownloadPartTask(
-            taskId: p.taskId,
-            index: p.index,
-            start: p.start,
-            done: p.done,
-          ),
-        );
-        continue;
-      }
-
-      final last = result.last;
-      // 已完成区间是否重叠或相邻： last.start + last.done >= p.start
-      if (last.start >= 0 &&
-          last.done >= 0 &&
-          last.start + last.done >= p.start) {
-        // 合并： done 取覆盖范围更大的值
-        final mergedEnd = p.start + p.done;
-        final lastEnd = last.start + last.done;
-        last.done = mergedEnd > lastEnd ? mergedEnd - last.start : last.done;
-      } else {
-        result.add(
-          DownloadPartTask(
-            taskId: p.taskId,
-            index: p.index,
-            start: p.start,
-            done: p.done,
-          ),
-        );
-      }
-    }
-    return result;
-  }
-
-  /// 恢复下载中的任务
-  Future<void> _loadDownloadingTasks() async {
-    final tasks = TaskManager.instance.getTasksByType(DownloadTaskType.http);
-    if (tasks.isEmpty) return;
-
-    final incompleteTasks = tasks
-        .where(
-          (t) =>
-              t.taskStatus == TaskStatus.downloading ||
-              t.taskStatus == TaskStatus.queued,
-        )
-        .toList();
-
-    if (incompleteTasks.isEmpty) return;
-
-    LogManager.instance.i('发现 ${incompleteTasks.length} 个 HTTP 待下载任务，开始恢复...');
-
-    for (final task in incompleteTasks.where((t) => t.id != null)) {
-      await loadTask(task.id!);
-    }
-
-    LogManager.instance.i('HTTP 未完成任务恢复完成');
   }
 
   @override
@@ -260,25 +122,14 @@ class HttpTaskHandler implements TaskHandler {
     final createdUrls = <String>{};
 
     for (final url in sources) {
-      // 使用 URL 作为唯一标识（infoHash 字段）
-      final existingMap = await DatabaseManager.getTaskByInfoHash(url);
-      if (existingMap != null) {
-        // 任务已存在，更新时间并前移
-        createdUrls.add(url);
-        await DatabaseManager.updateAddedTime(url, DateTime.now());
-        TaskManager.instance.moveToFront(url);
-        LogManager.instance.i('HTTP 任务已存在，前移: $url');
-        continue;
-      }
+      // 文件名统一由库内解析（query filename > query name > 路径末段 + 唯一名去重），
+      // 库内 add 不接受上层指定文件名；此处提取仅用于初始展示名。
+      final displayName = _extractFilename(url);
 
-      // 从 URL 推断文件名
-      final filename = _extractFilename(url);
-
-      // 调用 C 库添加任务
+      // 调用 C 库添加任务（库内落库，幂等：已存在则返回既有 id）
       final result = DownloadWrapperBinding.addTask(
         url: url,
         outputPath: savePath,
-        filename: filename,
         traceId: url,
       );
 
@@ -287,17 +138,26 @@ class HttpTaskHandler implements TaskHandler {
         continue;
       }
 
-      // 创建任务并持久化
+      final id = result.id;
+
+      // 任务已存在（库幂等返回既有 id）：前移到最新位置
+      if (TaskManager.instance.contains(id)) {
+        TaskManager.instance.moveToFront(id);
+        createdUrls.add(url);
+        LogManager.instance.i('HTTP 任务已存在，前移: $url');
+        continue;
+      }
+
+      // 仅创建内存态任务用于展示；filename 留空，等库内定名后经进度回调回填
       final task = HttpDownloadTask(
-        name: filename ?? _shortenUrl(url),
+        id: id,
+        name: displayName ?? _shortenUrl(url),
         url: url,
         savePath: savePath,
-        filename: filename,
         infoHash: url,
         taskStatus: TaskStatus.downloading,
       );
 
-      await DatabaseManager.insertOrUpdateTask(task);
       TaskManager.instance.addTask(task);
 
       LogManager.instance.i('添加 HTTP 任务: ${task.name} ($url)');
@@ -310,13 +170,13 @@ class HttpTaskHandler implements TaskHandler {
   @override
   Future<void> pauseTask(DownloadTask task) async {
     if (task.taskType != DownloadTaskType.http) return;
-    if (task.infoHash == null) return;
+    if (task.id == null) return;
     if (task.taskStatus == TaskStatus.completed) return;
 
-    final result = DownloadWrapperBinding.pauseTask(task.infoHash!);
+    final result = DownloadWrapperBinding.pauseTask(task.id!);
     if (result.code == DwReason.none) {
+      // 乐观更新内存态，库内进度回调随后会做最终对账
       task.taskStatus = TaskStatus.paused;
-      await task.saveTaskStatus();
       TaskManager.instance.notifyChanged();
       LogManager.instance.i('暂停 HTTP 任务: ${task.name}');
     } else {
@@ -325,29 +185,12 @@ class HttpTaskHandler implements TaskHandler {
   }
 
   @override
-  Future<void> enqueueTask(DownloadTask task) async {
-    if (task.taskType != DownloadTaskType.http) return;
-
-    // HTTP 任务不使用队列，直接恢复
-    task.taskStatus = TaskStatus.queued;
-    await task.saveTaskStatus();
-    TaskManager.instance.notifyChanged();
-    LogManager.instance.i('HTTP 任务加入队列: ${task.name}');
-  }
-
-  @override
   Future<bool> resumeTask(DownloadTask task, {List<String>? trackers}) async {
     if (task.taskType != DownloadTaskType.http) return false;
-    if (task.infoHash == null) return false;
+    if (task.id == null) return false;
 
-    // HTTP resume：重新 addTask，C 库内部会做续传
-    final filename = _extractFilename(task.infoHash!);
-    final result = DownloadWrapperBinding.addTask(
-      url: task.infoHash!,
-      outputPath: task.savePath,
-      filename: filename,
-      traceId: task.infoHash!,
-    );
+    // HTTP resume：库内按 id 回读全字段做续传与队列调度
+    final result = DownloadWrapperBinding.resumeTask(task.id!);
 
     if (result.code == DwReason.none) {
       LogManager.instance.i('恢复 HTTP 任务: ${task.name}');
@@ -361,67 +204,18 @@ class HttpTaskHandler implements TaskHandler {
   @override
   Future<void> deleteTask(DownloadTask task, {bool deleteFiles = false}) async {
     if (task.taskType != DownloadTaskType.http) return;
-    if (task.infoHash == null) return;
+    if (task.id == null) return;
 
-    // 从 C 层删除
-    DownloadWrapperBinding.deleteTask(task.infoHash!);
-
-    // 从数据库删除（含分片数据）
-    if (task.id != null) {
-      await DatabaseManager.deleteTask(task.id!);
-    }
+    // 从 C 层删除（库内同步删除持久化记录；deleteFiles=true 时由库内待引擎
+    // 释放资源后删除落盘文件，Dart 层不再直接操作磁盘）
+    DownloadWrapperBinding.deleteTask(task.id!, deleteFiles: deleteFiles);
 
     // 从 TaskManager 移除
-    TaskManager.instance.removeTask(task.infoHash!);
+    TaskManager.instance.removeTask(task.id!);
 
-    // 如需删除文件
-    if (deleteFiles) {
-      final filename = _extractFilename(task.infoHash!) ?? task.name;
-      final file = File('${task.savePath}/$filename');
-      if (await file.exists()) {
-        await file.delete();
-        LogManager.instance.i('删除 HTTP 任务及文件: ${task.name}');
-        return;
-      }
-    }
-
-    LogManager.instance.i('删除 HTTP 任务: ${task.name}');
-  }
-
-  @override
-  Future<bool> loadTask(int id) async {
-    final map = await DatabaseManager.getTaskById(id);
-    if (map == null) {
-      LogManager.instance.w('HTTP 任务 ID $id 在数据库中不存在');
-      return false;
-    }
-
-    final task = createFromMap(map);
-    if (task == null) return false;
-
-    // 重新提交到 C 库
-    final filename = _extractFilename(task.infoHash!);
-    final result = DownloadWrapperBinding.addTask(
-      url: task.infoHash!,
-      outputPath: task.savePath,
-      filename: filename,
-      traceId: task.infoHash!,
+    LogManager.instance.i(
+      deleteFiles ? '删除 HTTP 任务及文件: ${task.name}' : '删除 HTTP 任务: ${task.name}',
     );
-
-    if (result.code == DwReason.none) {
-      LogManager.instance.i('加载 HTTP 任务到 session: ${task.name}');
-      return true;
-    } else {
-      LogManager.instance.w('加载 HTTP 任务失败: ${task.name}, ${result.message}');
-      return false;
-    }
-  }
-
-  @override
-  DownloadTask? createFromMap(Map<String, dynamic> map) {
-    final taskType = map['taskType'] as int? ?? DownloadTaskType.torrent;
-    if (taskType != DownloadTaskType.http) return null;
-    return HttpDownloadTask.fromMap(map);
   }
 
   // ========== 工具方法 ==========

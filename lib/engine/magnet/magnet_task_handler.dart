@@ -1,21 +1,21 @@
-import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
-import 'package:download_app/database_manager.dart';
 import 'package:download_app/download_task.dart';
 import 'package:download_app/log_manager.dart';
 import 'package:download_app/task_handler.dart';
 import 'package:download_app/task_manager.dart';
 import 'package:download_app/task_status.dart';
 
-import 'magnet_wrapper_binding.dart';
+import '../http/download_wrapper_binding.dart';
+import 'task_file_info.dart';
 
-/// Torrent 任务处理器
+/// Torrent / Magnet 任务处理器
 ///
-/// 管理 Torrent Session 和 Torrent 任务的增删改查。
-/// 调用层无需持有 session 和 handle 指针，通过 infoHash 标识任务。
+/// 基于 download_wrapper (libtorrent) 实现 BT 下载，使用 info_hash 作为任务
+/// 唯一标识（幂等键），映射到 DownloadTask.infoHash 字段。
+///
+/// 持久化、断点续传与队列调度全部下沉到库内（dw_*）：本处理器仅负责
+/// 提交（add/pause/resume/delete）与 BT 进度回调驱动内存态刷新，不触碰数据库。
 class MagnetTaskHandler implements TaskHandler {
   static MagnetTaskHandler? _instance;
 
@@ -23,14 +23,18 @@ class MagnetTaskHandler implements TaskHandler {
 
   MagnetTaskHandler._();
 
-  /// Alert 处理定时器（每 1 秒）
-  Timer? _alertProcessTimer;
-
-  /// Session 是否已初始化
+  /// 是否已初始化
   bool _initialized = false;
 
-  /// 监听端口
-  int _listenPort = 0;
+  /// 新建待选择文件的任务 id（add 成功后由页面取走，逐个弹出文件选择弹窗）
+  final List<int> _pendingSelectionIds = [];
+
+  /// 取走并清空待选择任务 id 列表
+  List<int> takePendingSelectionIds() {
+    final ids = List<int>.from(_pendingSelectionIds);
+    _pendingSelectionIds.clear();
+    return ids;
+  }
 
   @override
   int get taskType => DownloadTaskType.torrent;
@@ -41,108 +45,52 @@ class MagnetTaskHandler implements TaskHandler {
 
   @override
   Future<void> initialize() async {
-    MagnetWrapperBinding.initialize();
-
     if (_initialized) {
-      LogManager.instance.i('Torrent Session 已存在且有效，跳过初始化');
+      LogManager.instance.i('Torrent 处理器已初始化，跳过');
       return;
     }
 
-    // 初始化包装器
-    _listenPort = MagnetWrapperBinding.init(
-      port: 0,
-      logCallback: (level, message) {
-        if (level == TwLogLevel.error) {
-          LogManager.instance.e('[C端] $message');
-        } else {
-          LogManager.instance.i('[C端] $message');
-        }
-      },
-    );
+    // 确保 FFI 库已加载（dw_init 由 HTTP 处理器在其 initialize 中触发）
+    DownloadWrapperBinding.initialize();
 
-    if (_listenPort <= 0) {
-      LogManager.instance.e('Torrent Session 创建失败');
-      return;
-    }
+    // 注册 BT 进度回调，接管原 alert 轮询的状态推送职责
+    DownloadWrapperBinding.setTorrentProgressCallback(_onBtProgress);
 
     _initialized = true;
-    LogManager.instance.i('Torrent Session 创建成功，监听端口: $_listenPort');
-
-    // 加载数据库中未完成的任务到 session
-    await _loadDownloadingTasks();
-
-    // 启动定时任务
-    _startTimers();
+    LogManager.instance.i('Torrent 处理器初始化成功');
   }
 
-  /// 启动定时任务
+  /// BT 进度回调处理
   ///
-  /// - Alert 处理定时器：每 1 秒处理一次 alert 队列
-  void _startTimers() {
-    // Alert 处理定时器
-    _alertProcessTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      _processAlertsWithTasks();
-    });
+  /// 仅更新内存中的任务（UI 实时刷新），持久化由库内完成。
+  void _onBtProgress(DwBtProgress p) {
+    if (p.id == 0) return;
+    final task = TaskManager.instance[p.id];
+    if (task == null) return;
 
-    LogManager.instance.i('定时任务已启动');
-  }
-
-  /// 处理 alert 队列（通过 TaskManager 获取任务）
-  Future<void> _processAlertsWithTasks() async {
-    if (TaskManager.instance.isEmpty) return;
-
-    await processAlerts();
-  }
-
-  /// 停止定时任务
-  void _stopTimers() {
-    _alertProcessTimer?.cancel();
-    _alertProcessTimer = null;
-    LogManager.instance.i('定时任务已停止');
-  }
-
-  /// 加载下载中的任务到 session
-  ///
-  /// 从 TaskManager 获取任务，恢复之前的下载任务
-  Future<void> _loadDownloadingTasks() async {
-    // 从 TaskManager 获取 Torrent 系的全部任务（torrent 文件 + magnet 链接）
-    final tasks = TaskManager.instance.tasks
-        .where((t) => DownloadTaskType.isTorrentBased(t.taskType))
-        .toList();
-    if (tasks.isEmpty) return;
-
-    // 过滤待下载的任务
-    final incompleteTasks = tasks
-        .where(
-          (t) =>
-              t.taskStatus == TaskStatus.downloading ||
-              t.taskStatus == TaskStatus.paused,
-        )
-        .toList();
-
-    if (incompleteTasks.isEmpty) return;
-
-    LogManager.instance.i('发现 ${incompleteTasks.length} 个待下载任务，开始恢复...');
-
-    for (final task in incompleteTasks.where((t) => t.id != null)) {
-      await loadTask(task.id!);
+    task.taskStatus = p.status;
+    task.progress = p.progress >= 0 ? p.progress : -1.0;
+    task.totalSize = p.totalSize > 0 ? p.totalSize : -1;
+    task.totalDone = p.totalDone >= 0 ? p.totalDone : -1;
+    task.downloadRate = p.downloadRate >= 0 ? p.downloadRate : -1;
+    task.uploadRate = p.uploadRate >= 0 ? p.uploadRate : -1;
+    if (p.filename != null && p.filename!.isNotEmpty) {
+      task.filename = p.filename;
+    }
+    // 重名包层目录名随定名事件产生（RESOLVING 判重后），进度帧携带即回填
+    if (p.wrapDir != null && p.wrapDir!.isNotEmpty) {
+      task.wrapDir = p.wrapDir;
     }
 
-    LogManager.instance.i('未完成任务恢复完成');
+    TaskManager.instance.notifyChanged();
   }
 
   @override
   void destroy() {
-    // 停止定时任务
-    _stopTimers();
-
-    // 销毁 session
-    MagnetWrapperBinding.sessionDestroy();
+    DownloadWrapperBinding.setTorrentProgressCallback(null);
     _initialized = false;
-    _listenPort = 0;
-
     _instance = null;
-    LogManager.instance.i('Torrent Session 已销毁');
+    LogManager.instance.i('Torrent 处理器已销毁');
   }
 
   @override
@@ -158,113 +106,68 @@ class MagnetTaskHandler implements TaskHandler {
     for (final source in sources) {
       final isMagnet = source.trimLeft().toLowerCase().startsWith('magnet:');
 
-      // 获取 infoHash
+      // 解析 info_hash 作为幂等键
       String? infoHash;
       if (isMagnet) {
-        infoHash = MagnetWrapperBinding.magnetLinkToInfoHash(source);
+        infoHash = DownloadWrapperBinding.magnetToInfoHash(source);
       } else {
-        // 文件路径需要先检查是否存在
         final file = File(source);
         if (!await file.exists()) {
           LogManager.instance.w('Torrent 文件不存在: $source');
           continue;
         }
-        infoHash = MagnetWrapperBinding.torrentFileToInfoHash(source);
+        infoHash = DownloadWrapperBinding.torrentFileToInfoHash(source);
       }
 
-      if (infoHash == null) {
+      if (infoHash == null || infoHash.isEmpty) {
         LogManager.instance.w('无法解析 infoHash: $source');
         continue;
       }
 
-      // 检查任务是否已存在（基于 infoHash）
-      final existingMap = await DatabaseManager.getTaskByInfoHash(infoHash);
-      if (existingMap != null) {
-        final existingTask = createFromMap(existingMap);
-        if (existingTask != null) {
-          infoHashes.add(infoHash);
-          // 更新时间并前移已存在任务
-          await DatabaseManager.updateAddedTime(infoHash, DateTime.now());
-          TaskManager.instance.moveToFront(infoHash);
-          LogManager.instance.i(
-            '任务已存在，更新时间并前移: ${existingTask.name} (infoHash: $infoHash)',
-          );
-          continue;
-        }
-      }
-
-      // 不存在则创建新任务
-      // 使用 wrapper 添加任务
-      final addedInfoHash = MagnetWrapperBinding.taskAdd(
-        TaskParams(
-          savePath: savePath,
-          magnetLink: isMagnet ? source : null,
-          torrentFile: isMagnet ? null : source,
-          trackers: trackers,
-          autoStart: false,
-        ),
+      // 提交到库：库内幂等，已存在则返回既有 id
+      // - 磁力链接需先获取元数据；torrent 文件需等待用户选择文件
+      final result = DownloadWrapperBinding.addTorrentTask(
+        magnetLink: isMagnet ? source : null,
+        torrentFile: isMagnet ? null : source,
+        savePath: savePath,
+        trackers: trackers,
       );
 
-      if (addedInfoHash == null) {
-        LogManager.instance.e('添加任务失败: $source');
+      if (result.code != DwReason.none) {
+        LogManager.instance.e('添加 Torrent 任务失败: $source, ${result.message}');
         continue;
       }
 
-      // 获取任务状态来获取名称
-      final stateInfo = MagnetWrapperBinding.taskGetStatus(addedInfoHash);
-      String taskName = stateInfo?.name ?? addedInfoHash;
+      final id = result.id;
 
-      // 根据类型设置初始状态：
-      // - Torrent 文件：队列中（等待用户选择文件）
-      // - 磁力链接：解析中（等待元数据）
-      final initialStatus = isMagnet ? TaskStatus.parsing : TaskStatus.queued;
-
-      // 根据链接类型创建对应的任务模型
-      final DownloadTask task;
-      if (isMagnet) {
-        task = MagnetDownloadTask(
-          name: taskName,
-          sourceType: MagnetSourceType.link,
-          magnetUri: source,
-          savePath: savePath,
-          taskStatus: initialStatus,
-          infoHash: addedInfoHash,
-          createTime: DateTime.now(),
-        );
-      } else {
-        task = MagnetDownloadTask(
-          name: taskName,
-          sourceType: MagnetSourceType.file,
-          torrentPath: source,
-          savePath: savePath,
-          taskStatus: initialStatus,
-          infoHash: addedInfoHash,
-          createTime: DateTime.now(),
-        );
+      // 任务已存在（库幂等返回既有 id）：前移展示位置
+      if (TaskManager.instance.contains(id)) {
+        infoHashes.add(infoHash);
+        TaskManager.instance.moveToFront(id);
+        LogManager.instance.i('Torrent 任务已存在，前移: $infoHash');
+        continue;
       }
 
-      await DatabaseManager.insertOrUpdateTask(task);
-      TaskManager.instance.addTask(task);
-
-      // 文件任务：获取磁力链接并保存到数据库
-      if (!isMagnet) {
-        final magnetLink = MagnetWrapperBinding.taskGetMagnetLink(
-          addedInfoHash,
-        );
-        if (magnetLink != null) {
-          await DatabaseManager.updateMagnetUriByInfoHash(
-            addedInfoHash,
-            magnetLink,
-          );
-          LogManager.instance.i('保存磁力链接: $taskName (infoHash: $addedInfoHash)');
-        }
-      }
-
-      LogManager.instance.i(
-        '添加任务: $taskName (infoHash: $addedInfoHash, 状态: ${isMagnet ? "解析中" : "队列中"})',
+      // 初始状态为 paused：库内 add 后仅入引擎解析元数据（metadata-only），
+      // 不占调度名额；用户在文件选择弹窗确认后经 confirm_file_selection 转 queued。
+      final task = MagnetDownloadTask(
+        id: id,
+        name: infoHash,
+        sourceType: isMagnet ? MagnetSourceType.link : MagnetSourceType.file,
+        magnetUri: isMagnet ? source : null,
+        torrentPath: isMagnet ? null : source,
+        savePath: savePath,
+        infoHash: infoHash,
+        taskStatus: TaskStatus.paused,
+        createTime: DateTime.now(),
       );
 
-      infoHashes.add(addedInfoHash);
+      TaskManager.instance.addTask(task);
+      _pendingSelectionIds.add(id);
+      LogManager.instance.i(
+        '添加 Torrent 任务: $infoHash (来源: ${isMagnet ? "磁力链接" : "种子文件"})',
+      );
+      infoHashes.add(infoHash);
     }
 
     return infoHashes;
@@ -273,408 +176,156 @@ class MagnetTaskHandler implements TaskHandler {
   @override
   Future<void> pauseTask(DownloadTask task) async {
     if (!DownloadTaskType.isTorrentBased(task.taskType)) return;
-    if (task.infoHash == null) return;
+    if (task.id == null) return;
+    if (task.taskStatus == TaskStatus.completed) return;
 
-    // 跳过已完成任务
-    if (task.taskStatus == TaskStatus.completed) {
-      return;
-    }
-
-    final result = MagnetWrapperBinding.taskPause(task.infoHash!);
-    if (result == 1) {
-      LogManager.instance.i('暂停: ${task.name}');
+    final result = DownloadWrapperBinding.pauseTorrentTask(task.id!);
+    if (result.code == DwReason.none) {
+      // 乐观更新内存态，库内进度回调随后做最终对账
+      task.taskStatus = TaskStatus.paused;
+      TaskManager.instance.notifyChanged();
+      LogManager.instance.i('暂停 Torrent 任务: ${task.name}');
     } else {
-      LogManager.instance.w('暂停失败: ${task.name}');
+      LogManager.instance.w('暂停 Torrent 任务失败: ${task.name}, ${result.message}');
     }
-  }
-
-  @override
-  Future<void> enqueueTask(DownloadTask task) async {
-    if (!DownloadTaskType.isTorrentBased(task.taskType)) return;
-
-    // 设置状态为队列中，等待下载调度
-    task.taskStatus = TaskStatus.queued;
-    await task.saveTaskStatus();
-    TaskManager.instance.notifyChanged();
-
-    LogManager.instance.i('加入队列: ${task.name}');
   }
 
   @override
   Future<bool> resumeTask(DownloadTask task, {List<String>? trackers}) async {
     if (!DownloadTaskType.isTorrentBased(task.taskType)) return false;
-    if (task.infoHash == null) return false;
+    if (task.id == null) return false;
 
-    // 先尝试直接恢复（handle 已存在时）
-    final result = MagnetWrapperBinding.taskResume(task.infoHash!);
-    if (result == 1) {
-      LogManager.instance.i('继续下载: ${task.name}');
+    // 续传由库内按 id 回读全字段还原，无需再传 magnetLink / savePath
+    final result = DownloadWrapperBinding.resumeTorrentTask(task.id!);
+
+    if (result.code == DwReason.none) {
+      LogManager.instance.i('恢复 Torrent 任务: ${task.name}');
       return true;
     }
-
-    // 如果 C 层没有 handle，从数据库获取完整数据后重新添加并自动开始
-    LogManager.instance.i('任务不在 session 中，尝试重新添加: ${task.name}');
-
-    bool reload = await loadTask(task.id!);
-    if (reload) {
-      LogManager.instance.i('恢复任务成功: ${task.name}');
-      return true;
-    } else {
-      LogManager.instance.w('恢复任务失败: ${task.name}');
-      return false;
-    }
+    LogManager.instance.w('恢复 Torrent 任务失败: ${task.name}, ${result.message}');
+    return false;
   }
 
   @override
   Future<void> deleteTask(DownloadTask task, {bool deleteFiles = false}) async {
     if (!DownloadTaskType.isTorrentBased(task.taskType)) return;
-    if (task.infoHash == null) return;
+    if (task.id == null) return;
 
-    // 1. 从 session 移除任务
-    MagnetWrapperBinding.taskRemove(task.infoHash!);
+    // 从库删除（库内同步删除持久化记录与 resume data；deleteFiles=true 时由
+    // 库内待引擎释放资源后删除落盘文件，Dart 层不再直接操作磁盘）
+    DownloadWrapperBinding.deleteTorrentTask(
+      task.id!,
+      deleteFiles: deleteFiles,
+    );
 
-    // 2. 清理数据库中的数据
-    if (task.id != null) {
-      await DatabaseManager.deleteTask(task.id!);
-    }
-    await DatabaseManager.deleteResumeData(task.infoHash!);
+    // 从 TaskManager 移除
+    TaskManager.instance.removeTask(task.id!);
 
-    // 3. 从 TaskManager 同步移除
-    TaskManager.instance.removeTask(task.infoHash!);
-
-    // 4. 如果需要删除文件，删除 savePath/name 目录
-    if (deleteFiles) {
-      final taskDir = Directory('${task.savePath}/${task.name}');
-      if (await taskDir.exists()) {
-        await taskDir.delete(recursive: true);
-        LogManager.instance.i('删除任务及文件: ${task.name}');
-        return;
-      }
-    }
-
-    LogManager.instance.i('删除任务: ${task.name}');
-  }
-
-  @override
-  Future<bool> loadTask(int id) async {
-    final map = await DatabaseManager.getTaskById(id);
-    if (map == null) {
-      LogManager.instance.w('任务 ID $id 在数据库中不存在，跳过恢复');
-      return false;
-    }
-
-    final infoHash = map['infoHash'] as String?;
-    final taskName = map['name'] as String?;
-    final taskStatus = map['taskStatus'] as int?;
-    final savePath = map['savePath'] as String?;
-    final magnetUri = map['magnetUri'] as String?;
-    if (infoHash == null) {
-      LogManager.instance.w('任务 $taskName 缺少 infoHash，跳过恢复');
-      return false;
-    }
-
-    // 跳过已完成任务
-    if (taskStatus == TaskStatus.completed.value) {
-      return false;
-    }
-
-    Uint8List? resumeData = await DatabaseManager.getResumeData(infoHash);
-
-    try {
-      String? resultInfoHash = MagnetWrapperBinding.taskAdd(
-        TaskParams(
-          savePath: savePath,
-          torrentFile: null,
-          infoHash: infoHash,
-          magnetLink: magnetUri,
-          resumeData: resumeData,
-          autoStart: true,
-        ),
-      );
-
-      if (resultInfoHash != null) {
-        final resumeText = resumeData != null ? '（含 resume data）' : '';
-        LogManager.instance.i('恢复任务: $taskName $resumeText');
-        return true;
-      } else {
-        LogManager.instance.e('恢复任务失败: $taskName');
-        // 更新任务状态为失败
-        final task = TaskManager.instance[infoHash];
-        if (task != null) {
-          task.taskStatus = TaskStatus.error;
-          await task.saveTaskStatus();
-        }
-      }
-    } catch (e) {
-      LogManager.instance.e('恢复任务异常: $taskName, 错误: $e');
-      // 更新任务状态为失败
-      final task = TaskManager.instance[infoHash];
-      if (task != null) {
-        task.taskStatus = TaskStatus.error;
-        await task.saveTaskStatus();
-      }
-    }
-    return false;
-  }
-
-  @override
-  DownloadTask? createFromMap(Map<String, dynamic> map) {
-    final taskType = map['taskType'] as int? ?? DownloadTaskType.magnet;
-    if (!DownloadTaskType.isTorrentBased(taskType)) return null;
-    return MagnetDownloadTask.fromMap(map);
-  }
-
-  // ========== Alert 处理相关 ==========
-
-  /// 处理 alert 队列
-  /// 返回是否有状态更新（需要 UI 刷新）
-  Future<bool> processAlerts() async {
-    final alerts = MagnetWrapperBinding.getAlerts();
-    if (alerts.isEmpty) {
-      return false;
-    }
-    bool hasUpdate = false;
-
-    for (final alert in alerts) {
-      final updated = await _handleAlert(alert);
-      if (updated) hasUpdate = true;
-    }
-
-    // 批量通知：所有 alert 处理完毕后，统一触发一次 UI 刷新
-    if (hasUpdate) {
-      TaskManager.instance.notifyChanged();
-    }
-
-    return hasUpdate;
-  }
-
-  Future<bool> _handleAlert(TwAlert alert) async {
-    bool hasUpdate = false;
-
-    switch (alert.alertType) {
-      case TwAlertType.finished:
-        await _handleFinishedAlert(alert);
-        hasUpdate = true;
-        break;
-      case TwAlertType.alertError:
-        await _handleErrorAlert(alert);
-        break;
-      case TwAlertType.paused:
-        await _handlePausedAlert(alert);
-        break;
-      case TwAlertType.resumed:
-        await _handleResumedAlert(alert);
-        break;
-      case TwAlertType.stateUpdate:
-        await _handleStateUpdateAlert(alert);
-        hasUpdate = true;
-        break;
-      case TwAlertType.saveResumeData:
-        await _handleSaveResumeDataAlert(alert);
-        break;
-      case TwAlertType.metadataReceived:
-        await _handleMetadataReceivedAlert(alert);
-        break;
-      case TwAlertType.metadataFailed:
-        await _handleMetadataFailedAlert(alert);
-        break;
-    }
-
-    return hasUpdate;
-  }
-
-  /// 处理元数据接收失败事件
-  Future<void> _handleMetadataFailedAlert(TwAlert alert) async {
-    final infoHash = alert.infoHash;
-    if (infoHash == null) return;
-
-    final task = TaskManager.instance[infoHash];
-    if (task != null) {
-      LogManager.instance.e('元数据接收失败: ${task.name}');
-
-      // 更新内存中的状态为失败
-      task.taskStatus = TaskStatus.error;
-      await task.saveTaskStatus();
-    }
-  }
-
-  /// 处理元数据接收成功事件
-  Future<void> _handleMetadataReceivedAlert(TwAlert alert) async {
-    final infoHash = alert.infoHash;
-    if (infoHash == null) return;
-
-    final task = TaskManager.instance[infoHash];
-    if (task != null) {
-      LogManager.instance.i('元数据接收成功: ${task.name}');
-
-      // 更新内存中的状态为队列中（等待用户选择文件）
-      task.taskStatus = TaskStatus.queued;
-      await task.saveTaskStatus();
-    }
-  }
-
-  Future<void> _handleFinishedAlert(TwAlert alert) async {
-    final infoHash = alert.infoHash;
-    if (infoHash == null) return;
-
-    final task = TaskManager.instance[infoHash];
-    if (task != null) {
-      LogManager.instance.i('下载完成: ${task.name}');
-
-      // 更新内存中的状态
-      task.taskStatus = TaskStatus.completed;
-      task.progress = 1.0;
-
-      await task.save();
-    }
-  }
-
-  Future<void> _handleErrorAlert(TwAlert alert) async {
-    final infoHash = alert.infoHash;
-    final errorMessage = alert.errorMessage;
-    if (infoHash == null) return;
-
-    final task = TaskManager.instance[infoHash];
-    if (task != null) {
-      LogManager.instance.e('任务错误: ${task.name} - $errorMessage');
-
-      task.taskStatus = TaskStatus.error;
-      await task.saveTaskStatus();
-    }
-  }
-
-  Future<void> _handlePausedAlert(TwAlert alert) async {
-    final infoHash = alert.infoHash;
-    if (infoHash == null) return;
-
-    final task = TaskManager.instance[infoHash];
-    if (task != null) {
-      LogManager.instance.i('已暂停: ${task.name}');
-
-      task.taskStatus = TaskStatus.paused;
-      await task.saveTaskStatus();
-    }
-  }
-
-  Future<void> _handleResumedAlert(TwAlert alert) async {
-    final infoHash = alert.infoHash;
-    if (infoHash == null) return;
-
-    final task = TaskManager.instance[infoHash];
-    if (task != null) {
-      LogManager.instance.i('已恢复: ${task.name}');
-
-      task.taskStatus = TaskStatus.downloading;
-      await task.saveTaskStatus();
-    }
-  }
-
-  Future<void> _handleStateUpdateAlert(TwAlert alert) async {
-    final stateInfos = alert.taskStateInfos;
-    if (stateInfos.isEmpty) return;
-
-    for (final stateInfo in stateInfos) {
-      final infoHash = stateInfo.infoHash;
-      if (infoHash == null) continue;
-
-      final task = TaskManager.instance[infoHash];
-      if (task == null) continue;
-
-      // 映射任务状态
-      TaskStatus taskStatus;
-      switch (stateInfo.taskStatus) {
-        case TwTaskStatus.downloading:
-          taskStatus = TaskStatus.downloading;
-          break;
-        case TwTaskStatus.parsing:
-          taskStatus = TaskStatus.parsing;
-          break;
-        case TwTaskStatus.paused:
-          taskStatus = TaskStatus.paused;
-          break;
-        case TwTaskStatus.completed:
-          taskStatus = TaskStatus.completed;
-          break;
-        case TwTaskStatus.error:
-          taskStatus = TaskStatus.error;
-          break;
-        default:
-          taskStatus = TaskStatus.downloading;
-      }
-
-      // 更新任务状态字段
-      task.taskStatus = taskStatus;
-      task.progress = stateInfo.progress >= 0 ? stateInfo.progress : -1.0;
-      task.downloadRate = stateInfo.downloadRate;
-      task.uploadRate = stateInfo.uploadRate;
-      task.totalDone = stateInfo.totalWantedDone >= 0
-          ? stateInfo.totalWantedDone
-          : -1;
-      task.totalSize = stateInfo.totalWanted > 0 ? stateInfo.totalWanted : -1;
-
-      // 持久化状态和进度
-      if (task.id != null) {
-        await task.save();
-      }
-    }
-  }
-
-  Future<void> _handleSaveResumeDataAlert(TwAlert alert) async {
-    final infoHash = alert.infoHash;
-    final resumeData = alert.resumeData;
-    if (infoHash == null || resumeData == null) return;
-    await DatabaseManager.saveResumeData(infoHash, resumeData);
-  }
-
-  // ========== 全局控制 ==========
-
-  /// 暂停所有任务
-  void pauseAll() {
-    final tasks = TaskManager.instance.getTasksByTypes(taskTypes);
-    if (tasks.isEmpty) return;
-
-    for (final task in tasks) {
-      if (task.infoHash != null && task.taskStatus != TaskStatus.completed) {
-        MagnetWrapperBinding.taskPause(task.infoHash!);
-      }
-    }
-    LogManager.instance.i('全部暂停');
-  }
-
-  /// 继续所有任务
-  Future<void> resumeAll() async {
-    final tasks = TaskManager.instance.getTasksByTypes(taskTypes);
-    if (tasks.isEmpty) return;
-
-    for (final task in tasks) {
-      if (task.infoHash != null && task.taskStatus != TaskStatus.completed) {
-        // 将任务状态修改为队列中（真实加载由 download_manager 控制并发）
-        task.taskStatus = TaskStatus.queued;
-        await task.saveTaskStatus();
-      }
-    }
-    TaskManager.instance.notifyChanged();
-    LogManager.instance.i('全部开始');
+    LogManager.instance.i(
+      deleteFiles
+          ? '删除 Torrent 任务及文件: ${task.name}'
+          : '删除 Torrent 任务: ${task.name}',
+    );
   }
 
   // ========== Torrent Info ==========
 
-  /// 从任务获取文件信息列表
+  /// 从任务获取文件信息列表（供 UI 文件选择使用）
+  ///
+  /// 优先取库内已解析的文件列表；为空时（如尚未加入引擎的 torrent 文件）
+  /// 回退到直接解析本地 .torrent 文件。
   Future<List<Map<String, dynamic>>> getTorrentInfo(DownloadTask task) async {
-    if (task.infoHash == null) return [];
+    if (task.id == null) return [];
 
-    final stateInfo = MagnetWrapperBinding.taskGetStatus(task.infoHash!);
-    if (stateInfo == null) return [];
+    var files = DownloadWrapperBinding.getFileList(task.id!);
 
-    return stateInfo.files
+    if (files.isEmpty &&
+        task is MagnetDownloadTask &&
+        task.torrentPath != null) {
+      final parsed = DownloadWrapperBinding.parseTorrentFile(task.torrentPath!);
+      files = parsed.files;
+    }
+
+    return files
         .map(
           (f) => {
             'index': f.index,
-            'path': f.name ?? '',
+            'path': f.name,
             'size': f.size,
             'sizeFormatted': _formatBytes(f.size),
           },
         )
+        .toList();
+  }
+
+  /// 用户选择文件后确认下载
+  ///
+  /// 统一走库内 confirm_file_selection：落库文件选择并转入排队（跨重启有效），
+  /// 空列表表示下载全部。任务经调度进入 RESOLVING 校验（元数据 + 定名）通过后
+  /// 自动开下。不再直接操作引擎优先级 / resume，消除元数据未就绪时的时序冲突。
+  ///
+  /// [task] 任务对象
+  /// [selectedIndexes] 选中的文件索引列表；空列表表示下载全部
+  /// [totalFiles] 文件总数（保留签名兼容，库内按全量定型无需使用）
+  Future<bool> startWithSelectedFiles(
+    DownloadTask task,
+    List<int> selectedIndexes,
+    int totalFiles,
+  ) async {
+    if (task.id == null) return false;
+
+    final result = DownloadWrapperBinding.confirmFileSelection(
+      task.id!,
+      selectedIndexes,
+    );
+    if (result.code != DwReason.none) {
+      LogManager.instance.w('确认文件选择失败: ${task.name}, ${result.message}');
+      return false;
+    }
+
+    // 乐观刷新：权威状态随后由进度回调对账。
+    TaskManager.instance.notifyChanged();
+    LogManager.instance.i(
+      selectedIndexes.isEmpty
+          ? '确认下载全部: ${task.name}'
+          : '确认下载 ${selectedIndexes.length} 个文件: ${task.name}',
+    );
+    return true;
+  }
+
+  // ========== 文件列表 ==========
+
+  /// 获取文件列表（优先引擎实时数据，回退数据库持久化）
+  ///
+  /// 文件树持久化由库内在元数据就绪时完成，app 侧只读不写
+  /// （回写扁平列表会覆盖库内节点树）。
+  /// 引擎 handle 存活时从实时接口获取；handle 已释放（任务完成/失败）时
+  /// 从数据库读取持久化记录。
+  Future<List<TaskFileInfo>> getFileListWithFallback(DownloadTask task) async {
+    if (task.id == null) return [];
+
+    List<DwFileInfoData> files;
+
+    // 优先尝试引擎实时接口
+    files = DownloadWrapperBinding.getFileList(task.id!);
+
+    // 回退数据库（节点树含文件夹节点，统一在下方过滤）
+    if (files.isEmpty) {
+      files = DownloadWrapperBinding.loadTaskFiles(task.id!);
+    }
+
+    // 仍为空时尝试本地 .torrent 文件解析
+    if (files.isEmpty &&
+        task is MagnetDownloadTask &&
+        task.torrentPath != null) {
+      final parsed = DownloadWrapperBinding.parseTorrentFile(task.torrentPath!);
+      files = parsed.files;
+    }
+
+    // 仅保留文件节点并附加物理状态判定
+    return files
+        .where((f) => f.isFile)
+        .map((f) => TaskFileInfo.fromDwFile(task, f))
         .toList();
   }
 

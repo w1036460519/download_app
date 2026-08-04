@@ -1,8 +1,6 @@
-import 'dart:async';
-
-import 'database_manager.dart';
 import 'download_task.dart';
-import 'settings_manager.dart';
+import 'engine/http/download_wrapper_binding.dart';
+import 'log_manager.dart';
 import 'task_handler.dart';
 import 'task_manager.dart';
 import 'task_status.dart';
@@ -117,13 +115,6 @@ class DownloadManager {
   /// 任务处理器映射表
   final Map<int, TaskHandler> _handlers = {};
 
-  /// 下载调度定时器
-  Timer? _downloadSchedulerTimer;
-
-  /// 获取当前最大并发下载数（从设置管理器读取）
-  int get _maxConcurrentDownloads =>
-      SettingsManager.instance.maxConcurrentDownloads;
-
   /// 获取所有任务（按创建时间倒序）
   List<DownloadTask> get tasks => taskManager.tasks;
 
@@ -150,70 +141,27 @@ class DownloadManager {
     // 不在此加载任务，等待 handler 注册后再加载
   }
 
-  /// 加载数据库中的任务（需要在 handler 注册后调用）
+  /// 加载库内任务快照（需要在 handler 初始化、dw_init 完成后调用）
   Future<void> loadTasks() async {
-    await _loadTasksFromDatabase();
+    await _loadTasksFromSnapshot();
   }
 
-  /// 初始化所有处理器并启动下载调度
+  /// 初始化所有处理器
+  ///
+  /// 各处理器独立 try/catch 保护：某个处理器（如依赖不同原生库的
+  /// MagnetTaskHandler）初始化失败时不影响其他处理器与应用启动。
   Future<void> initializeHandlers() async {
     for (final handler in _handlers.values) {
-      // await handler.initialize();
+      try {
+        await handler.initialize();
+      } catch (e) {
+        LogManager.instance.e('[ERROR] 处理器初始化失败（type=${handler.taskType}）: $e');
+      }
     }
-    // startDownloadScheduler();
-  }
-
-  /// 启动下载调度定时任务
-  ///
-  /// 每 2 秒检查一次，若正在下载数少于阈值，
-  /// 从队列中选择 createTime 最旧的任务调用 loadTask 真实开始下载
-  void startDownloadScheduler() {
-    _downloadSchedulerTimer?.cancel();
-    _downloadSchedulerTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      _tryStartQueuedTasks();
-    });
-  }
-
-  /// 停止下载调度定时任务
-  void stopDownloadScheduler() {
-    _downloadSchedulerTimer?.cancel();
-    _downloadSchedulerTimer = null;
-  }
-
-  /// 尝试启动队列中的任务
-  Future<void> _tryStartQueuedTasks() async {
-    final allTasks = taskManager.tasks;
-
-    // 统计正在下载的任务数
-    final downloadingCount = allTasks
-        .where((t) => t.taskStatus == TaskStatus.downloading)
-        .length;
-    if (downloadingCount >= _maxConcurrentDownloads) return;
-
-    // 找出队列中的任务，按 createTime 升序（最旧在前）
-    final queuedTasks = allTasks
-        .where((t) => t.taskStatus == TaskStatus.queued)
-        .toList();
-    if (queuedTasks.isEmpty) return;
-
-    queuedTasks.sort((a, b) => a.createTime.compareTo(b.createTime));
-    final task = queuedTasks.first;
-
-    final handler = _handlers[task.taskType];
-    if (handler == null) return;
-
-    final success = await handler.resumeTask(task);
-    final newStatus = success ? TaskStatus.downloading : TaskStatus.error;
-    task.taskStatus = newStatus;
-    await task.saveTaskStatus();
-    taskManager.notifyChanged();
   }
 
   /// 销毁
   void destroy() {
-    // 停止调度定时器
-    stopDownloadScheduler();
-
     // 销毁所有处理器
     for (final handler in _handlers.values) {
       handler.destroy();
@@ -223,14 +171,63 @@ class DownloadManager {
     _instance = null;
   }
 
-  /// 从数据库加载任务列表（轻量模式，仅装载展示字段）
+  /// 从库内一次性拉取任务快照填充 TaskManager
   ///
-  /// 扩展字段（HTTP 的 etag/lastModified、Torrent 的 magnetUri 等）
-  /// 不在启动时加载到内存，仅在下载中 / 详情页按需从数据库读取。
-  Future<void> _loadTasksFromDatabase() async {
-    final taskList = await DatabaseManager.getAllTasksLightweight();
-    // 数据库已按 addedTime DESC 排序，批量加载到 TaskManager
+  /// dw_init 已在库内重建注册表并重新调度 downloading/queued 任务，
+  /// 此处仅读取快照用于列表展示；后续仅靠 dw_progress_cb 增量更新。
+  Future<void> _loadTasksFromSnapshot() async {
+    final snapshots = DownloadWrapperBinding.listTasks();
+    // dw_list_tasks 已按 created_at 倒序（最新在前）
+    final taskList = snapshots
+        .map(_buildTaskFromSnapshot)
+        .whereType<DownloadTask>()
+        .toList();
     taskManager.loadAll(taskList);
+  }
+
+  /// 根据快照构造对应协议的任务实例（仅展示字段）
+  DownloadTask? _buildTaskFromSnapshot(DwTaskSnapshotData s) {
+    // 按协议取识别键：BT 用 info_hash，HTTP 用 url
+    final key = s.protocol == 1 ? s.infoHash : s.url;
+    if (key.isEmpty) return null;
+    final createTime = DateTime.fromMillisecondsSinceEpoch(
+      s.createdAtMs > 0 ? s.createdAtMs : DateTime.now().millisecondsSinceEpoch,
+    );
+    final name = s.name.isNotEmpty ? s.name : key;
+
+    if (s.protocol == 1) {
+      // BT/Torrent：来源类型无法从快照区分，统一按磁力链接处理
+      return MagnetDownloadTask(
+        id: s.id,
+        name: name,
+        savePath: s.savePath,
+        sourceType: MagnetSourceType.link,
+        filename: s.filename,
+        wrapDir: s.wrapDir,
+        infoHash: s.infoHash,
+        createTime: createTime,
+        taskStatus: s.status,
+        progress: s.progress,
+        totalSize: s.totalSize,
+        totalDone: s.totalDone,
+      );
+    }
+
+    // HTTP：识别键即 URL
+    return HttpDownloadTask(
+      id: s.id,
+      name: name,
+      url: s.url,
+      savePath: s.savePath,
+      filename: s.filename,
+      wrapDir: s.wrapDir,
+      infoHash: s.url,
+      createTime: createTime,
+      taskStatus: s.status,
+      progress: s.progress,
+      totalSize: s.totalSize,
+      totalDone: s.totalDone,
+    );
   }
 
   /// 判断链接类型
@@ -333,12 +330,12 @@ class DownloadManager {
     }
   }
 
-  /// 继续任务（加入队列，等待下载调度）
+  /// 恢复任务（提交给库，由库内队列决定立即下载或排队）
   /// [trackers] 可选的额外 tracker URL 列表（仅 Torrent 类型支持）
   Future<void> resumeTask(DownloadTask task, {List<String>? trackers}) async {
     final handler = _handlers[task.taskType];
     if (handler != null) {
-      await handler.enqueueTask(task);
+      await handler.resumeTask(task, trackers: trackers);
     }
   }
 
@@ -348,14 +345,14 @@ class DownloadManager {
     if (handler != null) {
       await handler.deleteTask(task, deleteFiles: deleteFiles);
     }
-    if (task.infoHash != null) {
-      taskManager.removeTask(task.infoHash!);
+    if (task.id != null) {
+      taskManager.removeTask(task.id!);
     }
   }
 
-  /// 更新任务状态（通过 infoHash 查找，更新后自动通知 UI）
-  void updateTaskStatus(String infoHash, Map<String, dynamic> status) {
-    taskManager.updateTask(infoHash, (task) {
+  /// 更新任务状态（通过 id 查找，更新后自动通知 UI）
+  void updateTaskStatus(int id, Map<String, dynamic> status) {
+    taskManager.updateTask(id, (task) {
       final statusValue = status['taskStatus'];
       if (statusValue is TaskStatus) {
         task.taskStatus = statusValue;
@@ -370,9 +367,9 @@ class DownloadManager {
     });
   }
 
-  /// 根据 infoHash 查找任务（O(1) 查找）
-  DownloadTask? findTaskByInfoHash(String infoHash) {
-    return taskManager[infoHash];
+  /// 根据 id 查找任务（O(1) 查找）
+  DownloadTask? findById(int id) {
+    return taskManager[id];
   }
 
   /// 获取指定类型的任务列表

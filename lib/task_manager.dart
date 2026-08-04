@@ -5,10 +5,10 @@ import 'download_task.dart';
 /// 下载任务数据管理器
 ///
 /// 使用 ChangeNotifier + Map 方式管理下载任务数据。
-/// - 内部使用 Map<String, DownloadTask> 以 infoHash 为键，支持 O(1) 查找
+/// - 内部使用 `Map<int, DownloadTask>` 以数据库自增 id 为键，支持 O(1) 查找
 /// - 按创建时间倒序维护，新增/删除时保持顺序
 /// - 数据变更（新增、删除、状态更新）自动触发 notifyListeners
-/// - 页面持有 infoHash 集合，通过 getTasksByInfoHashes 获取对应数据展示
+/// - 页面持有 id 集合，通过 getTasksByIds 获取对应数据展示
 ///
 /// 启动时从数据库加载，后续添加/删除任务动态维护 map，
 /// 下载状态信息变更后修改 map 中的数据，同时页面同步刷新。
@@ -19,28 +19,28 @@ class TaskManager extends ChangeNotifier {
 
   static TaskManager get instance => _instance ??= TaskManager._();
 
-  /// 任务数据存储（infoHash -> DownloadTask）
-  final Map<String, DownloadTask> _taskMap = {};
+  /// 任务数据存储（id -> DownloadTask）
+  final Map<int, DownloadTask> _taskMap = {};
 
-  /// 有序的 infoHash 列表（按 createTime 倒序）
-  final List<String> _orderedKeys = [];
+  /// 有序的 id 列表（按 createTime 倒序）
+  final List<int> _orderedKeys = [];
 
   // ========== 数据访问 ==========
 
   /// 获取所有任务（按创建时间倒序）
   List<DownloadTask> get tasks =>
-      _orderedKeys.map((h) => _taskMap[h]).whereType<DownloadTask>().toList();
+      _orderedKeys.map((k) => _taskMap[k]).whereType<DownloadTask>().toList();
 
-  /// 根据 infoHash 获取任务（O(1) 查找）
-  DownloadTask? operator [](String infoHash) => _taskMap[infoHash];
+  /// 根据 id 获取任务（O(1) 查找）
+  DownloadTask? operator [](int id) => _taskMap[id];
 
-  /// 根据 infoHash 集合获取任务列表（按创建时间倒序）
+  /// 根据 id 集合获取任务列表（按创建时间倒序）
   ///
-  /// 页面持有 infoHash 集合，调用此方法获取对应数据展示
-  List<DownloadTask> getTasksByInfoHashes(Set<String> infoHashes) {
+  /// 页面持有 id 集合，调用此方法获取对应数据展示
+  List<DownloadTask> getTasksByIds(Set<int> ids) {
     return _orderedKeys
-        .where((h) => infoHashes.contains(h))
-        .map((h) => _taskMap[h])
+        .where((k) => ids.contains(k))
+        .map((k) => _taskMap[k])
         .whereType<DownloadTask>()
         .toList();
   }
@@ -51,14 +51,14 @@ class TaskManager extends ChangeNotifier {
   /// 是否为空
   bool get isEmpty => _taskMap.isEmpty;
 
-  /// 获取所有 infoHash 集合
-  Set<String> get infoHashes => _taskMap.keys.toSet();
+  /// 获取所有 id 集合
+  Set<int> get ids => _taskMap.keys.toSet();
 
   /// 根据任务类型获取任务列表（按创建时间倒序）
   List<DownloadTask> getTasksByType(int taskType) {
     return _orderedKeys
-        .where((h) => _taskMap[h]?.taskType == taskType)
-        .map((h) => _taskMap[h])
+        .where((k) => _taskMap[k]?.taskType == taskType)
+        .map((k) => _taskMap[k])
         .whereType<DownloadTask>()
         .toList();
   }
@@ -68,14 +68,14 @@ class TaskManager extends ChangeNotifier {
   /// 用于一个 handler 同时处理多种类型（如 torrent + magnet）的场景
   List<DownloadTask> getTasksByTypes(Set<int> taskTypes) {
     return _orderedKeys
-        .where((h) => taskTypes.contains(_taskMap[h]?.taskType))
-        .map((h) => _taskMap[h])
+        .where((k) => taskTypes.contains(_taskMap[k]?.taskType))
+        .map((k) => _taskMap[k])
         .whereType<DownloadTask>()
         .toList();
   }
 
-  /// 根据 infoHash 判断任务是否存在
-  bool contains(String infoHash) => _taskMap.containsKey(infoHash);
+  /// 根据 id 判断任务是否存在
+  bool contains(int id) => _taskMap.containsKey(id);
 
   // ========== 数据操作 ==========
 
@@ -86,9 +86,9 @@ class TaskManager extends ChangeNotifier {
     _taskMap.clear();
     _orderedKeys.clear();
     for (final task in taskList) {
-      if (task.infoHash != null) {
-        _taskMap[task.infoHash!] = task;
-        _orderedKeys.add(task.infoHash!);
+      if (task.id != null) {
+        _taskMap[task.id!] = task;
+        _orderedKeys.add(task.id!);
       }
     }
     notifyListeners();
@@ -96,32 +96,32 @@ class TaskManager extends ChangeNotifier {
 
   /// 添加任务（插入到头部，因为新任务 createTime 最新）
   void addTask(DownloadTask task) {
-    if (task.infoHash == null) return;
-    _taskMap[task.infoHash!] = task;
-    _orderedKeys.insert(0, task.infoHash!);
+    if (task.id == null) return;
+    _taskMap[task.id!] = task;
+    _orderedKeys.insert(0, task.id!);
     notifyListeners();
   }
 
   /// 将已有任务移到列表最前面（更新排序位置）
   ///
   /// 用于已存在任务被重新添加时，将其前置到最新位置
-  void moveToFront(String infoHash) {
-    if (!_taskMap.containsKey(infoHash)) return;
-    _orderedKeys.remove(infoHash);
-    _orderedKeys.insert(0, infoHash);
+  void moveToFront(int id) {
+    if (!_taskMap.containsKey(id)) return;
+    _orderedKeys.remove(id);
+    _orderedKeys.insert(0, id);
     notifyListeners();
   }
 
   /// 删除任务
-  void removeTask(String infoHash) {
-    _taskMap.remove(infoHash);
-    _orderedKeys.remove(infoHash);
+  void removeTask(int id) {
+    _taskMap.remove(id);
+    _orderedKeys.remove(id);
     notifyListeners();
   }
 
   /// 更新任务数据（在回调中修改字段，完成后自动通知）
-  void updateTask(String infoHash, void Function(DownloadTask) updater) {
-    final task = _taskMap[infoHash];
+  void updateTask(int id, void Function(DownloadTask) updater) {
+    final task = _taskMap[id];
     if (task == null) return;
     updater(task);
     notifyListeners();
@@ -129,8 +129,8 @@ class TaskManager extends ChangeNotifier {
 
   /// 替换任务实例（保留原有顺序位置）
   void replaceTask(DownloadTask newTask) {
-    if (newTask.infoHash == null) return;
-    _taskMap[newTask.infoHash!] = newTask;
+    if (newTask.id == null) return;
+    _taskMap[newTask.id!] = newTask;
     // 顺序不变，无需更新 _orderedKeys
     notifyListeners();
   }

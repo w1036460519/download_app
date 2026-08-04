@@ -27,7 +27,7 @@ class NumberStepper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
+    final colorScheme = Theme.of(context).colorScheme;
     final canDecrement = value > min;
     final canIncrement = value < max;
 
@@ -35,37 +35,29 @@ class NumberStepper extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         // 减少按钮
-        SizedBox(
-          width: 32,
-          height: 32,
-          child: IconButton.outlined(
-            icon: const Icon(Icons.remove, size: 16),
-            padding: EdgeInsets.zero,
-            onPressed: canDecrement ? () => onChanged(value - 1) : null,
-          ),
+        IconButton(
+          onPressed: canDecrement ? () => onChanged(value - 1) : null,
+          icon: const Icon(Icons.remove, size: 20),
+          color: colorScheme.primary,
         ),
         // 当前值
         SizedBox(
-          width: 36,
+          width: 44,
           child: Text(
             '$value',
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: primary,
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: colorScheme.primary,
             ),
           ),
         ),
         // 增加按钮
-        SizedBox(
-          width: 32,
-          height: 32,
-          child: IconButton.outlined(
-            icon: const Icon(Icons.add, size: 16),
-            padding: EdgeInsets.zero,
-            onPressed: canIncrement ? () => onChanged(value + 1) : null,
-          ),
+        IconButton(
+          onPressed: canIncrement ? () => onChanged(value + 1) : null,
+          icon: const Icon(Icons.add, size: 20),
+          color: colorScheme.primary,
         ),
       ],
     );

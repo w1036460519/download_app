@@ -24,7 +24,9 @@ android {
         applicationId = "com.example.download_app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // native 依赖（curl getifaddrs=API24、boost.asio aligned_alloc=API28）
+        // 决定了 libdownload_wrapper.so 的最低 API 为 28，minSdk 必须与之对齐
+        minSdk = 28
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
