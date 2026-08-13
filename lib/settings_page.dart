@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'components/animations.dart';
-import 'components/number_stepper.dart';
 import 'settings_manager.dart';
 
 /// 设置内容体（可嵌入任意容器）
@@ -121,7 +120,6 @@ class _SettingsBodyState extends State<SettingsBody> {
 
   Widget _buildThemeTrailing() {
     return SegmentedButton<AppThemeMode>(
-      showSelectedIcon: false,
       segments: const [
         ButtonSegment(value: AppThemeMode.system, label: Text('系统')),
         ButtonSegment(value: AppThemeMode.light, label: Text('浅色')),
@@ -138,14 +136,28 @@ class _SettingsBodyState extends State<SettingsBody> {
   Widget _buildDownloadSection() {
     final children = <Widget>[
       // 同时下载数
-      ListTile(
-        title: const Text('同时下载数'),
-        trailing: NumberStepper(
-          value: _settings.maxConcurrentDownloads,
-          min: 1,
-          max: 10,
-          onChanged: (v) =>
-              setState(() => _settings.maxConcurrentDownloads = v),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('同时下载数'),
+                Text('${_settings.maxConcurrentDownloads} 个任务'),
+              ],
+            ),
+            Slider(
+              value: _settings.maxConcurrentDownloads.toDouble(),
+              min: 1,
+              max: 10,
+              divisions: 9,
+              label: '${_settings.maxConcurrentDownloads}',
+              onChanged: (v) =>
+                  setState(() => _settings.maxConcurrentDownloads = v.round()),
+            ),
+          ],
         ),
       ),
     ];

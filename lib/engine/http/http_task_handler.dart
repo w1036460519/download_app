@@ -81,10 +81,10 @@ class HttpTaskHandler implements TaskHandler {
   ///
   /// 仅更新内存中的 HttpDownloadTask（UI 实时刷新），持久化由库内完成。
   void _onProgress(HttpDownloadTask httpTask) {
-    final id = httpTask.id;
-    if (id == null) return;
+    final key = httpTask.key;
+    if (key == null) return;
 
-    final task = TaskManager.instance[id];
+    final task = TaskManager.instance[key];
     if (task == null) return;
 
     // 更新任务状态和进度
@@ -95,9 +95,9 @@ class HttpTaskHandler implements TaskHandler {
     task.downloadRate = httpTask.downloadRate >= 0 ? httpTask.downloadRate : -1;
     task.uploadRate = -1;
     task.filename = httpTask.filename;
-    // 重名包层目录名随引擎探测定名产生，进度帧携带即回填
-    if (httpTask.wrapDir != null && httpTask.wrapDir!.isNotEmpty) {
-      task.wrapDir = httpTask.wrapDir;
+    // 同步 contentRoot
+    if (httpTask.contentRoot.isNotEmpty) {
+      task.contentRoot = httpTask.contentRoot;
     }
 
     TaskManager.instance.notifyChanged();
@@ -138,11 +138,12 @@ class HttpTaskHandler implements TaskHandler {
         continue;
       }
 
-      final id = result.id;
+      // 库内回填的 TaskKey；HTTP 任务 naturalKey = url
+      final key = result.key ?? TaskKey.http(url);
 
-      // 任务已存在（库幂等返回既有 id）：前移到最新位置
-      if (TaskManager.instance.contains(id)) {
-        TaskManager.instance.moveToFront(id);
+      // 任务已存在（库幂等返回既有 key）：前移到最新位置
+      if (TaskManager.instance.contains(key)) {
+        TaskManager.instance.moveToFront(key);
         createdUrls.add(url);
         LogManager.instance.i('HTTP 任务已存在，前移: $url');
         continue;
@@ -150,7 +151,7 @@ class HttpTaskHandler implements TaskHandler {
 
       // 仅创建内存态任务用于展示；filename 留空，等库内定名后经进度回调回填
       final task = HttpDownloadTask(
-        id: id,
+        key: key,
         name: displayName ?? _shortenUrl(url),
         url: url,
         savePath: savePath,
@@ -170,10 +171,11 @@ class HttpTaskHandler implements TaskHandler {
   @override
   Future<void> pauseTask(DownloadTask task) async {
     if (task.taskType != DownloadTaskType.http) return;
-    if (task.id == null) return;
+    final key = task.key;
+    if (key == null) return;
     if (task.taskStatus == TaskStatus.completed) return;
 
-    final result = DownloadWrapperBinding.pauseTask(task.id!);
+    final result = DownloadWrapperBinding.pauseTask(key);
     if (result.code == DwReason.none) {
       // 乐观更新内存态，库内进度回调随后会做最终对账
       task.taskStatus = TaskStatus.paused;
@@ -187,10 +189,11 @@ class HttpTaskHandler implements TaskHandler {
   @override
   Future<bool> resumeTask(DownloadTask task, {List<String>? trackers}) async {
     if (task.taskType != DownloadTaskType.http) return false;
-    if (task.id == null) return false;
+    final key = task.key;
+    if (key == null) return false;
 
-    // HTTP resume：库内按 id 回读全字段做续传与队列调度
-    final result = DownloadWrapperBinding.resumeTask(task.id!);
+    // HTTP resume：库内按 key 回读全字段做续传与队列调度
+    final result = DownloadWrapperBinding.resumeTask(key);
 
     if (result.code == DwReason.none) {
       LogManager.instance.i('恢复 HTTP 任务: ${task.name}');
@@ -204,14 +207,15 @@ class HttpTaskHandler implements TaskHandler {
   @override
   Future<void> deleteTask(DownloadTask task, {bool deleteFiles = false}) async {
     if (task.taskType != DownloadTaskType.http) return;
-    if (task.id == null) return;
+    final key = task.key;
+    if (key == null) return;
 
     // 从 C 层删除（库内同步删除持久化记录；deleteFiles=true 时由库内待引擎
     // 释放资源后删除落盘文件，Dart 层不再直接操作磁盘）
-    DownloadWrapperBinding.deleteTask(task.id!, deleteFiles: deleteFiles);
+    DownloadWrapperBinding.deleteTask(key, deleteFiles: deleteFiles);
 
     // 从 TaskManager 移除
-    TaskManager.instance.removeTask(task.id!);
+    TaskManager.instance.removeTask(key);
 
     LogManager.instance.i(
       deleteFiles ? '删除 HTTP 任务及文件: ${task.name}' : '删除 HTTP 任务: ${task.name}',

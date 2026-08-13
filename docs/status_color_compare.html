@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>状态色系对比：M3 色槽 vs Apple HIG</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px;
+    font: 14px/1.6 -apple-system, "SF Pro Text", "PingFang SC", sans-serif;
+    background: #F2F2F7; color: #1C1C1E;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #6E6E73; font-size: 13px; margin-bottom: 28px; }
+  .grid {
+    display: grid;
+    grid-template-columns: 120px repeat(4, 1fr);
+    gap: 10px;
+    max-width: 1000px;
+  }
+  .head {
+    font-size: 12px; font-weight: 600; color: #6E6E73;
+    text-transform: uppercase; letter-spacing: .04em;
+    padding-bottom: 4px; align-self: end;
+  }
+  .label {
+    font-weight: 600; align-self: center; font-size: 13px;
+  }
+  .label small { display: block; font-weight: 400; color: #8E8E93; font-size: 11px; }
+  .cell {
+    border-radius: 10px; padding: 12px 10px; text-align: center;
+    border: 1px solid rgba(0,0,0,.08);
+  }
+  .cell.light { background: #FFFFFF; }
+  .cell.dark  { background: #1C1C1E; border-color: rgba(255,255,255,.14); }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-weight: 600; font-size: 13px;
+  }
+  .dot { width: 16px; height: 16px; border-radius: 50%; flex: none; }
+  .hex {
+    display: block; margin-top: 6px;
+    font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #8E8E93;
+  }
+  .cell.dark .hex { color: #98989D; }
+  .na {
+    color: #C7C7CC; font-size: 12px; font-style: italic;
+  }
+  .cell.dark .na { color: #48484A; }
+  .note {
+    max-width: 1000px; margin-top: 28px; padding: 16px 18px;
+    background: #FFFFFF; border-radius: 12px; font-size: 13px;
+    border: 1px solid rgba(0,0,0,.06);
+  }
+  .note b { display: block; margin-bottom: 6px; }
+  .note ul { margin: 0; padding-left: 18px; }
+  .note li { margin: 3px 0; color: #3A3A3C; }
+  .warn { color: #C93400; }
+  .divider { grid-column: 1 / -1; height: 1px; background: rgba(0,0,0,.08); margin: 6px 0; }
+</style>
+</head>
+<body>
+
+<h1>状态色系对比</h1>
+<div class="sub">
+  M3 值为实测派生结果（种子 #007AFF，vibrant 变体）；HIG 值取 Apple System Colors 亮暗成对值。
+  色块置于各自模式的真实背景上（亮 #FFFFFF / 暗 #1C1C1E）。
+</div>
+
+<div class="grid">
+  <div class="head"></div>
+  <div class="head">M3 · 亮色</div>
+  <div class="head">HIG · 亮色</div>
+  <div class="head">M3 · 暗色</div>
+  <div class="head">HIG · 暗色</div>
+
+  <!-- 主题蓝 -->
+  <div class="label">主题蓝<small>downloading / primary</small></div>
+  <div class="cell light">
+    <span class="chip"><span class="dot" style="background:#005BC1"></span>下载中</span>
+    <span class="hex">#005BC1</span>
+  </div>
+  <div class="cell light">
+    <span class="chip"><span class="dot" style="background:#007AFF"></span>下载中</span>
+    <span class="hex">#007AFF</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#ADC6FF"><span class="dot" style="background:#ADC6FF"></span>下载中</span>
+    <span class="hex">#ADC6FF</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#0A84FF"><span class="dot" style="background:#0A84FF"></span>下载中</span>
+    <span class="hex">#0A84FF</span>
+  </div>
+
+  <div class="divider"></div>
+
+  <!-- error -->
+  <div class="label">错误<small>error</small></div>
+  <div class="cell light">
+    <span class="chip" style="color:#BA1A1A"><span class="dot" style="background:#BA1A1A"></span>失败</span>
+    <span class="hex">#BA1A1A · colorScheme.error</span>
+  </div>
+  <div class="cell light">
+    <span class="chip" style="color:#FF383C"><span class="dot" style="background:#FF383C"></span>失败</span>
+    <span class="hex">#FF383C · systemRed</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#FFB4AB"><span class="dot" style="background:#FFB4AB"></span>失败</span>
+    <span class="hex">#FFB4AB · colorScheme.error</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#FF4245"><span class="dot" style="background:#FF4245"></span>失败</span>
+    <span class="hex">#FF4245 · systemRed</span>
+  </div>
+
+  <div class="divider"></div>
+
+  <!-- resolving -->
+  <div class="label">解析中<small>resolving</small></div>
+  <div class="cell light">
+    <span class="chip" style="color:#625789"><span class="dot" style="background:#625789"></span>解析中</span>
+    <span class="hex">#625789 · tertiary（蓝紫）</span>
+  </div>
+  <div class="cell light">
+    <span class="chip" style="color:#00C3D0"><span class="dot" style="background:#00C3D0"></span>解析中</span>
+    <span class="hex">#00C3D0 · systemTeal</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#CBBFF8"><span class="dot" style="background:#CBBFF8"></span>解析中</span>
+    <span class="hex">#CBBFF8 · tertiary（蓝紫）</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#00D2E0"><span class="dot" style="background:#00D2E0"></span>解析中</span>
+    <span class="hex">#00D2E0 · systemTeal</span>
+  </div>
+
+  <div class="divider"></div>
+
+  <!-- completed -->
+  <div class="label">已完成<small>completed</small></div>
+  <div class="cell light">
+    <span class="chip" style="color:#595C7E"><span class="dot" style="background:#595C7E"></span>已完成</span>
+    <span class="hex na">无绿色槽 · 只能借 secondary #595C7E</span>
+  </div>
+  <div class="cell light">
+    <span class="chip" style="color:#34C759"><span class="dot" style="background:#34C759"></span>已完成</span>
+    <span class="hex">#34C759 · systemGreen</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#C1C4EB"><span class="dot" style="background:#C1C4EB"></span>已完成</span>
+    <span class="hex na">无绿色槽 · 只能借 secondary #C1C4EB</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#30D158"><span class="dot" style="background:#30D158"></span>已完成</span>
+    <span class="hex">#30D158 · systemGreen</span>
+  </div>
+
+  <div class="divider"></div>
+
+  <!-- paused -->
+  <div class="label">暂停<small>paused</small></div>
+  <div class="cell light">
+    <span class="chip" style="color:#625789"><span class="dot" style="background:#625789"></span>暂停</span>
+    <span class="hex na">无橙色槽 · 与解析中撞色 #625789</span>
+  </div>
+  <div class="cell light">
+    <span class="chip" style="color:#FF8D28"><span class="dot" style="background:#FF8D28"></span>暂停</span>
+    <span class="hex">#FF8D28 · systemOrange</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#CBBFF8"><span class="dot" style="background:#CBBFF8"></span>暂停</span>
+    <span class="hex na">无橙色槽 · 与解析中撞色 #CBBFF8</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#FF9230"><span class="dot" style="background:#FF9230"></span>暂停</span>
+    <span class="hex">#FF9230 · systemOrange</span>
+  </div>
+
+  <div class="divider"></div>
+
+  <!-- queued -->
+  <div class="label">队列等待<small>queued</small></div>
+  <div class="cell light">
+    <span class="chip" style="color:#424753"><span class="dot" style="background:#424753"></span>队列等待中</span>
+    <span class="hex">#424753 · onSurfaceVariant</span>
+  </div>
+  <div class="cell light">
+    <span class="chip" style="color:#8E8E93"><span class="dot" style="background:#8E8E93"></span>队列等待中</span>
+    <span class="hex">#8E8E93 · systemGray</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#C2C6D6"><span class="dot" style="background:#C2C6D6"></span>队列等待中</span>
+    <span class="hex">#C2C6D6 · onSurfaceVariant</span>
+  </div>
+  <div class="cell dark">
+    <span class="chip" style="color:#8E8E93"><span class="dot" style="background:#8E8E93"></span>队列等待中</span>
+    <span class="hex">#8E8E93 · systemGray（亮暗同值）</span>
+  </div>
+</div>
+
+<div class="note">
+  <b>差异要点</b>
+  <ul>
+    <li><b>主题蓝</b>：M3 亮色把种子压到 #005BC1（tone 40 约束，偏深），暗色则翻成极浅的 #ADC6FF；HIG 两侧都保持饱和蓝。</li>
+    <li><b>error</b>：M3 亮色 #BA1A1A 偏暗红砖色，暗色 #FFB4AB 是浅粉红（对比度优先）；HIG 两侧都是鲜红，警示感更强。</li>
+    <li><b>解析中</b>：M3 的 tertiary 在蓝种子下派生为<span class="warn">蓝紫色</span>，完全不是青色。</li>
+    <li class="warn"><b>已完成 / 暂停</b>：M3 没有绿、橙色槽。若强行借用 secondary / tertiary，二者会与"解析中"撞成同一蓝紫系，三个状态在列表里无法区分。</li>
+    <li><b>队列等待</b>：M3 的 onSurfaceVariant 带蓝调（#424753）；HIG systemGray 是中性灰，且亮暗同值。</li>
+  </ul>
+</div>
+
+</body>
+</html>

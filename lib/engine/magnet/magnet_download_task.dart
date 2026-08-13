@@ -42,14 +42,13 @@ class MagnetDownloadTask extends DownloadTask {
   final String? torrentPath;
 
   MagnetDownloadTask({
-    super.id,
+    super.key,
     required super.name,
     required super.savePath,
     required this.sourceType,
     this.magnetUri,
     this.torrentPath,
     super.filename,
-    super.wrapDir,
     super.infoHash,
     super.createTime,
     super.taskStatus,
@@ -58,6 +57,8 @@ class MagnetDownloadTask extends DownloadTask {
     super.totalDone,
     super.downloadRate,
     super.uploadRate,
+    super.source,
+    super.contentRoot,
   }) : super(taskType: DownloadTaskType.magnet);
 
   /// 是否为磁力链接来源
@@ -83,14 +84,19 @@ class MagnetDownloadTask extends DownloadTask {
       map['sourceType'] as int? ?? 0,
     );
     return MagnetDownloadTask(
-      id: map['id'] as int?,
+      key: map['key'] != null
+          ? TaskKey(
+              keyType: map['keyType'] as int? ?? kKeyTypeBt,
+              naturalKey: map['key'] as String,
+            )
+          : null,
       name: map['name'] ?? '',
       savePath: map['savePath'] ?? '',
       sourceType: sourceType,
       magnetUri: map['magnetUri'] as String?,
       torrentPath: map['torrentPath'] as String?,
       filename: map['filename'],
-      wrapDir: map['wrapDir'],
+      contentRoot: map['contentRoot'] ?? '',
       infoHash: map['infoHash'],
       createTime: DateTime.parse(map['addedTime']),
       taskStatus: status,

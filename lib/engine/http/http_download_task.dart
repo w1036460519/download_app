@@ -34,11 +34,10 @@ class HttpDownloadTask extends DownloadTask {
   String traceId;
 
   HttpDownloadTask({
-    super.id,
+    super.key,
     required super.name,
     required super.savePath,
     super.filename,
-    super.wrapDir,
     super.infoHash,
     super.createTime,
     super.taskStatus,
@@ -47,6 +46,8 @@ class HttpDownloadTask extends DownloadTask {
     super.totalDone,
     super.downloadRate,
     super.uploadRate,
+    super.source,
+    super.contentRoot,
     required this.url,
     this.supportRange = 0,
     this.etag,
@@ -72,12 +73,17 @@ class HttpDownloadTask extends DownloadTask {
       map['taskStatus'] ?? TaskStatus.downloading.value,
     );
     return HttpDownloadTask(
-      id: map['id'] as int?,
+      key: map['key'] != null
+          ? TaskKey(
+              keyType: map['keyType'] as int? ?? kKeyTypeHttp,
+              naturalKey: map['key'] as String,
+            )
+          : null,
       name: map['name'] ?? '',
       url: map['url'] ?? map['infoHash'] ?? '',
       savePath: map['savePath'] ?? map['outputPath'] ?? '',
       filename: map['filename'],
-      wrapDir: map['wrapDir'],
+      contentRoot: map['contentRoot'] ?? '',
       infoHash: map['infoHash'] ?? map['url'],
       createTime: DateTime.parse(map['addedTime']),
       taskStatus: status,
@@ -95,15 +101,20 @@ class HttpDownloadTask extends DownloadTask {
   /// HTTP 协议下识别键为下载 URL，同时作为 infoHash 与 url 字段来源。
   factory HttpDownloadTask.fromStruct(DwProgress p) {
     final url = p.url.address != 0 ? p.url.toDartString() : '';
-    final wrap = p.wrapDir.address != 0 ? p.wrapDir.toDartString() : '';
+    final naturalKey = p.key.naturalKey.address != 0
+        ? p.key.naturalKey.toDartString()
+        : url;
+    final key = TaskKey(keyType: p.key.keyType, naturalKey: naturalKey);
 
     return HttpDownloadTask(
-      id: p.id != 0 ? p.id : null,
+      key: key,
       name: p.filename.address != 0 ? p.filename.toDartString() : '',
       savePath: p.outputPath.address != 0 ? p.outputPath.toDartString() : '',
+      contentRoot: p.contentRoot.address != 0
+          ? p.contentRoot.toDartString()
+          : '',
       url: url,
       filename: p.filename.address != 0 ? p.filename.toDartString() : null,
-      wrapDir: wrap.isNotEmpty ? wrap : null,
       infoHash: url.isNotEmpty ? url : null,
       taskStatus: TaskStatus.fromValue(p.taskStatus),
       progress: p.progress,
@@ -118,6 +129,7 @@ class HttpDownloadTask extends DownloadTask {
           ? p.lastModified.toDartString()
           : '',
       message: p.message.address != 0 ? p.message.toDartString() : '',
+      source: p.source,
     );
   }
 

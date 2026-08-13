@@ -28,7 +28,10 @@ enum TaskStatus {
   queued(4, '队列等待中'),
 
   /// 解析中（BT 等待元数据/唯一名定名；就绪后按确认位转下载或回落暂停待选择）
-  resolving(5, '解析中');
+  resolving(5, '解析中'),
+
+  /// 已失效（物理文件不存在，仅可删除）
+  invalidated(7, '已失效');
 
   final int value;
   final String description;
