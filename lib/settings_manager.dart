@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import 'utils/nickname_util.dart';
 
@@ -69,6 +70,7 @@ class SettingsManager extends ChangeNotifier {
   static const String _keyProxyPassword = 'proxy_password';
   static const String _keyThemeMode = 'theme_mode';
   static const String _keyNickname = 'nickname';
+  static const String _keyClientId = 'client_id';
 
   // ========== 配置项 ==========
 
@@ -167,6 +169,10 @@ class SettingsManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 终端唯一标识（UUID v4 去连字符，32 字符 hex；首次启动生成后持久化）
+  String _clientId = '';
+  String get clientId => _clientId;
+
   /// 用户昵称（首次启动随机生成动物昵称并持久化，此后保持不变）
   String _nickname = '';
   String get nickname => _nickname;
@@ -211,6 +217,13 @@ class SettingsManager extends ChangeNotifier {
     if (_nickname.isEmpty) {
       _nickname = generateAnimalNickname();
       _prefs?.setString(_keyNickname, _nickname);
+    }
+
+    // 终端唯一标识：首次启动生成 UUID v4（去连字符，32 字符 hex）并持久化
+    _clientId = _prefs?.getString(_keyClientId) ?? '';
+    if (_clientId.isEmpty) {
+      _clientId = const Uuid().v4().replaceAll('-', '');
+      _prefs?.setString(_keyClientId, _clientId);
     }
   }
 

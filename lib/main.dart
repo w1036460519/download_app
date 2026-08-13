@@ -1,6 +1,6 @@
 import 'package:download_app/download_manager_page.dart';
 import 'package:flutter/material.dart';
-import 'package:media_kit/media_kit.dart';
+import 'package:super_player/super_player.dart';
 
 import 'download_manager.dart';
 import 'engine/http/http_task_handler.dart';
@@ -10,9 +10,6 @@ import 'settings_manager.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  // 初始化 media_kit 播放栈（边下边播）
-  MediaKit.ensureInitialized();
 
   // 初始化日志管理器
   await LogManager.instance.initialize();
@@ -32,6 +29,12 @@ void main() async {
   // 初始化处理器并加载任务
   await DownloadManager.instance.initializeHandlers();
   await DownloadManager.instance.loadTasks();
+
+  // 初始化腾讯云播放器 License（仅 Android/iOS 生效）
+  SuperPlayerPlugin.setGlobalLicense(
+    'https://1256641259.trtcube-license.cn/license/v2/1256641259_1/v_cube.license',
+    '84a367af3cfcb81eafc84faa5d9ea269',
+  );
 
   runApp(const MyApp());
 }

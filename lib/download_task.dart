@@ -1,7 +1,12 @@
+import 'dart:io';
+
+import 'engine/http/download_wrapper_binding.dart';
 import 'engine/http/http_download_task.dart';
 import 'engine/magnet/magnet_download_task.dart';
 import 'task_status.dart';
 
+export 'engine/http/download_wrapper_binding.dart'
+    show TaskKey, kKeyTypeHttp, kKeyTypeBt, kKeyTypeLocal;
 export 'engine/http/http_download_task.dart';
 export 'engine/magnet/magnet_download_task.dart';
 
@@ -14,8 +19,13 @@ export 'engine/magnet/magnet_download_task.dart';
 class DownloadTask {
   // ========== 标识字段 ==========
 
-  /// 数据库自增 ID
-  final int? id;
+  /// 任务唯一键（keyType + naturalKey，对应 C 端 `dw_task_key_t`）
+  ///
+  /// 复合主键取代旧 64字符hex taskId：
+  ///   - HTTP 任务：naturalKey = url
+  ///   - BT   任务：naturalKey = info_hash
+  ///   - LOCAL 任务：naturalKey = content_root
+  final TaskKey? key;
 
   /// 任务名称
   final String name;
@@ -32,12 +42,15 @@ class DownloadTask {
   /// 文件名
   String? filename;
 
-  /// 重名包层目录名（原名(n)）；未冲突为 null。
-  /// 物理路径 = savePath/wrapDir/name。
-  String? wrapDir;
+  /// save_path 下的实际根目录名（物理路径 = savePath/contentRoot）
+  /// 空串 = 尚未定名（PARSED 前）。
+  String contentRoot;
 
   /// 创建时间
   final DateTime createTime;
+
+  /// 来源：0=本地任务 1=本地文件 2=远程文件
+  final int source;
 
   // ========== 展示字段 ==========
 
@@ -64,13 +77,13 @@ class DownloadTask {
   // ========== 构造 ==========
 
   DownloadTask({
-    this.id,
+    this.key,
     required this.name,
     required this.taskType,
     this.infoHash,
     required this.savePath,
     this.filename,
-    this.wrapDir,
+    this.contentRoot = '',
     DateTime? createTime,
     this.taskStatus = TaskStatus.downloading,
     this.progress = -1.0,
@@ -78,7 +91,15 @@ class DownloadTask {
     this.totalDone = -1,
     this.downloadRate = -1,
     this.uploadRate = -1,
+    this.source = 0,
   }) : createTime = createTime ?? DateTime.now();
+
+  /// 兼容旧 API：等同于 `key?.naturalKey`。
+  ///
+  /// UI 层（选择状态、播放器导航）以 naturalKey 作为字符串标识使用。
+  /// 注意：naturalKey 在 keyType 间不冲突（url / info_hash / content_root
+  /// 三类取值域互不相交），所以用 naturalKey 字符串作主键不会跨类型冲突。
+  String? get taskId => key?.naturalKey;
 
   // ========== 计算属性 ==========
 
@@ -94,6 +115,9 @@ class DownloadTask {
   /// 是否在队列中等待
   bool get isQueued => taskStatus == TaskStatus.queued;
 
+  /// 展示名：name 字段已含可能的 (n) 后缀（C 端统一规则），直接透传。
+  String get displayName => name;
+
   /// 获取进度百分比字符串；未知时返回空字符串
   String get progressPercent {
     if (progress < 0) return '';
@@ -101,23 +125,19 @@ class DownloadTask {
     return '${(rawProgress * 100).toStringAsFixed(1)}%';
   }
 
-  /// 是否重名包层任务：wrapDir 非空即落盘时包了一层唯一目录 savePath/wrapDir。
-  bool get isWrapped {
-    final w = wrapDir;
-    return w != null && w.isNotEmpty;
-  }
-
-  /// 有效落盘目录：包层任务为 savePath/wrapDir，否则 savePath。
+  /// 有效落盘目录：savePath / contentRoot（contentRoot 为空时回退到 name 兼容旧数据）。
   /// 所有物理路径拼接（播放代理、文件状态判定等）统一经此获取。
-  String get effectiveDir => isWrapped ? '$savePath/$wrapDir' : savePath;
+  String get effectiveDir =>
+      '$savePath${Platform.pathSeparator}${contentRoot.isNotEmpty ? contentRoot : name}';
 
   /// 转换为数据库存储格式（子类重写添加协议特有字段）
   Map<String, dynamic> toMap() => {
-    if (id != null) 'id': id,
+    if (key != null) 'keyType': key!.keyType,
+    if (key != null) 'key': key!.naturalKey,
     'name': name,
     'savePath': savePath,
     'filename': filename,
-    'wrapDir': wrapDir,
+    'contentRoot': contentRoot,
     'infoHash': infoHash,
     'addedTime': createTime.toIso8601String(),
     'taskType': taskType,
@@ -136,14 +156,20 @@ class DownloadTask {
       return MagnetDownloadTask.fromMap(map);
     }
     // fallback
+    final key = map['key'] != null
+        ? TaskKey(
+            keyType: map['keyType'] as int? ?? kKeyTypeLocal,
+            naturalKey: map['key'] as String,
+          )
+        : null;
     return DownloadTask(
-      id: map['id'] as int?,
+      key: key,
       name: map['name'] ?? '',
       taskType: taskType,
       infoHash: map['infoHash'],
       savePath: map['savePath'] ?? '',
       filename: map['filename'],
-      wrapDir: map['wrapDir'],
+      contentRoot: map['contentRoot'] ?? '',
       createTime: DateTime.parse(map['addedTime']),
       taskStatus: TaskStatus.fromValue(
         map['taskStatus'] ?? TaskStatus.downloading.value,

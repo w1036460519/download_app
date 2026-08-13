@@ -1,6 +1,7 @@
 import 'download_task.dart';
 import 'engine/http/download_wrapper_binding.dart';
 import 'log_manager.dart';
+import 'settings_manager.dart';
 import 'task_handler.dart';
 import 'task_manager.dart';
 import 'task_status.dart';
@@ -160,6 +161,30 @@ class DownloadManager {
     }
   }
 
+  /// 扫描本地文件并校验存在性（增量添加 + 失效标记）
+  ///
+  /// 1. 增量扫描 save_path 目录，新文件注册为本地任务（source=1，已完成态）
+  /// 2. 校验既有本地任务的物理文件存在性，缺失则标记为 INVALIDATED
+  /// 3. 重新加载全量快照以同步失效状态
+  Future<void> scanAndValidateLocalTasks() async {
+    final savePath = SettingsManager.instance.effectiveDownloadPath;
+    if (savePath.isEmpty) return;
+    try {
+      // 增量扫描：仅新增，不删除旧记录
+      final newSnapshots = DownloadWrapperBinding.scanLocalTasks(savePath);
+      for (final s in newSnapshots) {
+        final task = _buildTaskFromSnapshot(s);
+        if (task != null) taskManager.addTask(task);
+      }
+      // 校验存在性：物理文件不存在则标记 INVALIDATED
+      DownloadWrapperBinding.validateLocalTasks(savePath);
+      // 重新加载全量快照以同步失效状态
+      await _loadTasksFromSnapshot();
+    } catch (e) {
+      LogManager.instance.e('[ERROR] 本地任务扫描失败: $e');
+    }
+  }
+
   /// 销毁
   void destroy() {
     // 销毁所有处理器
@@ -187,7 +212,36 @@ class DownloadManager {
 
   /// 根据快照构造对应协议的任务实例（仅展示字段）
   DownloadTask? _buildTaskFromSnapshot(DwTaskSnapshotData s) {
-    // 按协议取识别键：BT 用 info_hash，HTTP 用 url
+    // 本地文件任务：识别键为文件名
+    if (s.source == 1) {
+      final name = s.name.isNotEmpty ? s.name : s.filename ?? '';
+      if (name.isEmpty) return null;
+      final createTime = DateTime.fromMillisecondsSinceEpoch(
+        s.createdAtMs > 0
+            ? s.createdAtMs
+            : DateTime.now().millisecondsSinceEpoch,
+      );
+      // 本地文件任务：keyType=LOCAL，naturalKey=contentRoot
+      final key = s.key.keyType == kKeyTypeLocal
+          ? s.key
+          : TaskKey.local(s.contentRoot.isNotEmpty ? s.contentRoot : name);
+      return DownloadTask(
+        key: key,
+        name: name,
+        taskType: DownloadTaskType.http,
+        savePath: s.savePath,
+        filename: s.filename,
+        contentRoot: s.contentRoot,
+        createTime: createTime,
+        taskStatus: s.status,
+        progress: s.progress,
+        totalSize: s.totalSize,
+        totalDone: s.totalDone,
+        source: s.source,
+      );
+    }
+
+    // 下载任务：按协议取识别键（BT 用 info_hash，HTTP 用 url）
     final key = s.protocol == 1 ? s.infoHash : s.url;
     if (key.isEmpty) return null;
     final createTime = DateTime.fromMillisecondsSinceEpoch(
@@ -198,12 +252,12 @@ class DownloadManager {
     if (s.protocol == 1) {
       // BT/Torrent：来源类型无法从快照区分，统一按磁力链接处理
       return MagnetDownloadTask(
-        id: s.id,
+        key: TaskKey.bt(s.infoHash),
         name: name,
         savePath: s.savePath,
         sourceType: MagnetSourceType.link,
         filename: s.filename,
-        wrapDir: s.wrapDir,
+        contentRoot: s.contentRoot,
         infoHash: s.infoHash,
         createTime: createTime,
         taskStatus: s.status,
@@ -215,12 +269,12 @@ class DownloadManager {
 
     // HTTP：识别键即 URL
     return HttpDownloadTask(
-      id: s.id,
+      key: TaskKey.http(s.url),
       name: name,
       url: s.url,
       savePath: s.savePath,
       filename: s.filename,
-      wrapDir: s.wrapDir,
+      contentRoot: s.contentRoot,
       infoHash: s.url,
       createTime: createTime,
       taskStatus: s.status,
@@ -345,14 +399,14 @@ class DownloadManager {
     if (handler != null) {
       await handler.deleteTask(task, deleteFiles: deleteFiles);
     }
-    if (task.id != null) {
-      taskManager.removeTask(task.id!);
+    if (task.key != null) {
+      taskManager.removeTask(task.key!);
     }
   }
 
-  /// 更新任务状态（通过 id 查找，更新后自动通知 UI）
-  void updateTaskStatus(int id, Map<String, dynamic> status) {
-    taskManager.updateTask(id, (task) {
+  /// 更新任务状态（通过 naturalKey 查找，更新后自动通知 UI）
+  void updateTaskStatus(String naturalKey, Map<String, dynamic> status) {
+    taskManager.updateTaskById(naturalKey, (task) {
       final statusValue = status['taskStatus'];
       if (statusValue is TaskStatus) {
         task.taskStatus = statusValue;
@@ -367,9 +421,9 @@ class DownloadManager {
     });
   }
 
-  /// 根据 id 查找任务（O(1) 查找）
-  DownloadTask? findById(int id) {
-    return taskManager[id];
+  /// 根据 naturalKey 查找任务（O(N) 扫描）
+  DownloadTask? findById(String naturalKey) {
+    return taskManager.byNaturalKey(naturalKey);
   }
 
   /// 获取指定类型的任务列表

@@ -26,16 +26,6 @@ class MagnetTaskHandler implements TaskHandler {
   /// 是否已初始化
   bool _initialized = false;
 
-  /// 新建待选择文件的任务 id（add 成功后由页面取走，逐个弹出文件选择弹窗）
-  final List<int> _pendingSelectionIds = [];
-
-  /// 取走并清空待选择任务 id 列表
-  List<int> takePendingSelectionIds() {
-    final ids = List<int>.from(_pendingSelectionIds);
-    _pendingSelectionIds.clear();
-    return ids;
-  }
-
   @override
   int get taskType => DownloadTaskType.torrent;
 
@@ -64,8 +54,9 @@ class MagnetTaskHandler implements TaskHandler {
   ///
   /// 仅更新内存中的任务（UI 实时刷新），持久化由库内完成。
   void _onBtProgress(DwBtProgress p) {
-    if (p.id == 0) return;
-    final task = TaskManager.instance[p.id];
+    final key = p.key;
+    if (key.naturalKey.isEmpty) return;
+    final task = TaskManager.instance[key];
     if (task == null) return;
 
     task.taskStatus = p.status;
@@ -77,9 +68,9 @@ class MagnetTaskHandler implements TaskHandler {
     if (p.filename != null && p.filename!.isNotEmpty) {
       task.filename = p.filename;
     }
-    // 重名包层目录名随定名事件产生（RESOLVING 判重后），进度帧携带即回填
-    if (p.wrapDir != null && p.wrapDir!.isNotEmpty) {
-      task.wrapDir = p.wrapDir;
+    // 同步 contentRoot（PARSED 后由 wrapper 推送）
+    if (p.contentRoot.isNotEmpty) {
+      task.contentRoot = p.contentRoot;
     }
 
     TaskManager.instance.notifyChanged();
@@ -125,7 +116,7 @@ class MagnetTaskHandler implements TaskHandler {
       }
 
       // 提交到库：库内幂等，已存在则返回既有 id
-      // - 磁力链接需先获取元数据；torrent 文件需等待用户选择文件
+      // 所有任务直接入队 QUEUED，不等待文件选择。
       final result = DownloadWrapperBinding.addTorrentTask(
         magnetLink: isMagnet ? source : null,
         torrentFile: isMagnet ? null : source,
@@ -138,32 +129,31 @@ class MagnetTaskHandler implements TaskHandler {
         continue;
       }
 
-      final id = result.id;
+      // 库内回填的 TaskKey；BT 任务 naturalKey = info_hash
+      final key = result.key ?? TaskKey.bt(infoHash);
 
-      // 任务已存在（库幂等返回既有 id）：前移展示位置
-      if (TaskManager.instance.contains(id)) {
+      // 任务已存在（库幂等返回既有 key）：前移展示位置
+      if (TaskManager.instance.contains(key)) {
         infoHashes.add(infoHash);
-        TaskManager.instance.moveToFront(id);
+        TaskManager.instance.moveToFront(key);
         LogManager.instance.i('Torrent 任务已存在，前移: $infoHash');
         continue;
       }
 
-      // 初始状态为 paused：库内 add 后仅入引擎解析元数据（metadata-only），
-      // 不占调度名额；用户在文件选择弹窗确认后经 confirm_file_selection 转 queued。
+      // 所有任务直接入队 QUEUED，引擎启动后自动开始。
       final task = MagnetDownloadTask(
-        id: id,
+        key: key,
         name: infoHash,
         sourceType: isMagnet ? MagnetSourceType.link : MagnetSourceType.file,
         magnetUri: isMagnet ? source : null,
         torrentPath: isMagnet ? null : source,
         savePath: savePath,
         infoHash: infoHash,
-        taskStatus: TaskStatus.paused,
+        taskStatus: TaskStatus.queued,
         createTime: DateTime.now(),
       );
 
       TaskManager.instance.addTask(task);
-      _pendingSelectionIds.add(id);
       LogManager.instance.i(
         '添加 Torrent 任务: $infoHash (来源: ${isMagnet ? "磁力链接" : "种子文件"})',
       );
@@ -176,10 +166,11 @@ class MagnetTaskHandler implements TaskHandler {
   @override
   Future<void> pauseTask(DownloadTask task) async {
     if (!DownloadTaskType.isTorrentBased(task.taskType)) return;
-    if (task.id == null) return;
+    final key = task.key;
+    if (key == null) return;
     if (task.taskStatus == TaskStatus.completed) return;
 
-    final result = DownloadWrapperBinding.pauseTorrentTask(task.id!);
+    final result = DownloadWrapperBinding.pauseTask(key);
     if (result.code == DwReason.none) {
       // 乐观更新内存态，库内进度回调随后做最终对账
       task.taskStatus = TaskStatus.paused;
@@ -193,10 +184,11 @@ class MagnetTaskHandler implements TaskHandler {
   @override
   Future<bool> resumeTask(DownloadTask task, {List<String>? trackers}) async {
     if (!DownloadTaskType.isTorrentBased(task.taskType)) return false;
-    if (task.id == null) return false;
+    final key = task.key;
+    if (key == null) return false;
 
-    // 续传由库内按 id 回读全字段还原，无需再传 magnetLink / savePath
-    final result = DownloadWrapperBinding.resumeTorrentTask(task.id!);
+    // 续传由库内按 key 回读全字段还原，无需再传 magnetLink / savePath
+    final result = DownloadWrapperBinding.resumeTask(key);
 
     if (result.code == DwReason.none) {
       LogManager.instance.i('恢复 Torrent 任务: ${task.name}');
@@ -209,17 +201,15 @@ class MagnetTaskHandler implements TaskHandler {
   @override
   Future<void> deleteTask(DownloadTask task, {bool deleteFiles = false}) async {
     if (!DownloadTaskType.isTorrentBased(task.taskType)) return;
-    if (task.id == null) return;
+    final key = task.key;
+    if (key == null) return;
 
     // 从库删除（库内同步删除持久化记录与 resume data；deleteFiles=true 时由
     // 库内待引擎释放资源后删除落盘文件，Dart 层不再直接操作磁盘）
-    DownloadWrapperBinding.deleteTorrentTask(
-      task.id!,
-      deleteFiles: deleteFiles,
-    );
+    DownloadWrapperBinding.deleteTask(key, deleteFiles: deleteFiles);
 
     // 从 TaskManager 移除
-    TaskManager.instance.removeTask(task.id!);
+    TaskManager.instance.removeTask(key);
 
     LogManager.instance.i(
       deleteFiles
@@ -235,9 +225,10 @@ class MagnetTaskHandler implements TaskHandler {
   /// 优先取库内已解析的文件列表；为空时（如尚未加入引擎的 torrent 文件）
   /// 回退到直接解析本地 .torrent 文件。
   Future<List<Map<String, dynamic>>> getTorrentInfo(DownloadTask task) async {
-    if (task.id == null) return [];
+    final key = task.key;
+    if (key == null) return [];
 
-    var files = DownloadWrapperBinding.getFileList(task.id!);
+    var files = DownloadWrapperBinding.getFileList(key);
 
     if (files.isEmpty &&
         task is MagnetDownloadTask &&
@@ -258,41 +249,6 @@ class MagnetTaskHandler implements TaskHandler {
         .toList();
   }
 
-  /// 用户选择文件后确认下载
-  ///
-  /// 统一走库内 confirm_file_selection：落库文件选择并转入排队（跨重启有效），
-  /// 空列表表示下载全部。任务经调度进入 RESOLVING 校验（元数据 + 定名）通过后
-  /// 自动开下。不再直接操作引擎优先级 / resume，消除元数据未就绪时的时序冲突。
-  ///
-  /// [task] 任务对象
-  /// [selectedIndexes] 选中的文件索引列表；空列表表示下载全部
-  /// [totalFiles] 文件总数（保留签名兼容，库内按全量定型无需使用）
-  Future<bool> startWithSelectedFiles(
-    DownloadTask task,
-    List<int> selectedIndexes,
-    int totalFiles,
-  ) async {
-    if (task.id == null) return false;
-
-    final result = DownloadWrapperBinding.confirmFileSelection(
-      task.id!,
-      selectedIndexes,
-    );
-    if (result.code != DwReason.none) {
-      LogManager.instance.w('确认文件选择失败: ${task.name}, ${result.message}');
-      return false;
-    }
-
-    // 乐观刷新：权威状态随后由进度回调对账。
-    TaskManager.instance.notifyChanged();
-    LogManager.instance.i(
-      selectedIndexes.isEmpty
-          ? '确认下载全部: ${task.name}'
-          : '确认下载 ${selectedIndexes.length} 个文件: ${task.name}',
-    );
-    return true;
-  }
-
   // ========== 文件列表 ==========
 
   /// 获取文件列表（优先引擎实时数据，回退数据库持久化）
@@ -302,16 +258,17 @@ class MagnetTaskHandler implements TaskHandler {
   /// 引擎 handle 存活时从实时接口获取；handle 已释放（任务完成/失败）时
   /// 从数据库读取持久化记录。
   Future<List<TaskFileInfo>> getFileListWithFallback(DownloadTask task) async {
-    if (task.id == null) return [];
+    final key = task.key;
+    if (key == null) return [];
 
     List<DwFileInfoData> files;
 
     // 优先尝试引擎实时接口
-    files = DownloadWrapperBinding.getFileList(task.id!);
+    files = DownloadWrapperBinding.getFileList(key);
 
     // 回退数据库（节点树含文件夹节点，统一在下方过滤）
     if (files.isEmpty) {
-      files = DownloadWrapperBinding.loadTaskFiles(task.id!);
+      files = DownloadWrapperBinding.loadTaskFiles(key);
     }
 
     // 仍为空时尝试本地 .torrent 文件解析
@@ -322,11 +279,8 @@ class MagnetTaskHandler implements TaskHandler {
       files = parsed.files;
     }
 
-    // 仅保留文件节点并附加物理状态判定
-    return files
-        .where((f) => f.isFile)
-        .map((f) => TaskFileInfo.fromDwFile(task, f))
-        .toList();
+    // 扁平文件列表：所有条目均为文件，直接附加物理状态判定
+    return files.map((f) => TaskFileInfo.fromDwFile(task, f)).toList();
   }
 
   static String _formatBytes(int bytes) {

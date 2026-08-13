@@ -4,13 +4,12 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import 'components/animations.dart';
-import 'components/file_selection_dialog.dart';
 import 'components/task_status_style.dart';
 import 'download_manager.dart';
 import 'download_task.dart';
 import 'engine/magnet/magnet_task_handler.dart';
 import 'log_manager.dart';
-import 'playback/video_player_page.dart';
+import 'video_player_page.dart';
 import 'settings_manager.dart';
 import 'settings_page.dart';
 import 'task_detail_page.dart';
@@ -50,8 +49,11 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   // 批量删除模式
   bool _isBatchMode = false;
-  final Set<int> _selectedTaskIds = {};
+  final Set<String> _selectedTaskIds = {};
   bool _deleteLocalFiles = false;
+
+  // 监听下载路径变更以触发本地任务扫描
+  late String _lastDownloadPath;
 
   // 当前导航区块
   _NavSection _section = _NavSection.download;
@@ -60,12 +62,25 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   void initState() {
     super.initState();
     _taskManager.addListener(_onTaskDataChanged);
+    _lastDownloadPath = SettingsManager.instance.effectiveDownloadPath;
+    SettingsManager.instance.addListener(_onSettingsChanged);
     _initSession();
+  }
+
+  void _onSettingsChanged() {
+    final currentPath = SettingsManager.instance.effectiveDownloadPath;
+    if (currentPath != _lastDownloadPath) {
+      _lastDownloadPath = currentPath;
+      if (currentPath.isNotEmpty) {
+        _downloadManager.scanAndValidateLocalTasks();
+      }
+    }
   }
 
   @override
   void dispose() {
     _taskManager.removeListener(_onTaskDataChanged);
+    SettingsManager.instance.removeListener(_onSettingsChanged);
     _magnetController.dispose();
     _downloadManager.destroy();
     super.dispose();
@@ -75,44 +90,6 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     if (mounted) {
       setState(() {});
     }
-  }
-
-  /// 添加成功后逐个弹出新建 BT 任务的文件选择弹窗（一次性流程）
-  ///
-  /// 取走 handler 记录的新建待选择任务 id 顺序弹窗：确认（或超时全选）经
-  /// confirm_file_selection 转排队下载；取消则任务保持暂停，不再重复弹出。
-  Future<void> _showPendingSelectionDialogs() async {
-    final ids = MagnetTaskHandler.instance.takePendingSelectionIds();
-    for (final id in ids) {
-      if (!mounted) return;
-      final task = _taskManager[id];
-      if (task == null) continue;
-      await _showFileSelectionDialog(task);
-    }
-  }
-
-  /// 显示文件选择对话框
-  ///
-  /// 对话框内部轮询文件列表（每 2 秒），就绪后展示选择界面。
-  /// - 用户确认或超时 30 秒（自动全选）→ 确认文件选择并转排队下载
-  /// - 用户取消 → 任务保持暂停
-  Future<void> _showFileSelectionDialog(DownloadTask task) async {
-    final result = await showDialog<List<int>?>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => FileSelectionDialog(task: task, timeoutSeconds: 30),
-    );
-
-    if (result == null) {
-      _log('取消文件选择，任务保持暂停: ${task.name}');
-      return;
-    }
-    _log('文件选择完成，开始下载: ${task.name}, 选中 ${result.length} 个文件');
-    await MagnetTaskHandler.instance.startWithSelectedFiles(
-      task,
-      result,
-      result.length,
-    );
   }
 
   void _log(String message) {
@@ -240,6 +217,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       }
       await _downloadManager.loadTasks();
       await _downloadManager.initializeHandlers();
+      // 初始化完成后扫描本地任务（增量添加 + 失效标记）
+      await _downloadManager.scanAndValidateLocalTasks();
       _log('下载管理器初始化成功');
     } catch (e, stack) {
       _log('初始化失败: $e');
@@ -281,8 +260,6 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         return;
       }
       _log('添加成功: ${taskIdentity.length}个任务');
-      // 添加成功后一次性弹出新建任务的文件选择弹窗
-      await _showPendingSelectionDialogs();
     } catch (e, stack) {
       _log('添加失败: $e');
       _log('堆栈: $stack');
@@ -313,53 +290,10 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       }
       _log('添加成功: ${infoHashes.length}个任务');
       _magnetController.clear();
-      // 添加成功后一次性弹出新建任务的文件选择弹窗
-      await _showPendingSelectionDialogs();
     } catch (e, stack) {
       _log('添加失败: $e');
       _log('堆栈: $stack');
     }
-  }
-
-  /// 显示添加任务底部弹窗
-  void _showAddTaskSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  '添加下载任务',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.insert_drive_file_outlined),
-              title: const Text('选择 Torrent 文件'),
-              onTap: () {
-                Navigator.pop(context);
-                _addFromTorrentFile();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.link),
-              title: const Text('输入 Magnet 链接'),
-              onTap: () {
-                Navigator.pop(context);
-                _showMagnetInputDialog();
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
   }
 
   void _showMagnetInputDialog() {
@@ -466,7 +400,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   // ========== 批量操作 ==========
 
-  void _enterBatchMode(int initialTaskId) {
+  void _enterBatchMode(String initialTaskId) {
     setState(() {
       _isBatchMode = true;
       _selectedTaskIds.clear();
@@ -474,7 +408,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     });
   }
 
-  void _toggleTaskSelection(int taskId) {
+  void _toggleTaskSelection(String taskId) {
     setState(() {
       if (_selectedTaskIds.contains(taskId)) {
         _selectedTaskIds.remove(taskId);
@@ -494,7 +428,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   void _showBatchDeleteDialog() {
     _deleteLocalFiles = false;
     final selectedTasks = _taskManager.tasks
-        .where((t) => _selectedTaskIds.contains(t.id))
+        .where((t) => _selectedTaskIds.contains(t.taskId))
         .toList();
     final displayNames = selectedTasks.take(10).map((t) => t.name).toList();
     if (selectedTasks.length > 10) displayNames.add('...');
@@ -573,7 +507,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   Future<void> _executeBatchDelete() async {
     final tasksToDelete = _taskManager.tasks
-        .where((t) => _selectedTaskIds.contains(t.id))
+        .where((t) => _selectedTaskIds.contains(t.taskId))
         .toList();
     for (final task in tasksToDelete) {
       await _downloadManager.deleteTask(task, deleteFiles: _deleteLocalFiles);
@@ -681,6 +615,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               )
             else
               NavigationRail(
+                backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
                 labelType: NavigationRailLabelType.all,
                 selectedIndex: _selectedNavIndex,
                 onDestinationSelected: _onNavSelected,
@@ -937,6 +872,58 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                     color: colorScheme.onSurfaceVariant,
                   ),
                 ),
+                const Spacer(),
+                // 添加任务（仅下载页显示）
+                if (_section == _NavSection.download)
+                  PopupMenuButton<String>(
+                    position: PopupMenuPosition.under,
+                    color: Theme.of(context).colorScheme.surfaceContainer,
+                    icon: const Icon(Icons.add, size: 20),
+                    tooltip: '添加任务',
+                    onSelected: (value) {
+                      switch (value) {
+                        case 'link':
+                          _showMagnetInputDialog();
+                        case 'bt':
+                          _addFromTorrentFile();
+                        case 'batch':
+                          // TODO: 批量添加
+                          break;
+                      }
+                    },
+                    itemBuilder: (context) => [
+                      const PopupMenuItem(
+                        value: 'link',
+                        child: Row(
+                          children: [
+                            Icon(Icons.link, size: 20),
+                            SizedBox(width: 12),
+                            Text('添加链接'),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'bt',
+                        child: Row(
+                          children: [
+                            Icon(Icons.bluetooth, size: 20),
+                            SizedBox(width: 12),
+                            Text('添加 BT'),
+                          ],
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'batch',
+                        child: Row(
+                          children: [
+                            Icon(Icons.add_circle_outline, size: 20),
+                            SizedBox(width: 12),
+                            Text('批量添加任务'),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -992,24 +979,6 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                   ],
                 ),
               ),
-              const SizedBox(width: 6),
-              // 新建任务（右靠齐，不参与 Wrap）
-              FilledButton.icon(
-                onPressed: _showAddTaskSheet,
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text(
-                  '新建任务',
-                  style: TextStyle(fontSize: _ButtonStyle.fontSize),
-                ),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              ),
             ],
           ),
         ),
@@ -1037,20 +1006,23 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                     ],
                   ),
                 )
-              : ListView.separated(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
+              : RefreshIndicator(
+                  onRefresh: () => _downloadManager.scanAndValidateLocalTasks(),
+                  child: ListView.separated(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    itemCount: tasks.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      return FadeSlideIn(
+                        delayMs: index * 60,
+                        offset: 16,
+                        child: _buildTaskItem(tasks[index]),
+                      );
+                    },
                   ),
-                  itemCount: tasks.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    return FadeSlideIn(
-                      delayMs: index * 60,
-                      offset: 16,
-                      child: _buildTaskItem(tasks[index]),
-                    );
-                  },
                 ),
         ),
       ],
@@ -1081,7 +1053,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   }
 
   /// 进入播放页（边下边播）
-  void _openPlayer(int taskId, int fileIndex, String title) {
+  void _openPlayer(String taskId, int fileIndex, String title) {
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -1101,152 +1073,169 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         task.isCompleted || task.taskStatus == TaskStatus.completed;
     final isDownloading = task.isDownloading;
     final isPaused = task.isPaused;
-    final isSelected = _selectedTaskIds.contains(task.id);
+    final isSelected = _selectedTaskIds.contains(task.taskId);
+    final isInvalidated = task.taskStatus == TaskStatus.invalidated;
     // 单文件 HTTP 视频任务：支持直接进入播放页（边下边播）
     final isHttpVideo =
         task.taskType == DownloadTaskType.http &&
-        task.id != null &&
+        task.taskId != null &&
         VideoUtil.isVideo(task.filename ?? task.name);
 
     return GestureDetector(
-      onLongPress: !_isBatchMode && task.id != null
-          ? () => _enterBatchMode(task.id!)
+      onLongPress: !_isBatchMode && !isInvalidated && task.taskId != null
+          ? () => _enterBatchMode(task.taskId!)
           : null,
-      onTap: _isBatchMode && task.id != null
-          ? () => _toggleTaskSelection(task.id!)
-          : !_isBatchMode && DownloadTaskType.isTorrentBased(task.taskType)
+      onTap: _isBatchMode && task.taskId != null
+          ? () => _toggleTaskSelection(task.taskId!)
+          : !_isBatchMode &&
+                !isInvalidated &&
+                DownloadTaskType.isTorrentBased(task.taskType)
           ? () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => TaskDetailPage(task: task)),
             )
-          : !_isBatchMode && isHttpVideo
-          ? () => _openPlayer(task.id!, 0, task.filename ?? task.name)
+          : !_isBatchMode && !isInvalidated && isHttpVideo
+          ? () => _openPlayer(task.taskId!, 0, task.filename ?? task.name)
           : null,
-      child: Container(
-        decoration: BoxDecoration(
-          color: colorScheme.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: colorScheme.outlineVariant, width: 0.5),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              if (_isBatchMode)
-                Checkbox(
-                  value: isSelected,
-                  onChanged: (_) => _toggleTaskSelection(task.id!),
-                ),
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: PulseAnimation(
-                  isActive: isDownloading,
-                  child: Icon(
-                    isFinished
-                        ? Icons.check
-                        : isPaused
-                        ? Icons.pause
-                        : Icons.cloud_download,
-                    color: TaskStatusStyle.of(task.taskStatus, colorScheme),
-                    size: 24,
+      child: Opacity(
+        opacity: isInvalidated ? 0.4 : 1.0,
+        child: Container(
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: colorScheme.outlineVariant, width: 0.5),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                if (_isBatchMode)
+                  Checkbox(
+                    value: isSelected,
+                    onChanged: (_) => _toggleTaskSelection(task.taskId!),
+                  ),
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: PulseAnimation(
+                    isActive: isDownloading,
+                    child: Icon(
+                      isFinished
+                          ? Icons.check
+                          : isPaused
+                          ? Icons.pause
+                          : Icons.cloud_download,
+                      color: TaskStatusStyle.of(task.taskStatus, colorScheme),
+                      size: 24,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      task.name,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        task.name,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if (!isFinished) ...[
+                      if (!isFinished) ...[
+                        const SizedBox(height: 6),
+                        AnimatedProgress(
+                          value: rawProgress,
+                          backgroundColor: colorScheme.surfaceContainerHighest,
+                          valueColor: colorScheme.primary,
+                        ),
+                      ],
                       const SizedBox(height: 6),
-                      AnimatedProgress(
-                        value: rawProgress,
-                        backgroundColor: colorScheme.surfaceContainerHighest,
-                        valueColor: colorScheme.primary,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _formatSize(task.totalSize),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          if (isDownloading)
+                            Text(
+                              [
+                                task.progressPercent,
+                                _formatSpeed(task.downloadRate),
+                              ].where((s) => s.isNotEmpty).join('  '),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colorScheme.primary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                        ],
                       ),
                     ],
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _formatSize(task.totalSize),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                        if (isDownloading)
-                          Text(
-                            [
-                              task.progressPercent,
-                              _formatSpeed(task.downloadRate),
-                            ].where((s) => s.isNotEmpty).join('  '),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colorScheme.primary,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-              if (!_isBatchMode)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isHttpVideo)
-                      SpringScale(
-                        onTap: () => _openPlayer(
-                          task.id!,
-                          0,
-                          task.filename ?? task.name,
+                if (!_isBatchMode)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isInvalidated)
+                        Text(
+                          '已失效',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colorScheme.onSurfaceVariant,
+                          ),
                         ),
+                      if (isInvalidated) const SizedBox(width: 8),
+                      if (!isInvalidated && isHttpVideo)
+                        SpringScale(
+                          onTap: () => _openPlayer(
+                            task.taskId!,
+                            0,
+                            task.filename ?? task.name,
+                          ),
+                          child: Icon(
+                            Icons.play_circle_outline,
+                            color: colorScheme.primary,
+                            size: 22,
+                          ),
+                        ),
+                      if (!isInvalidated && isHttpVideo)
+                        const SizedBox(width: 12),
+                      if (!isInvalidated && !isFinished)
+                        SpringScale(
+                          onTap: () => _togglePause(task),
+                          child: Icon(
+                            isPaused ? Icons.play_arrow : Icons.pause,
+                            color: colorScheme.primary,
+                            size: 22,
+                          ),
+                        ),
+                      if (!isInvalidated && !isFinished)
+                        const SizedBox(width: 12),
+                      SpringScale(
+                        onTap: () => _showDeleteDialog(task),
                         child: Icon(
-                          Icons.play_circle_outline,
-                          color: colorScheme.primary,
+                          Icons.delete_outline,
+                          color: colorScheme.error,
                           size: 22,
                         ),
                       ),
-                    if (isHttpVideo) const SizedBox(width: 12),
-                    if (!isFinished)
-                      SpringScale(
-                        onTap: () => _togglePause(task),
-                        child: Icon(
-                          isPaused ? Icons.play_arrow : Icons.pause,
-                          color: colorScheme.primary,
-                          size: 22,
-                        ),
-                      ),
-                    const SizedBox(width: 12),
-                    SpringScale(
-                      onTap: () => _showDeleteDialog(task),
-                      child: Icon(
-                        Icons.delete_outline,
-                        color: colorScheme.error,
-                        size: 22,
-                      ),
-                    ),
-                  ],
-                ),
-            ],
+                    ],
+                  ),
+              ],
+            ),
           ),
         ),
       ),
