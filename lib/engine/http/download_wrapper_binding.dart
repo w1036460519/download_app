@@ -142,6 +142,8 @@ base class DwProgress extends Struct {
   // ===== BT 特有字段 =====
   @Double()
   external double uploadRate;
+  @Int64()
+  external int totalUpload;
 
   // ===== content_root（追加，保持既有字段偏移） =====
   // save_path 下的实际根目录名。物理路径 = outputPath / contentRoot。
@@ -390,6 +392,7 @@ class DwBtProgress {
   final int totalDone;
   final int downloadRate;
   final int uploadRate;
+  final int totalUpload;
   final int source; // 0=本地任务 1=本地文件 2=远程文件
 
   const DwBtProgress({
@@ -405,6 +408,7 @@ class DwBtProgress {
     required this.totalDone,
     required this.downloadRate,
     required this.uploadRate,
+    required this.totalUpload,
     this.source = 0,
   });
 
@@ -438,6 +442,7 @@ class DwBtProgress {
       totalDone: p.totalDone,
       downloadRate: p.downloadRate >= 0 ? p.downloadRate.toInt() : -1,
       uploadRate: p.uploadRate >= 0 ? p.uploadRate.toInt() : -1,
+      totalUpload: p.totalUpload,
       source: p.source,
     );
   }
