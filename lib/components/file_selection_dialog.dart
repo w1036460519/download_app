@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../download_task.dart';
 import '../engine/magnet/magnet_task_handler.dart';

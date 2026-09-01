@@ -19,7 +19,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.12.2
+  sdk: ^3.13.1
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -33,19 +33,17 @@ dependencies:
 
   # The following adds the Material Icons font to your application.
   # Use with the Icons class for Material Design icons.
-  material_ui: ^0.0.3
+  material_ui: ^1.1.0
   ffi: ^2.2.0
   file_selector: ^1.1.0
   path_provider: ^2.1.6
   sqflite: ^2.4.3
   path: ^1.9.1
   shared_preferences: ^2.5.5
-  animations: ^2.2.0
+  animations: ^3.0.0
   uuid: ^4.5.1
-  super_player:
-    git:
-      url: https://github.com/LiteAVSDK/Player_Flutter
-      path: Flutter
+  connectivity_plus: ^7.3.1
+  super_player: ^13.4.2
 
 dev_dependencies:
   flutter_test:
@@ -57,6 +55,19 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+# flutter_launcher_icons 配置
+flutter_launcher_icons:
+  android: true
+  ios: true
+  macos: true
+  image_path: "assets/app_icon.png"
+  # 与 android/app/build.gradle.kts 的 minSdk 保持一致（native 依赖决定最低 API 28）
+  min_sdk_android: 28
+  remove_alpha_ios: true
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/app_icon.png"
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -69,10 +80,9 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
-  # To add assets to your application, add an assets section, like this:
-  # assets:
-  #   - images/a_dot_burr.jpeg
-  #   - images/a_dot_ham.jpeg
+  # 应用资源
+  assets:
+    - assets/app_icon.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
