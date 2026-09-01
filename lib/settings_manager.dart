@@ -1,12 +1,13 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import 'utils/nickname_util.dart';
+import 'network_manager.dart';
 
 /// 主题模式
 ///
@@ -97,6 +98,8 @@ class SettingsManager extends ChangeNotifier {
       _prefs?.remove(_keyMobileNetwork);
     }
     notifyListeners();
+    // 偏好变更后重新评估下载闸门
+    NetworkManager.instance.reevaluate();
   }
 
   /// 下载路径（空字符串 = 平台默认路径）

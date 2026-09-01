@@ -3,6 +3,7 @@ import 'dart:io';
 import 'engine/http/download_wrapper_binding.dart';
 import 'engine/http/http_download_task.dart';
 import 'engine/magnet/magnet_download_task.dart';
+import 'settings_manager.dart';
 import 'task_status.dart';
 
 export 'engine/http/download_wrapper_binding.dart'
@@ -100,6 +101,29 @@ class DownloadTask {
   /// 注意：naturalKey 在 keyType 间不冲突（url / info_hash / content_root
   /// 三类取值域互不相交），所以用 naturalKey 字符串作主键不会跨类型冲突。
   String? get taskId => key?.naturalKey;
+
+  /// OpenID：本机自然键（HTTP=url / BT=info_hash / LOCAL=content_root）。
+  ///
+  /// 本机范围内唯一，等同于 [taskId]。语义命名以便与 [unionId] 配套使用。
+  String? get openId => key?.naturalKey;
+
+  /// UnionID：跨客户端全局唯一标识，格式 `clientId|keyType|naturalKey`。
+  ///
+  /// - `clientId` 取自 [SettingsManager.clientId]（本机 session 注入的 UUIDv4）。
+  /// - `keyType` 以字符串形式出现：`HTTP` / `BT` / `LOCAL`。
+  /// - 分隔符 `|` 与 url / info_hash / content_root 取值域不相交，可无歧义 split。
+  String? get unionId {
+    final k = key;
+    if (k == null) return null;
+    final clientId = SettingsManager.instance.clientId;
+    final typeStr = switch (k.keyType) {
+      kKeyTypeHttp => 'HTTP',
+      kKeyTypeBt => 'BT',
+      kKeyTypeLocal => 'LOCAL',
+      _ => 'UNKNOWN',
+    };
+    return '$clientId|$typeStr|${k.naturalKey}';
+  }
 
   // ========== 计算属性 ==========
 

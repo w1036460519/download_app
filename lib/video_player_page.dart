@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:super_player/super_player.dart';
 
 import 'engine/magnet/magnet_task_handler.dart';

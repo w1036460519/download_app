@@ -1,11 +1,12 @@
 import 'package:download_app/download_manager_page.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:super_player/super_player.dart';
 
 import 'download_manager.dart';
 import 'engine/http/http_task_handler.dart';
 import 'engine/magnet/magnet_task_handler.dart';
 import 'log_manager.dart';
+import 'network_manager.dart';
 import 'settings_manager.dart';
 
 void main() async {
@@ -29,6 +30,14 @@ void main() async {
   // 初始化处理器并加载任务
   await DownloadManager.instance.initializeHandlers();
   await DownloadManager.instance.loadTasks();
+
+  // 初始化网络管理器（监听网络变更，控制下载闸门）。
+  // 失败不阻断启动：原生闸门默认放行，仅失去网络切换时的自动管控。
+  try {
+    await NetworkManager.instance.initialize();
+  } catch (e) {
+    LogManager.instance.e('[NETWORK] 网络管理器初始化失败，降级为默认放行：$e');
+  }
 
   // 初始化腾讯云播放器 License（仅 Android/iOS 生效）
   SuperPlayerPlugin.setGlobalLicense(
