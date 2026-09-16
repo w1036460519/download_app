@@ -30,9 +30,6 @@ class HttpDownloadTask extends DownloadTask {
   /// 引擎返回消息（错误描述等）
   String message;
 
-  /// 追踪 ID（引擎内部标识）
-  String traceId;
-
   HttpDownloadTask({
     super.key,
     required super.name,
@@ -55,7 +52,6 @@ class HttpDownloadTask extends DownloadTask {
     this.remaining = -1,
     this.eta = -1,
     this.message = '',
-    this.traceId = '',
   }) : super(taskType: DownloadTaskType.http);
 
   @override

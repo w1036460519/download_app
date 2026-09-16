@@ -230,13 +230,6 @@ class MagnetTaskHandler implements TaskHandler {
 
     var files = DownloadWrapperBinding.getFileList(key);
 
-    if (files.isEmpty &&
-        task is MagnetDownloadTask &&
-        task.torrentPath != null) {
-      final parsed = DownloadWrapperBinding.parseTorrentFile(task.torrentPath!);
-      files = parsed.files;
-    }
-
     return files
         .map(
           (f) => {
@@ -266,17 +259,9 @@ class MagnetTaskHandler implements TaskHandler {
     // 优先尝试引擎实时接口
     files = DownloadWrapperBinding.getFileList(key);
 
-    // 回退数据库（节点树含文件夹节点，统一在下方过滤）
+    // 回退数据库
     if (files.isEmpty) {
       files = DownloadWrapperBinding.loadTaskFiles(key);
-    }
-
-    // 仍为空时尝试本地 .torrent 文件解析
-    if (files.isEmpty &&
-        task is MagnetDownloadTask &&
-        task.torrentPath != null) {
-      final parsed = DownloadWrapperBinding.parseTorrentFile(task.torrentPath!);
-      files = parsed.files;
     }
 
     // 扁平文件列表：所有条目均为文件，直接附加物理状态判定

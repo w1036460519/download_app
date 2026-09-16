@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 
 import 'package:download_app/task_status.dart';
+
 import 'http_download_task.dart';
 
 // 通用枚举（TaskStatus / DwReason / DwLogLevel）已统一迁移至 task_status.dart，
@@ -90,7 +91,6 @@ base class DwProgress extends Struct {
 
   external Pointer<Utf8> name;
   external Pointer<Utf8> outputPath;
-  external Pointer<Utf8> filename;
 
   @Int64()
   external int totalSize;
@@ -122,9 +122,6 @@ base class DwProgress extends Struct {
   external int savedAtUnixMs;
 
   // ===== 扩展字段（追加，保持既有字段偏移） =====
-  // name/filename/dedup_name 语义在 C 端已统一：name = wrapper 目录名（去后缀，可含 (n) 后缀），
-  // filename = wrapper 内的内部文件名（HTTP/BT 单文件含后缀，BT 多文件为空），dedup_name 字段
-  // 已从 C 端移除（合并入 name 字段）。此处不再声明以匹配 C ABI 内存布局。
 
   @Int32()
   external int source; // 0=本地任务 1=本地文件 2=远程文件
@@ -142,8 +139,6 @@ base class DwProgress extends Struct {
   // ===== BT 特有字段 =====
   @Double()
   external double uploadRate;
-  @Int64()
-  external int totalUpload;
 
   // ===== content_root（追加，保持既有字段偏移） =====
   // save_path 下的实际根目录名。物理路径 = outputPath / contentRoot。
@@ -153,8 +148,8 @@ base class DwProgress extends Struct {
 /// 添加 / 恢复任务参数（对应 dw_task_params_t）
 base class DwTaskParams extends Struct {
   // ===== 通用字段 =====
+  external Pointer<Utf8> clientId;
   external Pointer<Utf8> savePath;
-  external Pointer<Utf8> filename;
 
   external Pointer<Uint8> resumeData;
 
@@ -163,7 +158,6 @@ base class DwTaskParams extends Struct {
 
   // ===== HTTP 特有 =====
   external Pointer<Utf8> url;
-  external Pointer<Utf8> traceId;
 
   // ===== BT 特有 =====
   external Pointer<Utf8> infoHash;
@@ -179,6 +173,11 @@ base class DwTaskParams extends Struct {
   @Int32()
   external int fileIndexSize;
 
+  external Pointer<Int32> priorityFileIndexes;
+
+  @Int32()
+  external int priorityFileIndexSize;
+
   external Pointer<Pointer<Utf8>> urlSeeds;
 
   @Int32()
@@ -192,21 +191,16 @@ base class DwTaskParams extends Struct {
   // 来源：0=本地任务 1=本地文件 2=远程文件；默认 0。
   @Int32()
   external int source;
-
-  // 注：任务唯一键不再由外部传入——HTTP 任务识别键为 url，BT 任务识别键为
-  // info_hash，库内按 protocol 自动从 params.url / params.info_hash 派生。
-  // 远程任务处理暂未实现，不接受外部 clientId / taskId。
 }
 
 /// 同步返回结果（对应 dw_submit_result_t）
+///
+/// 任务标识不在此返回：调用方已知入参 key。
 base class DwSubmitResult extends Struct {
   @Int32()
   external int code;
 
   external Pointer<Utf8> message;
-
-  // 任务唯一键：add 成功后回填（由库分配 naturalKey），控制操作回显入参 key。
-  external DwTaskKey key;
 }
 
 /// 任务列表快照（对应 dw_task_snapshot_t）
@@ -225,7 +219,6 @@ base class DwTaskSnapshot extends Struct {
 
   external Pointer<Utf8> name;
   external Pointer<Utf8> savePath;
-  external Pointer<Utf8> filename;
 
   @Int32()
   external int status; // dw_task_status_t
@@ -244,6 +237,9 @@ base class DwTaskSnapshot extends Struct {
 
   @Int64()
   external int createdAt; // Unix 毫秒
+
+  @Int64()
+  external int modifiedAt; // Unix 毫秒
 
   @Int32()
   external int source; // 0=本地任务 1=本地文件 2=远程文件
@@ -431,7 +427,7 @@ class DwBtProgress {
       key: key,
       infoHash: hash,
       name: p.name.address != 0 ? p.name.toDartString() : '',
-      filename: p.filename.address != 0 ? p.filename.toDartString() : null,
+      filename: null, // 原生结构体无此字段，暂置 null
       savePath: p.outputPath.address != 0 ? p.outputPath.toDartString() : '',
       contentRoot: p.contentRoot.address != 0
           ? p.contentRoot.toDartString()
@@ -442,7 +438,7 @@ class DwBtProgress {
       totalDone: p.totalDone,
       downloadRate: p.downloadRate >= 0 ? p.downloadRate.toInt() : -1,
       uploadRate: p.uploadRate >= 0 ? p.uploadRate.toInt() : -1,
-      totalUpload: p.totalUpload,
+      totalUpload: 0, // 原生结构体无此字段，暂置 0
       source: p.source,
     );
   }
@@ -526,15 +522,14 @@ typedef DwProgressCallbackNative = Void Function(Pointer<DwProgress> progress);
 /// 日志回调 Native 签名（对应 dw_log_cb）
 ///
 /// 相比旧版新增 func / line 两个参数。
-typedef DwLogCallbackNative =
-    Void Function(
-      Int32 level, // dw_log_level_t: 0=DEBUG 1=INFO 2=ERROR
-      Pointer<Utf8> message,
-      Pointer<Utf8> traceId,
-      Pointer<Utf8> func,
-      Int32 line,
-      Int64 timestampUnixMs,
-    );
+typedef DwLogCallbackNative = Void Function(
+  Int32 level, // dw_log_level_t: 0=DEBUG 1=INFO 2=ERROR
+  Pointer<Utf8> message,
+  Pointer<Utf8> traceId,
+  Pointer<Utf8> func,
+  Int32 line,
+  Int64 timestampUnixMs,
+);
 
 // ========== FFI 绑定类 ==========
 
@@ -560,18 +555,22 @@ class DownloadWrapperBinding {
   _dwSetLogCallback;
   static int Function(
     int protocol,
+    Pointer<Utf8> clientId,
     Pointer<DwTaskParams> params,
     Pointer<DwSubmitResult> outResult,
+    int force,
   )?
   _dwAddTask;
   static int Function(
     int protocol,
+    Pointer<Utf8> clientId,
     Pointer<DwTaskKey> key,
     Pointer<DwSubmitResult> outResult,
   )?
   _dwPauseTask;
   static int Function(
     int protocol,
+    Pointer<Utf8> clientId,
     Pointer<DwTaskKey> key,
     int deleteFiles,
     Pointer<DwSubmitResult> outResult,
@@ -590,21 +589,16 @@ class DownloadWrapperBinding {
   // ----- BT 专用 -----
   static int Function(
     int protocol,
+    Pointer<Utf8> clientId,
     Pointer<DwTaskKey> key,
+    Pointer<Pointer<Utf8>> trackers,
+    int trackerCount,
     Pointer<DwSubmitResult> outResult,
   )?
   _dwResumeTask;
   static Pointer<Utf8> Function(Pointer<Utf8> magnet)? _dwMagnetToInfoHash;
   static Pointer<Utf8> Function(Pointer<Utf8> path)? _dwTorrentFileToInfoHash;
   static Pointer<Utf8> Function(Pointer<DwTaskKey> key)? _dwInfoHashToMagnet;
-  static int Function(
-    Pointer<Utf8> path,
-    Pointer<Pointer<Utf8>> outName,
-    Pointer<Pointer<Utf8>> outHash,
-    Pointer<Pointer<DwFileInfo>> outFiles,
-    Pointer<Int32> outCount,
-  )?
-  _dwParseTorrentFile;
   static int Function(
     Pointer<DwTaskKey> key,
     Pointer<Pointer<DwFileInfo>> outFiles,
@@ -676,33 +670,57 @@ class DownloadWrapperBinding {
   ///
   /// 支持重复调用（库已加载时直接返回）。
   ///
-  /// 平台对应库文件：
-  /// - macOS / iOS  : `libdownload_wrapper.dylib`（放入 App Bundle Frameworks，
-  ///   通过 @rpath 加载；失败时回退 `DynamicLibrary.process()`）
-  /// - Android / Linux : `libdownload_wrapper.so`
-  /// - Windows      : `download_wrapper.dll`
+  /// 平台对应库文件（按 Abi.current() 精确匹配）：
+  /// - macOS        : `download-macos-universal.dylib`（回退单架构名 / process()）
+  /// - iOS          : 静态链接，走 `DynamicLibrary.process()`
+  /// - Linux        : `download-linux-{x64|arm64}.so`
+  /// - Windows      : `download-windows-{x64|arm64}.dll`
+  /// - Android      : `download-android-{arm64|x64}.so`
   static void initialize() {
     if (_lib != null) return;
     _lib = _loadLibrary();
     _bindFunctions();
   }
 
-  /// 加载动态库（按平台解析库名与加载策略）
+  /// 加载动态库（按 Abi.current() 精确匹配平台与架构）
   static DynamicLibrary _loadLibrary() {
-    if (Platform.isMacOS || Platform.isIOS) {
-      // Actions 构建的 dylib 放入 Runner 的 Frameworks 目录后，
-      // 可经 @rpath 通过库名加载；未放入时回退到进程符号表。
-      try {
-        return DynamicLibrary.open('libdownload_wrapper.dylib');
-      } catch (_) {
+    // iOS 静态链接进 Runner，无独立动态库文件，从进程符号表查找。
+    if (Platform.isIOS) {
+      return DynamicLibrary.process();
+    }
+
+    final libName = switch (Abi.current()) {
+      // macOS：优先 universal（CI 合并产物），回退单架构名（开发阶段）。
+      Abi.macosArm64 || Abi.macosX64 => _macosLibName(),
+      // Linux
+      Abi.linuxX64 => 'download-linux-x64.so',
+      Abi.linuxArm64 => 'download-linux-arm64.so',
+      // Windows
+      Abi.windowsX64 => 'download-windows-x64.dll',
+      Abi.windowsArm64 => 'download-windows-arm64.dll',
+      // Android：仅支持 arm64（真机）和 x64（模拟器）
+      Abi.androidArm64 => 'download-android-arm64.so',
+      Abi.androidX64 => 'download-android-x64.so',
+      _ => throw UnsupportedError('Unsupported ABI: ${Abi.current()}'),
+    };
+
+    try {
+      return DynamicLibrary.open(libName);
+    } catch (_) {
+      // macOS 回退到进程符号表（Xcode 已将 dylib 嵌入 Frameworks）。
+      if (Platform.isMacOS) {
         return DynamicLibrary.process();
       }
-    } else if (Platform.isAndroid || Platform.isLinux) {
-      return DynamicLibrary.open('libdownload_wrapper.so');
-    } else if (Platform.isWindows) {
-      return DynamicLibrary.open('download_wrapper.dll');
+      rethrow;
     }
-    throw UnsupportedError('Unsupported platform: ${Platform.operatingSystem}');
+  }
+
+  /// macOS 库名解析：优先 universal（CI 发布产物），回退单架构名（本地开发）。
+  static String _macosLibName() {
+    // 尝试 universal 名称（CI lipo 合并后）。
+    // 若不存在则回退到当前架构的单架构名称（本地 cmake 构建产物）。
+    final archSuffix = Abi.current() == Abi.macosArm64 ? 'arm64' : 'x64';
+    return 'download-macos-$archSuffix.dylib';
   }
 
   static void _bindFunctions() {
@@ -741,25 +759,54 @@ class DownloadWrapperBinding {
 
     _dwAddTask = _lib!
         .lookupFunction<
-          Int32 Function(Int32, Pointer<DwTaskParams>, Pointer<DwSubmitResult>),
-          int Function(int, Pointer<DwTaskParams>, Pointer<DwSubmitResult>)
+          Int32 Function(
+            Int32,
+            Pointer<Utf8>,
+            Pointer<DwTaskParams>,
+            Pointer<DwSubmitResult>,
+            Int32,
+          ),
+          int Function(
+            int,
+            Pointer<Utf8>,
+            Pointer<DwTaskParams>,
+            Pointer<DwSubmitResult>,
+            int,
+          )
         >('dw_add_task');
 
     _dwPauseTask = _lib!
         .lookupFunction<
-          Int32 Function(Int32, Pointer<DwTaskKey>, Pointer<DwSubmitResult>),
-          int Function(int, Pointer<DwTaskKey>, Pointer<DwSubmitResult>)
+          Int32 Function(
+            Int32,
+            Pointer<Utf8>,
+            Pointer<DwTaskKey>,
+            Pointer<DwSubmitResult>,
+          ),
+          int Function(
+            int,
+            Pointer<Utf8>,
+            Pointer<DwTaskKey>,
+            Pointer<DwSubmitResult>,
+          )
         >('dw_pause_task');
 
     _dwDeleteTask = _lib!
         .lookupFunction<
           Int32 Function(
             Int32,
+            Pointer<Utf8>,
             Pointer<DwTaskKey>,
             Int32,
             Pointer<DwSubmitResult>,
           ),
-          int Function(int, Pointer<DwTaskKey>, int, Pointer<DwSubmitResult>)
+          int Function(
+            int,
+            Pointer<Utf8>,
+            Pointer<DwTaskKey>,
+            int,
+            Pointer<DwSubmitResult>,
+          )
         >('dw_delete_task');
 
     _dwSubmitResultRelease = _lib!
@@ -788,8 +835,22 @@ class DownloadWrapperBinding {
 
     _dwResumeTask = _lib!
         .lookupFunction<
-          Int32 Function(Int32, Pointer<DwTaskKey>, Pointer<DwSubmitResult>),
-          int Function(int, Pointer<DwTaskKey>, Pointer<DwSubmitResult>)
+          Int32 Function(
+            Int32,
+            Pointer<Utf8>,
+            Pointer<DwTaskKey>,
+            Pointer<Pointer<Utf8>>,
+            Int32,
+            Pointer<DwSubmitResult>,
+          ),
+          int Function(
+            int,
+            Pointer<Utf8>,
+            Pointer<DwTaskKey>,
+            Pointer<Pointer<Utf8>>,
+            int,
+            Pointer<DwSubmitResult>,
+          )
         >('dw_resume_task');
 
     _dwMagnetToInfoHash = _lib!
@@ -809,24 +870,6 @@ class DownloadWrapperBinding {
           Pointer<Utf8> Function(Pointer<DwTaskKey>),
           Pointer<Utf8> Function(Pointer<DwTaskKey>)
         >('dw_info_hash_to_magnet');
-
-    _dwParseTorrentFile = _lib!
-        .lookupFunction<
-          Int32 Function(
-            Pointer<Utf8>,
-            Pointer<Pointer<Utf8>>,
-            Pointer<Pointer<Utf8>>,
-            Pointer<Pointer<DwFileInfo>>,
-            Pointer<Int32>,
-          ),
-          int Function(
-            Pointer<Utf8>,
-            Pointer<Pointer<Utf8>>,
-            Pointer<Pointer<Utf8>>,
-            Pointer<Pointer<DwFileInfo>>,
-            Pointer<Int32>,
-          )
-        >('dw_parse_torrent_file');
 
     _dwGetFileList = _lib!
         .lookupFunction<
@@ -970,16 +1013,6 @@ class DownloadWrapperBinding {
       calloc.free(ptr.ref.naturalKey);
     }
     calloc.free(ptr);
-  }
-
-  /// 从 DwSubmitResult 中提取回填的 TaskKey（naturalKey 由 C 库分配）
-  static TaskKey? _readSubmitKey(Pointer<DwSubmitResult> resultPtr) {
-    final naturalPtr = resultPtr.ref.key.naturalKey;
-    if (naturalPtr.address == 0) return null;
-    return TaskKey(
-      keyType: resultPtr.ref.key.keyType,
-      naturalKey: naturalPtr.toDartString(),
-    );
   }
 
   // ========== 生命周期 ==========
@@ -1148,40 +1181,54 @@ class DownloadWrapperBinding {
 
   /// 添加下载任务
   ///
+  /// [clientId] 客户端标识（必填）
   /// [url] 下载地址（同时作为 HTTP 任务识别键）
   /// [outputPath] 保存目录（不含文件名）
-  /// [traceId] 追踪 ID
   ///
   /// 文件名不接受上层指定：库内以磁盘为唯一真相源判重定名，结果经进度回调回报。
   ///
   /// 返回 (返回码, 错误码, 错误消息, 回填的 TaskKey)
   static ({int count, DwReason code, String message, TaskKey? key}) addTask({
+    required String clientId,
     required String url,
     required String outputPath,
-    String? traceId,
-  }) => _submitHttp(url: url, savePath: outputPath, traceId: traceId);
+  }) => _submitHttp(clientId: clientId, url: url, savePath: outputPath);
 
   /// 恢复任务（HTTP / BT 共用）
   ///
+  /// [protocol] 协议类型。
+  /// [clientId] 客户端标识（必填）。
+  /// [key] 任务唯一键。
   /// 续传语义已下沉到库内：仅需 TaskKey，库内按 key 回读全字段还原引擎参数
   /// 与 resume_data，无需再由上层重建参数结构。
-  static ({int count, DwReason code, String message, TaskKey? key}) resumeTask(
-    TaskKey key,
-  ) {
+  static ({int count, DwReason code, String message, TaskKey? key}) resumeTask({
+    required int protocol,
+    required String clientId,
+    required TaskKey key,
+  }) {
     final resultPtr = calloc<DwSubmitResult>();
     final nativeKey = _allocTaskKey(key);
+    final nativeClientId = clientId.toNativeUtf8();
     try {
-      final rc = _dwResumeTask!(0, nativeKey, resultPtr);
+      final rc = _dwResumeTask!(
+        protocol,
+        nativeClientId,
+        nativeKey,
+        nullptr,
+        0,
+        resultPtr,
+      );
       return (
         count: rc,
         code: DwReason.fromValue(resultPtr.ref.code),
         message: resultPtr.ref.message.address != 0
             ? resultPtr.ref.message.toDartString()
             : '',
-        key: _readSubmitKey(resultPtr),
+        key: key,
       );
     } finally {
       _dwSubmitResultRelease!(resultPtr);
+      calloc.free(nativeClientId);
       _freeTaskKey(nativeKey);
       calloc.free(resultPtr);
     }
@@ -1190,33 +1237,39 @@ class DownloadWrapperBinding {
   /// HTTP add 实现（续传改由 [resumeTask] 按 key 处理）
   static ({int count, DwReason code, String message, TaskKey? key})
   _submitHttp({
+    required String clientId,
     required String url,
     required String savePath,
-    String? traceId,
   }) {
     final params = calloc<DwTaskParams>();
+    params.ref.clientId = clientId.toNativeUtf8();
     params.ref.savePath = savePath.toNativeUtf8();
-    // filename 留空：库内 add 忽略此字段，文件名由库内判重定名产生。
-    params.ref.filename = nullptr;
     params.ref.url = url.toNativeUtf8();
-    params.ref.traceId = (traceId ?? '').toNativeUtf8();
 
+    final nativeClientId = clientId.toNativeUtf8();
     final resultPtr = calloc<DwSubmitResult>();
     try {
-      final rc = _dwAddTask!(_kProtocolHttp, params, resultPtr);
+      final rc = _dwAddTask!(
+        _kProtocolHttp,
+        nativeClientId,
+        params,
+        resultPtr,
+        0,
+      );
       return (
         count: rc,
         code: DwReason.fromValue(resultPtr.ref.code),
         message: resultPtr.ref.message.address != 0
             ? resultPtr.ref.message.toDartString()
             : '',
-        key: _readSubmitKey(resultPtr),
+        key: null,
       );
     } finally {
       _dwSubmitResultRelease!(resultPtr);
+      calloc.free(nativeClientId);
+      calloc.free(params.ref.clientId);
       calloc.free(params.ref.savePath);
       calloc.free(params.ref.url);
-      calloc.free(params.ref.traceId);
       calloc.free(params);
       calloc.free(resultPtr);
     }
@@ -1224,25 +1277,31 @@ class DownloadWrapperBinding {
 
   /// 暂停任务
   ///
-  /// [key] 任务唯一键（keyType + naturalKey）。协议由 keyType 推导。
+  /// [protocol] 协议类型。
+  /// [clientId] 客户端标识（必填）。
+  /// [key] 任务唯一键（keyType + naturalKey）。
   /// 返回 (返回码, 错误码, 错误消息, 回显 TaskKey)
-  static ({int count, DwReason code, String message, TaskKey? key}) pauseTask(
-    TaskKey key,
-  ) {
+  static ({int count, DwReason code, String message, TaskKey? key}) pauseTask({
+    required int protocol,
+    required String clientId,
+    required TaskKey key,
+  }) {
     final resultPtr = calloc<DwSubmitResult>();
     final nativeKey = _allocTaskKey(key);
+    final nativeClientId = clientId.toNativeUtf8();
     try {
-      final rc = _dwPauseTask!(0, nativeKey, resultPtr);
+      final rc = _dwPauseTask!(protocol, nativeClientId, nativeKey, resultPtr);
       return (
         count: rc,
         code: DwReason.fromValue(resultPtr.ref.code),
         message: resultPtr.ref.message.address != 0
             ? resultPtr.ref.message.toDartString()
             : '',
-        key: _readSubmitKey(resultPtr),
+        key: key,
       );
     } finally {
       _dwSubmitResultRelease!(resultPtr);
+      calloc.free(nativeClientId);
       _freeTaskKey(nativeKey);
       calloc.free(resultPtr);
     }
@@ -1250,26 +1309,38 @@ class DownloadWrapperBinding {
 
   /// 删除任务
   ///
-  /// [key] 任务唯一键（keyType + naturalKey）。协议由 keyType 推导。
+  /// [protocol] 协议类型。
+  /// [clientId] 客户端标识（必填）。
+  /// [key] 任务唯一键（keyType + naturalKey）。
   /// [deleteFiles] true=同步删除落盘文件（库内待引擎释放资源后异步执行一次）。
-  static ({int count, DwReason code, String message, TaskKey? key}) deleteTask(
-    TaskKey key, {
+  static ({int count, DwReason code, String message, TaskKey? key}) deleteTask({
+    required int protocol,
+    required String clientId,
+    required TaskKey key,
     bool deleteFiles = false,
   }) {
     final resultPtr = calloc<DwSubmitResult>();
     final nativeKey = _allocTaskKey(key);
+    final nativeClientId = clientId.toNativeUtf8();
     try {
-      final rc = _dwDeleteTask!(0, nativeKey, deleteFiles ? 1 : 0, resultPtr);
+      final rc = _dwDeleteTask!(
+        protocol,
+        nativeClientId,
+        nativeKey,
+        deleteFiles ? 1 : 0,
+        resultPtr,
+      );
       return (
         count: rc,
         code: DwReason.fromValue(resultPtr.ref.code),
         message: resultPtr.ref.message.address != 0
             ? resultPtr.ref.message.toDartString()
             : '',
-        key: _readSubmitKey(resultPtr),
+        key: key,
       );
     } finally {
       _dwSubmitResultRelease!(resultPtr);
+      calloc.free(nativeClientId);
       _freeTaskKey(nativeKey);
       calloc.free(resultPtr);
     }
@@ -1311,9 +1382,7 @@ class DownloadWrapperBinding {
               savePath: s.savePath.address != 0
                   ? s.savePath.toDartString()
                   : '',
-              filename: s.filename.address != 0
-                  ? s.filename.toDartString()
-                  : null,
+              filename: null, // 原生结构体无此字段
               contentRoot: s.contentRoot.address != 0
                   ? s.contentRoot.toDartString()
                   : '',
@@ -1354,6 +1423,7 @@ class DownloadWrapperBinding {
   /// 添加 BT 任务（磁力链接或 .torrent 文件）
   static ({int count, DwReason code, String message, TaskKey? key})
   addTorrentTask({
+    required String clientId,
     String? infoHash,
     String? magnetLink,
     String? torrentFile,
@@ -1361,6 +1431,7 @@ class DownloadWrapperBinding {
     List<String>? trackers,
     List<int>? fileIndexes,
   }) => _submitTorrent(
+    clientId: clientId,
     infoHash: infoHash,
     magnetLink: magnetLink,
     torrentFile: torrentFile,
@@ -1372,6 +1443,7 @@ class DownloadWrapperBinding {
   /// BT add 实现（续传改由 [resumeTask] 按 key 处理，无需重建参数）
   static ({int count, DwReason code, String message, TaskKey? key})
   _submitTorrent({
+    required String clientId,
     String? infoHash,
     String? magnetLink,
     String? torrentFile,
@@ -1381,11 +1453,9 @@ class DownloadWrapperBinding {
   }) {
     final params = calloc<DwTaskParams>();
     final idStr = infoHash ?? '';
+    params.ref.clientId = clientId.toNativeUtf8();
     params.ref.infoHash = idStr.toNativeUtf8();
     params.ref.savePath = savePath.toNativeUtf8();
-    params.ref.filename = nullptr;
-    params.ref.url = nullptr;
-    params.ref.traceId = idStr.toNativeUtf8();
     params.ref.magnetLink = magnetLink != null
         ? magnetLink.toNativeUtf8()
         : nullptr;
@@ -1423,22 +1493,30 @@ class DownloadWrapperBinding {
     params.ref.urlSeeds = nullptr;
     params.ref.urlSeedCount = 0;
 
+    final nativeClientId = clientId.toNativeUtf8();
     final resultPtr = calloc<DwSubmitResult>();
     try {
-      final rc = _dwAddTask!(_kProtocolTorrent, params, resultPtr);
+      final rc = _dwAddTask!(
+        _kProtocolTorrent,
+        nativeClientId,
+        params,
+        resultPtr,
+        0,
+      );
       return (
         count: rc,
         code: DwReason.fromValue(resultPtr.ref.code),
         message: resultPtr.ref.message.address != 0
             ? resultPtr.ref.message.toDartString()
             : '',
-        key: _readSubmitKey(resultPtr),
+        key: null,
       );
     } finally {
       _dwSubmitResultRelease!(resultPtr);
+      calloc.free(nativeClientId);
+      calloc.free(params.ref.clientId);
       calloc.free(params.ref.infoHash);
       calloc.free(params.ref.savePath);
-      calloc.free(params.ref.traceId);
       if (params.ref.magnetLink.address != 0) {
         calloc.free(params.ref.magnetLink);
       }
@@ -1500,58 +1578,36 @@ class DownloadWrapperBinding {
 
   /// 暂停 BT 任务（keyType = BT，naturalKey = info_hash）
   static ({int count, DwReason code, String message, TaskKey? key})
-  pauseTorrentTask(String infoHash) => pauseTask(TaskKey.bt(infoHash));
+  pauseTorrentTask({required String clientId, required String infoHash}) =>
+      pauseTask(
+        protocol: _kProtocolTorrent,
+        clientId: clientId,
+        key: TaskKey.bt(infoHash),
+      );
 
   /// 删除 BT 任务（keyType = BT，naturalKey = info_hash）
   static ({int count, DwReason code, String message, TaskKey? key})
-  deleteTorrentTask(String infoHash, {bool deleteFiles = false}) =>
-      deleteTask(TaskKey.bt(infoHash), deleteFiles: deleteFiles);
+  deleteTorrentTask({
+    required String clientId,
+    required String infoHash,
+    bool deleteFiles = false,
+  }) => deleteTask(
+    protocol: _kProtocolTorrent,
+    clientId: clientId,
+    key: TaskKey.bt(infoHash),
+    deleteFiles: deleteFiles,
+  );
 
   /// 恢复 BT 任务（keyType = BT，naturalKey = info_hash）
   ///
   /// 续传由库内按 key 回读全字段还原，无需再传 magnetLink / savePath。
   static ({int count, DwReason code, String message, TaskKey? key})
-  resumeTorrentTask(String infoHash) => resumeTask(TaskKey.bt(infoHash));
-
-  /// 本地解析 .torrent 文件，返回种子名称、info_hash 与文件列表
-  static ({String? name, String? infoHash, List<DwFileInfoData> files})
-  parseTorrentFile(String path) {
-    final pathPtr = path.toNativeUtf8();
-    final outName = calloc<Pointer<Utf8>>();
-    final outHash = calloc<Pointer<Utf8>>();
-    final outFiles = calloc<Pointer<DwFileInfo>>();
-    final outCount = calloc<Int32>();
-    String? name;
-    String? infoHash;
-    final files = <DwFileInfoData>[];
-    try {
-      final rc = _dwParseTorrentFile!(
-        pathPtr,
-        outName,
-        outHash,
-        outFiles,
-        outCount,
+  resumeTorrentTask({required String clientId, required String infoHash}) =>
+      resumeTask(
+        protocol: _kProtocolTorrent,
+        clientId: clientId,
+        key: TaskKey.bt(infoHash),
       );
-      if (rc == 0) {
-        if (outName.value.address != 0) {
-          name = outName.value.toDartString();
-          _dwFree!(outName.value.cast());
-        }
-        if (outHash.value.address != 0) {
-          infoHash = outHash.value.toDartString();
-          _dwFree!(outHash.value.cast());
-        }
-        _readFileList(outFiles.value, outCount.value, files);
-      }
-    } finally {
-      calloc.free(pathPtr);
-      calloc.free(outName);
-      calloc.free(outHash);
-      calloc.free(outFiles);
-      calloc.free(outCount);
-    }
-    return (name: name, infoHash: infoHash, files: files);
-  }
 
   /// 获取已存在任务的文件列表（元数据就绪后可用）
   ///
@@ -1682,7 +1738,7 @@ class DownloadWrapperBinding {
         message: resultPtr.ref.message.address != 0
             ? resultPtr.ref.message.toDartString()
             : '',
-        key: _readSubmitKey(resultPtr),
+        key: key,
       );
     } finally {
       _dwSubmitResultRelease!(resultPtr);
@@ -1711,7 +1767,7 @@ class DownloadWrapperBinding {
         message: resultPtr.ref.message.address != 0
             ? resultPtr.ref.message.toDartString()
             : '',
-        key: _readSubmitKey(resultPtr),
+        key: key,
       );
     } finally {
       _dwSubmitResultRelease!(resultPtr);
@@ -1775,9 +1831,7 @@ class DownloadWrapperBinding {
                 savePath: s.savePath.address != 0
                     ? s.savePath.toDartString()
                     : '',
-                filename: s.filename.address != 0
-                    ? s.filename.toDartString()
-                    : null,
+                filename: null, // 原生结构体无此字段
                 contentRoot: s.contentRoot.address != 0
                     ? s.contentRoot.toDartString()
                     : '',

@@ -130,7 +130,6 @@ class HttpTaskHandler implements TaskHandler {
       final result = DownloadWrapperBinding.addTask(
         url: url,
         outputPath: savePath,
-        traceId: url,
       );
 
       if (result.code != DwReason.none) {
