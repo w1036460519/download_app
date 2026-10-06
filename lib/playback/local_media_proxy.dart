@@ -5,11 +5,11 @@ import '../log_manager.dart';
 
 /// 本地 HTTP 代理服务器
 ///
-/// 为 super_player 提供边下边播能力：
+/// 为 video_player / chewie 提供边下边播能力：
 /// 1. 启动本地 HTTP 服务器
 /// 2. 接收播放请求（本地文件路径）
 /// 3. 支持 HTTP Range 请求，读取本地已下载部分
-/// 4. 流式返回给 super_player
+/// 4. 流式返回给播放器
 class LocalMediaProxy {
   LocalMediaProxy._();
 

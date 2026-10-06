@@ -22,12 +22,12 @@ enum NetworkType {
 /// 网络管理器
 ///
 /// 监听系统网络类型变更，结合用户偏好（[SettingsManager.mobileNetworkEnabled]）
-/// 决策是否放行下载流量，经原生闸门 [DownloadWrapperBinding.setNetworkAllowed] 下发。
+/// 决策是否放行下载流量，经原生闸门 [DownloadWrapperBinding.setNetworkType] 下发。
 ///
 /// 决策逻辑：
-/// - WiFi / 有线 → 放行（allowed=true）
-/// - 蜂窝 → 用户已启用移动网络下载则放行，否则阻断（allowed=false）
-/// - 无网络 → 阻断（allowed=false）
+/// - WiFi / 有线 → 放行（networkType=1）
+/// - 蜂窝 → 用户已启用移动网络下载则放行（networkType=2），否则阻断（networkType=0）
+/// - 无网络 → 阻断（networkType=0）
 ///
 /// 桌面平台（macOS/Windows/Linux）无蜂窝网络，直接放行不监听。
 class NetworkManager {
@@ -84,11 +84,24 @@ class NetworkManager {
     if (shouldAllow == _allowed) return;
     _allowed = shouldAllow;
 
-    // 下发原生闸门
-    DownloadWrapperBinding.setNetworkAllowed(shouldAllow);
+    // 下发原生闸门：传递网络类型（0=无网络, 1=WiFi, 2=移动数据）
+    DownloadWrapperBinding.setNetworkType(_toNativeType(newType, shouldAllow));
     LogManager.instance.i(
       '[NETWORK] 网络变更 type=${newType.name} allowed=$shouldAllow',
     );
+  }
+
+  /// 将 NetworkType 转换为原生层 network_type
+  /// - 不允许下载时返回 0（无网络）
+  /// - WiFi 返回 1
+  /// - 移动数据返回 2
+  int _toNativeType(NetworkType type, bool allowed) {
+    if (!allowed) return 0;
+    return switch (type) {
+      NetworkType.wifi => 1,
+      NetworkType.mobile => 2,
+      NetworkType.none => 0,
+    };
   }
 
   /// 将 connectivity_plus 结果分类为三态
@@ -120,7 +133,9 @@ class NetworkManager {
     final shouldAllow = _shouldAllowDownload(_currentType);
     if (shouldAllow == _allowed) return;
     _allowed = shouldAllow;
-    DownloadWrapperBinding.setNetworkAllowed(shouldAllow);
+    DownloadWrapperBinding.setNetworkType(
+      _toNativeType(_currentType, shouldAllow),
+    );
     LogManager.instance.i(
       '[NETWORK] 偏好变更重新评估 type=${_currentType.name} allowed=$shouldAllow',
     );

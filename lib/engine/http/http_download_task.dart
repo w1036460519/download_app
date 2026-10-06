@@ -1,5 +1,3 @@
-import 'package:ffi/ffi.dart';
-
 import '../../download_task.dart';
 import '../../task_status.dart';
 import 'download_wrapper_binding.dart';
@@ -92,40 +90,26 @@ class HttpDownloadTask extends DownloadTask {
     );
   }
 
-  /// 从 C 端 `dw_progress_t` 结构体构造（替代原 `HttpTask.fromStruct`）
+  /// 从 FileRecord JSON 值对象构造（进度回调 payload，HTTP 协议分发）
   ///
   /// HTTP 协议下识别键为下载 URL，同时作为 infoHash 与 url 字段来源。
-  factory HttpDownloadTask.fromStruct(DwProgress p) {
-    final url = p.url.address != 0 ? p.url.toDartString() : '';
-    final naturalKey = p.key.naturalKey.address != 0
-        ? p.key.naturalKey.toDartString()
-        : url;
-    final key = TaskKey(keyType: p.key.keyType, naturalKey: naturalKey);
-
+  /// 字段语义参照 wrapper src/core/file_record.h 的 FileRecord。
+  factory HttpDownloadTask.fromRecord(DwFileRecordData r) {
     return HttpDownloadTask(
-      key: key,
-      name: p.filename.address != 0 ? p.filename.toDartString() : '',
-      savePath: p.outputPath.address != 0 ? p.outputPath.toDartString() : '',
-      contentRoot: p.contentRoot.address != 0
-          ? p.contentRoot.toDartString()
-          : '',
-      url: url,
-      filename: p.filename.address != 0 ? p.filename.toDartString() : null,
-      infoHash: url.isNotEmpty ? url : null,
-      taskStatus: TaskStatus.fromValue(p.taskStatus),
-      progress: p.progress,
-      totalSize: p.totalSize,
-      totalDone: p.totalDone,
-      downloadRate: p.downloadRate >= 0 ? p.downloadRate.toInt() : -1,
-      remaining: p.remaining,
-      eta: p.eta,
-      supportRange: p.supportRange,
-      etag: p.etag.address != 0 ? p.etag.toDartString() : '',
-      lastModified: p.lastModified.address != 0
-          ? p.lastModified.toDartString()
-          : '',
-      message: p.message.address != 0 ? p.message.toDartString() : '',
-      source: p.source,
+      key: r.key,
+      name: r.rootName,
+      savePath: r.savePath,
+      contentRoot: r.rootName,
+      url: r.url,
+      filename: r.rootName.isNotEmpty ? r.rootName : null,
+      infoHash: r.url.isNotEmpty ? r.url : null,
+      taskStatus: r.status,
+      progress: r.progress,
+      totalSize: r.totalSize,
+      totalDone: r.totalDone,
+      downloadRate: r.downloadRate,
+      message: r.message,
+      source: r.type,
     );
   }
 

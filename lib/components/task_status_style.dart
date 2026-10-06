@@ -30,7 +30,7 @@ class TaskStatusStyle {
   static const Color _teal = Color(0xFF00C3D0);
   static const Color _tealDark = Color(0xFF00D2E0);
 
-  /// Gray — 队列等待（HIG systemGray 亮暗同值）
+  /// Gray — 队列等待 / 失效 / 删除中（HIG systemGray 亮暗同值）
   static const Color _gray = Color(0xFF8E8E93);
 
   /// 任务状态对应色
@@ -41,11 +41,14 @@ class TaskStatusStyle {
     return switch (status) {
       TaskStatus.downloading => scheme.primary,
       TaskStatus.error => scheme.error,
+      TaskStatus.fail => scheme.error,
       TaskStatus.queued => _gray,
       TaskStatus.completed => isDark ? _greenDark : _green,
       TaskStatus.paused => isDark ? _orangeDark : _orange,
       TaskStatus.resolving => isDark ? _tealDark : _teal,
+      TaskStatus.parsed => isDark ? _tealDark : _teal,
       TaskStatus.invalidated => _gray,
+      TaskStatus.deleting => _gray,
     };
   }
 

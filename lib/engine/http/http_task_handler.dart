@@ -1,10 +1,10 @@
 import 'package:download_app/download_task.dart';
 import 'package:download_app/log_manager.dart';
-import 'package:download_app/settings_manager.dart';
 import 'package:download_app/task_handler.dart';
 import 'package:download_app/task_manager.dart';
 import 'package:download_app/task_status.dart';
 
+import '../engine_config.dart';
 import 'download_wrapper_binding.dart';
 
 /// HTTP 任务处理器
@@ -41,66 +41,19 @@ class HttpTaskHandler implements TaskHandler {
     DownloadWrapperBinding.initialize();
 
     // 配置并初始化 Downloader（首次调用触发 dw_init，库内完成 DB 打开与任务恢复）
-    final result = DownloadWrapperBinding.setConfig(
-      defaultParts: 4,
-      maxRetries: 10,
-      maxConcurrentDownloads: SettingsManager.instance.maxConcurrentDownloads,
-      logLevel: DwLogLevel.info,
-      statusCallbackIntervalMs: 1000,
-    );
+    // 参数组装统一由 EngineConfig 负责；注册监听后设置页改动限速 / 并发 / 代理即时生效。
+    final result = EngineConfig.apply();
 
     if (result != 0) {
       LogManager.instance.e('HTTP Downloader 配置失败');
       return;
     }
+    EngineConfig.watch();
 
-    // 注册 HTTP 进度回调
-    DownloadWrapperBinding.setProgressCallback(_onProgress);
-
-    // 注册日志回调
-    DownloadWrapperBinding.setLogCallback((level, message, traceId, timestamp) {
-      // 使用 C 层传入的原始时间戳（Unix 毫秒）保留日志时间
-      final time = DateTime.fromMillisecondsSinceEpoch(timestamp);
-      final tag = traceId.isNotEmpty ? ' [$traceId]' : '';
-      final line = '[HTTP]$tag $message';
-      switch (level) {
-        case DwLogLevel.debug:
-          LogManager.instance.d(line, time: time);
-        case DwLogLevel.info:
-          LogManager.instance.i(line, time: time);
-        case DwLogLevel.error:
-          LogManager.instance.e(line, time: time);
-      }
-    });
-
+    // 引擎状态由 dw_progress_cb 回调驱动（DownloadManager._onProgressUpdate 接收端）；
+    // 日志回调未注册，引擎日志走库内 stderr fallback。
     _initialized = true;
     LogManager.instance.i('HTTP Downloader 初始化成功');
-  }
-
-  /// 进度回调处理
-  ///
-  /// 仅更新内存中的 HttpDownloadTask（UI 实时刷新），持久化由库内完成。
-  void _onProgress(HttpDownloadTask httpTask) {
-    final key = httpTask.key;
-    if (key == null) return;
-
-    final task = TaskManager.instance[key];
-    if (task == null) return;
-
-    // 更新任务状态和进度
-    task.taskStatus = httpTask.taskStatus;
-    task.progress = httpTask.progress >= 0 ? httpTask.progress : -1.0;
-    task.totalSize = httpTask.totalSize > 0 ? httpTask.totalSize : -1;
-    task.totalDone = httpTask.totalDone >= 0 ? httpTask.totalDone : -1;
-    task.downloadRate = httpTask.downloadRate >= 0 ? httpTask.downloadRate : -1;
-    task.uploadRate = -1;
-    task.filename = httpTask.filename;
-    // 同步 contentRoot
-    if (httpTask.contentRoot.isNotEmpty) {
-      task.contentRoot = httpTask.contentRoot;
-    }
-
-    TaskManager.instance.notifyChanged();
   }
 
   @override
@@ -112,11 +65,7 @@ class HttpTaskHandler implements TaskHandler {
   }
 
   @override
-  Future<Set<String>> createTasks(
-    List<String> sources,
-    String savePath, {
-    List<String>? trackers,
-  }) async {
+  Future<Set<String>> createTasks(List<String> sources, String savePath) async {
     if (!_initialized) return {};
 
     final createdUrls = <String>{};
@@ -186,7 +135,7 @@ class HttpTaskHandler implements TaskHandler {
   }
 
   @override
-  Future<bool> resumeTask(DownloadTask task, {List<String>? trackers}) async {
+  Future<bool> resumeTask(DownloadTask task) async {
     if (task.taskType != DownloadTaskType.http) return false;
     final key = task.key;
     if (key == null) return false;
@@ -209,12 +158,12 @@ class HttpTaskHandler implements TaskHandler {
     final key = task.key;
     if (key == null) return;
 
-    // 从 C 层删除（库内同步删除持久化记录；deleteFiles=true 时由库内待引擎
+    // 从 C 层删除（库内同步标记删除；deleteFiles=true 时由库内待引擎
     // 释放资源后删除落盘文件，Dart 层不再直接操作磁盘）
     DownloadWrapperBinding.deleteTask(key, deleteFiles: deleteFiles);
 
-    // 从 TaskManager 移除
-    TaskManager.instance.removeTask(key);
+    // 不直接移除：wrapper maintenance_loop 会推送 is_delete 标识，
+    // 前端 _onProgressUpdate 收到后从列表移除（事件驱动）。
 
     LogManager.instance.i(
       deleteFiles ? '删除 HTTP 任务及文件: ${task.name}' : '删除 HTTP 任务: ${task.name}',

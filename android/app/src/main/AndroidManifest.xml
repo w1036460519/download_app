@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- 网络权限：super_player SDK 需要 -->
+    <!-- 网络权限：下载与本地边下边播代理需要 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 存储权限：用于访问系统下载目录 -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />

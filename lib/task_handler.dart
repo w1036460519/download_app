@@ -19,19 +19,14 @@ abstract class TaskHandler {
   void destroy();
 
   /// 创建任务
-  Future<Set<String>> createTasks(
-    List<String> sources,
-    String savePath, {
-    List<String>? trackers,
-  });
+  Future<Set<String>> createTasks(List<String> sources, String savePath);
 
   /// 暂停任务
   Future<void> pauseTask(DownloadTask task);
 
   /// 恢复任务（提交给库，由库内队列决定立即下载或排队）
-  /// [trackers] 可选的额外 tracker URL 列表（仅 Torrent 类型支持）
   /// 返回 true=提交成功，false=失败
-  Future<bool> resumeTask(DownloadTask task, {List<String>? trackers});
+  Future<bool> resumeTask(DownloadTask task);
 
   /// 删除任务
   Future<void> deleteTask(DownloadTask task, {bool deleteFiles = false});

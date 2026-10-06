@@ -20,12 +20,12 @@ export 'engine/magnet/magnet_download_task.dart';
 class DownloadTask {
   // ========== 标识字段 ==========
 
-  /// 任务唯一键（keyType + naturalKey，对应 C 端 `dw_task_key_t`）
+  /// 任务唯一键（keyType + naturalKey）
   ///
-  /// 复合主键取代旧 64字符hex taskId：
-  ///   - HTTP 任务：naturalKey = url
-  ///   - BT   任务：naturalKey = info_hash
-  ///   - LOCAL 任务：naturalKey = content_root
+  /// C 端无对应结构体，接口层拆为 (protocol, natural_key) 平铺传参：
+  ///   - HTTP  任务：naturalKey = url
+  ///   - BT    任务：naturalKey = info_hash
+  ///   - LOCAL 条目：naturalKey = content_root
   final TaskKey? key;
 
   /// 任务名称
@@ -43,6 +43,10 @@ class DownloadTask {
   /// 文件名
   String? filename;
 
+  /// 原始根名（PARSED 事件中的 original_root_name，即种子原始目录名）
+  /// 空串 = 尚未解析（PARSED 前）。
+  String originalRootName;
+
   /// save_path 下的实际根目录名（物理路径 = savePath/contentRoot）
   /// 空串 = 尚未定名（PARSED 前）。
   String contentRoot;
@@ -50,7 +54,7 @@ class DownloadTask {
   /// 创建时间
   final DateTime createTime;
 
-  /// 来源：0=本地任务 1=本地文件 2=远程文件
+  /// 来源（dw_source_t）：0=本地文件条目 1=HTTP 任务 2=BT 任务
   final int source;
 
   // ========== 展示字段 ==========
@@ -84,6 +88,7 @@ class DownloadTask {
     this.infoHash,
     required this.savePath,
     this.filename,
+    this.originalRootName = '',
     this.contentRoot = '',
     DateTime? createTime,
     this.taskStatus = TaskStatus.downloading,
@@ -139,8 +144,12 @@ class DownloadTask {
   /// 是否在队列中等待
   bool get isQueued => taskStatus == TaskStatus.queued;
 
-  /// 展示名：name 字段已含可能的 (n) 后缀（C 端统一规则），直接透传。
-  String get displayName => name;
+  /// 展示名：originalRootName（种子原始名）→ contentRoot（重命名后）→ name（兜底 info_hash）。
+  String get displayName {
+    if (originalRootName.isNotEmpty) return originalRootName;
+    if (contentRoot.isNotEmpty) return contentRoot;
+    return name;
+  }
 
   /// 获取进度百分比字符串；未知时返回空字符串
   String get progressPercent {

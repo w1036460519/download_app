@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'download_task.dart';
 import 'engine/http/download_wrapper_binding.dart';
 import 'log_manager.dart';
@@ -12,101 +14,6 @@ class DownloadManager {
   static DownloadManager? _instance;
 
   static DownloadManager get instance => _instance ??= DownloadManager._();
-
-  List<String> trackers = [
-    "udp://tracker.opentrackr.org:1337/announce",
-    "http://tracker.opentrackr.org:1337/announce",
-    "udp://open.demonii.com:1337/announce",
-    "udp://open.stealth.si:80/announce",
-    "https://torrent.tracker.durukanbal.com:443/announce",
-    "udp://wepzone.net:6969/announce",
-    "udp://tracker.wepzone.net:6969/announce",
-    "udp://tracker.torrent.eu.org:451/announce",
-    "udp://tracker.theoks.net:6969/announce",
-    "udp://tracker.t-1.org:6969/announce",
-    "udp://tracker.srv00.com:6969/announce",
-    "udp://tracker.filemail.com:6969/announce",
-    "udp://tracker.dler.org:6969/announce",
-    "udp://tracker.darkness.services:6969/announce",
-    "udp://tracker.corpscorp.online:80/announce",
-    "udp://tracker-udp.gbitt.info:80/announce",
-    "udp://t.overflow.biz:6969/announce",
-    "udp://explodie.org:6969/announce",
-    "udp://bittorrent-tracker.e-n-c-r-y-p-t.net:1337/announce",
-    "https://tracker.zhuqiy.com:443/announce",
-    "https://tracker.pmman.tech:443/announce",
-    "https://tracker.moeblog.cn:443/announce",
-    "https://tracker.gcrenwp.top:443/announce",
-    "https://tracker.bt4g.com:443/announce",
-    "https://tr.zukizuki.org:443/announce",
-    "https://cny.fan:443/announce",
-    "http://wepzone.net:6969/announce",
-    "http://tracker2.dler.org:80/announce",
-    "http://tracker.zhuqiy.com:80/announce",
-    "http://tracker.wepzone.net:6969/announce",
-    "http://tracker.tritan.gg:8080/announce",
-    "http://tracker.skyts.net:6969/announce",
-    "http://tracker.renfei.net:8080/announce",
-    "http://tracker.mywaifu.best:6969/announce",
-    "http://tracker.dler.org:6969/announce",
-    "http://tracker.dler.com:6969/announce",
-    "http://tracker.dhitechnical.com:6969/announce",
-    "http://tracker.darkness.services:6969/announce",
-    "http://tracker.bt4g.com:2095/announce",
-    "http://tracker.23794.top:6969/announce",
-    "http://tr.kxmp.cf:80/announce",
-    "http://t.overflow.biz:6969/announce",
-    "http://open.acgtracker.com:1096/announce",
-    "http://lucke.fenesisu.moe:6969/announce",
-    "http://extracker.dahrkael.net:6969/announce",
-    "http://bvarf.tracker.sh:2086/announce",
-    "http://bittorrent-tracker.e-n-c-r-y-p-t.net:1337/announce",
-    "udp://utracker.ghostchu-services.top:6969/announce",
-    "udp://udp.tracker.projectk.org:23333/announce",
-    "udp://tracker.yume-hatsuyuki.moe:6969/announce",
-    "udp://tracker.tvunderground.org.ru:3218/announce",
-    "udp://tracker.tryhackx.org:6969/announce",
-    "udp://tracker.torrust-demo.com:6969/announce",
-    "udp://tracker.therarbg.to:6969/announce",
-    "udp://tracker.qu.ax:6969/announce",
-    "udp://tracker.plx.im:6969/announce",
-    "udp://tracker.playground.ru:6969/announce",
-    "udp://tracker.opentorrent.top:6969/announce",
-    "udp://tracker.ixuexi.click:6969/announce",
-    "udp://tracker.gmi.gd:6969/announce",
-    "udp://tracker.fnix.net:6969/announce",
-    "udp://tracker.flatuslifir.is:6969/announce",
-    "udp://tracker.ducks.party:1984/announce",
-    "udp://tracker.ddunlimited.net:6969/announce",
-    "udp://tracker.bluefrog.pw:2710/announce",
-    "udp://tracker.bittor.pw:1337/announce",
-    "udp://tracker.1h.is:1337/announce",
-    "udp://tracker-de-2.cutie.dating:1337/announce",
-    "udp://tr4ck3r.duckdns.org:6969/announce",
-    "udp://torrentclub.online:54123/announce",
-    "udp://retracker.lanta.me:2710/announce",
-    "udp://rekcart.duckdns.org:15480/announce",
-    "udp://open.dstud.io:6969/announce",
-    "udp://ns575949.ip-51-222-82.net:6969/announce",
-    "udp://martin-gebhardt.eu:25/announce",
-    "udp://leet-tracker.moe:1337/announce",
-    "udp://ipv4announce.sktorrent.eu:6969/announce",
-    "udp://evan.im:6969/announce",
-    "udp://d40969.acod.regrucolo.ru:6969/announce",
-    "udp://bandito.byterunner.io:6969/announce",
-    "https://tracker.iperson.xyz:443/announce",
-    "https://tracker.ghostchu-services.top:443/announce",
-    "https://tr.nyacat.pw:443/announce",
-    "https://t.213891.xyz:443/announce",
-    "https://shahidrazi.online:443/announce",
-    "http://tracker.tvunderground.org.ru:3218/announce",
-    "http://tracker.qu.ax:6969/announce",
-    "http://tracker.ghostchu-services.top:80/announce",
-    "http://tr.nyacat.pw:80/announce",
-    "http://tr.highstar.shop:80/announce",
-    "http://aboutbeautifulgallopinghorsesinthegreenpasture.online:80/announce",
-    "http://1337.abcvg.info:80/announce",
-  ];
 
   DownloadManager._();
 
@@ -142,9 +49,12 @@ class DownloadManager {
     // 不在此加载任务，等待 handler 注册后再加载
   }
 
-  /// 加载库内任务快照（需要在 handler 初始化、dw_init 完成后调用）
+  /// 加载库内任务快照（需要在 handler 初始化、dw_init 完成后调用），
+  /// 并注册进度回调（后续增量更新由回调驱动）。
   Future<void> loadTasks() async {
     await _loadTasksFromSnapshot();
+    // 注册进度回调：wrapper maintenance_loop 周期性推送脏记录 JSON
+    DownloadWrapperBinding.setProgressCallback(_onProgressUpdate);
   }
 
   /// 初始化所有处理器
@@ -156,37 +66,31 @@ class DownloadManager {
       try {
         await handler.initialize();
       } catch (e) {
-        LogManager.instance.e('[ERROR] 处理器初始化失败（type=${handler.taskType}）: $e');
+        LogManager.instance.e('处理器初始化失败（type=${handler.taskType}）: $e');
       }
     }
   }
 
-  /// 扫描本地文件并校验存在性（增量添加 + 失效标记）
+  /// 扫描本地文件：校验既有记录存在性 + 增量发现新文件/目录。
   ///
-  /// 1. 增量扫描 save_path 目录，新文件注册为本地任务（source=1，已完成态）
-  /// 2. 校验既有本地任务的物理文件存在性，缺失则标记为 INVALIDATED
-  /// 3. 重新加载全量快照以同步失效状态
-  Future<void> scanAndValidateLocalTasks() async {
-    final savePath = SettingsManager.instance.effectiveDownloadPath;
-    if (savePath.isEmpty) return;
+  /// 1. 校验全量记录存在性：物理文件不存在则删除/标记错误，经进度回调通知 App。
+  /// 2. 扫描传入目录集合，将未登记的条目注册为本地文件条目。
+  /// 3. 重新加载全量快照以同步状态。
+  Future<void> scanLocalFile() async {
+    final catalogPath = SettingsManager.instance.effectiveDownloadPath;
+    if (catalogPath.isEmpty) return;
     try {
-      // 增量扫描：仅新增，不删除旧记录
-      final newSnapshots = DownloadWrapperBinding.scanLocalTasks(savePath);
-      for (final s in newSnapshots) {
-        final task = _buildTaskFromSnapshot(s);
-        if (task != null) taskManager.addTask(task);
-      }
-      // 校验存在性：物理文件不存在则标记 INVALIDATED
-      DownloadWrapperBinding.validateLocalTasks(savePath);
-      // 重新加载全量快照以同步失效状态
+      DownloadWrapperBinding.scanLocalFile([catalogPath]);
+      // 重新加载全量快照以同步新增/失效状态
       await _loadTasksFromSnapshot();
     } catch (e) {
-      LogManager.instance.e('[ERROR] 本地任务扫描失败: $e');
+      LogManager.instance.e('本地文件扫描失败: $e');
     }
   }
 
   /// 销毁
   void destroy() {
+    DownloadWrapperBinding.setProgressCallback(null);
     // 销毁所有处理器
     for (final handler in _handlers.values) {
       handler.destroy();
@@ -199,7 +103,7 @@ class DownloadManager {
   /// 从库内一次性拉取任务快照填充 TaskManager
   ///
   /// dw_init 已在库内重建注册表并重新调度 downloading/queued 任务，
-  /// 此处仅读取快照用于列表展示；后续仅靠 dw_progress_cb 增量更新。
+  /// 此处仅读取快照用于列表展示；后续靠引擎状态轮询增量更新。
   Future<void> _loadTasksFromSnapshot() async {
     final snapshots = DownloadWrapperBinding.listTasks();
     // dw_list_tasks 已按 created_at 倒序（最新在前）
@@ -210,23 +114,19 @@ class DownloadManager {
     taskManager.loadAll(taskList);
   }
 
-  /// 根据快照构造对应协议的任务实例（仅展示字段）
-  DownloadTask? _buildTaskFromSnapshot(DwTaskSnapshotData s) {
-    // 本地文件任务：识别键为文件名
-    if (s.source == 1) {
-      final name = s.name.isNotEmpty ? s.name : s.filename ?? '';
+  /// 根据库内任务记录构造对应协议的任务实例（仅展示字段）
+  DownloadTask? _buildTaskFromSnapshot(DwFileRecordData s) {
+    // 本地文件条目：无引擎对应，keyType=LOCAL，naturalKey=contentRoot
+    if (s.protocol == kKeyTypeLocal) {
+      final name = s.name.isNotEmpty ? s.name : s.contentRoot;
       if (name.isEmpty) return null;
       final createTime = DateTime.fromMillisecondsSinceEpoch(
         s.createdAtMs > 0
             ? s.createdAtMs
             : DateTime.now().millisecondsSinceEpoch,
       );
-      // 本地文件任务：keyType=LOCAL，naturalKey=contentRoot
-      final key = s.key.keyType == kKeyTypeLocal
-          ? s.key
-          : TaskKey.local(s.contentRoot.isNotEmpty ? s.contentRoot : name);
       return DownloadTask(
-        key: key,
+        key: s.key,
         name: name,
         taskType: DownloadTaskType.http,
         savePath: s.savePath,
@@ -242,14 +142,15 @@ class DownloadManager {
     }
 
     // 下载任务：按协议取识别键（BT 用 info_hash，HTTP 用 url）
-    final key = s.protocol == 1 ? s.infoHash : s.url;
-    if (key.isEmpty) return null;
+    final isBt = s.protocol == kKeyTypeBt;
+    final identity = isBt ? s.infoHash : s.url;
+    if (identity.isEmpty) return null;
     final createTime = DateTime.fromMillisecondsSinceEpoch(
       s.createdAtMs > 0 ? s.createdAtMs : DateTime.now().millisecondsSinceEpoch,
     );
-    final name = s.name.isNotEmpty ? s.name : key;
+    final name = s.name.isNotEmpty ? s.name : identity;
 
-    if (s.protocol == 1) {
+    if (isBt) {
       // BT/Torrent：来源类型无法从快照区分，统一按磁力链接处理
       return MagnetDownloadTask(
         key: TaskKey.bt(s.infoHash),
@@ -284,6 +185,89 @@ class DownloadManager {
     );
   }
 
+  /// 处理 wrapper 推送的单条进度记录（回调驱动）。
+  ///
+  /// wrapper maintenance_loop 将脏记录序列化为 FileRecord JSON 后通过
+  /// dw_progress_cb 推送；此处在回调内立即深拷贝为 Dart 对象后处理。
+  /// 回调在后台线程同步执行，仅做轻量内存操作 + notifyChanged。
+  void _onProgressUpdate(String json) {
+    final Map<String, dynamic> record;
+    try {
+      record = jsonDecode(json) as Map<String, dynamic>;
+    } catch (e) {
+      LogManager.instance.e('进度回调 JSON 解析失败: $e');
+      return;
+    }
+    final s = DwFileRecordData.fromJson(record);
+    // 删除标识：wrapper 已确认删除完成，从列表移除
+    if (s.isDelete) {
+      taskManager.removeTask(s.key);
+      return;
+    }
+    final task = taskManager[s.key];
+    if (task == null) {
+      // 回调推送的新任务（初始快照未覆盖）：补建
+      final built = _buildTaskFromSnapshot(s);
+      if (built != null) {
+        taskManager.addTask(built);
+        taskManager.notifyChanged();
+      }
+      return;
+    }
+    if (_applyRecordFields(task, s)) {
+      taskManager.notifyChanged();
+    }
+  }
+
+  /// 就地更新任务展示字段，有实际变化时返回 true。
+  bool _applyRecordFields(DownloadTask task, DwFileRecordData s) {
+    var changed = false;
+    if (task.taskStatus != s.status) {
+      task.taskStatus = s.status;
+      changed = true;
+    }
+    final progress = s.progress >= 0 ? s.progress : -1.0;
+    if (task.progress != progress) {
+      task.progress = progress;
+      changed = true;
+    }
+    final totalSize = s.totalSize > 0 ? s.totalSize : -1;
+    if (task.totalSize != totalSize) {
+      task.totalSize = totalSize;
+      changed = true;
+    }
+    final totalDone = s.totalDone >= 0 ? s.totalDone : -1;
+    if (task.totalDone != totalDone) {
+      task.totalDone = totalDone;
+      changed = true;
+    }
+    final dlRate = s.downloadRate >= 0 ? s.downloadRate : -1;
+    if (task.downloadRate != dlRate) {
+      task.downloadRate = dlRate;
+      changed = true;
+    }
+    final ulRate = s.uploadRate >= 0 ? s.uploadRate : -1;
+    if (task.uploadRate != ulRate) {
+      task.uploadRate = ulRate;
+      changed = true;
+    }
+    final filename = s.filename;
+    if (filename != null && filename.isNotEmpty && task.filename != filename) {
+      task.filename = filename;
+      changed = true;
+    }
+    if (s.contentRoot.isNotEmpty && task.contentRoot != s.contentRoot) {
+      task.contentRoot = s.contentRoot;
+      changed = true;
+    }
+    if (s.originalRootName.isNotEmpty &&
+        task.originalRootName != s.originalRootName) {
+      task.originalRootName = s.originalRootName;
+      changed = true;
+    }
+    return changed;
+  }
+
   /// 判断链接类型
   int _detectLinkType(String link) => DownloadTaskType.fromLink(link);
 
@@ -310,11 +294,7 @@ class DownloadManager {
       final handler = _handlers[entry.key];
       if (handler == null) continue;
 
-      final result = await handler.createTasks(
-        entry.value,
-        savePath,
-        trackers: trackers,
-      );
+      final result = await handler.createTasks(entry.value, savePath);
       taskIdentity.addAll(result);
     }
 
@@ -369,15 +349,12 @@ class DownloadManager {
     final handler = _handlers[DownloadTaskType.torrent];
     if (handler == null) return {};
 
-    return await handler.createTasks(
-      torrentFiles,
-      savePath,
-      trackers: trackers,
-    );
+    return await handler.createTasks(torrentFiles, savePath);
   }
 
   /// 暂停任务
   Future<void> pauseTask(DownloadTask task) async {
+    if (_isLocalEntry(task)) return;
     final handler = _handlers[task.taskType];
     if (handler != null) {
       await handler.pauseTask(task);
@@ -385,22 +362,27 @@ class DownloadManager {
   }
 
   /// 恢复任务（提交给库，由库内队列决定立即下载或排队）
-  /// [trackers] 可选的额外 tracker URL 列表（仅 Torrent 类型支持）
-  Future<void> resumeTask(DownloadTask task, {List<String>? trackers}) async {
+  Future<void> resumeTask(DownloadTask task) async {
+    if (_isLocalEntry(task)) return;
     final handler = _handlers[task.taskType];
     if (handler != null) {
-      await handler.resumeTask(task, trackers: trackers);
+      await handler.resumeTask(task);
     }
   }
 
+  /// 是否为本地文件条目（无引擎对应，不参与暂停 / 恢复调度）
+  bool _isLocalEntry(DownloadTask task) => task.key?.keyType == kKeyTypeLocal;
+
   /// 删除任务
   Future<void> deleteTask(DownloadTask task, {bool deleteFiles = false}) async {
+    final key = task.key;
     final handler = _handlers[task.taskType];
     if (handler != null) {
       await handler.deleteTask(task, deleteFiles: deleteFiles);
-    }
-    if (task.key != null) {
-      taskManager.removeTask(task.key!);
+    } else if (key != null) {
+      // 无处理器的条目（如本地文件）：直接走任务级删除接口
+      DownloadWrapperBinding.deleteTask(key, deleteFiles: deleteFiles);
+      // 不直接移除：同样由 wrapper 推送 is_delete 标识驱动
     }
   }
 

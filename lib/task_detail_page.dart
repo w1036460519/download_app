@@ -48,15 +48,12 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
   void _openPlayer(TaskFileInfo file) {
     final task = widget.task;
     if (task.taskId == null) return;
-    final displayName = file.name.contains('/')
-        ? file.name.substring(file.name.lastIndexOf('/') + 1)
-        : file.name;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => VideoPlayerPage(
           taskId: task.taskId!,
           fileIndex: file.index,
-          title: displayName,
+          title: file.displayName,
         ),
       ),
     );
@@ -72,7 +69,11 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(task.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(
+          task.displayName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
       body: Column(
         children: [
@@ -126,7 +127,7 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            task.name,
+            task.displayName,
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -174,10 +175,7 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
 
   /// 单个文件条目
   Widget _buildFileItem(TaskFileInfo file, ColorScheme colorScheme) {
-    // 取最后一级路径名展示
-    final displayName = file.name.contains('/')
-        ? file.name.substring(file.name.lastIndexOf('/') + 1)
-        : file.name;
+    final displayName = file.displayName;
 
     final statusColor = TaskStatusStyle.ofFile(file.status, colorScheme);
     final statusIcon = switch (file.status) {
@@ -319,9 +317,12 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
     TaskStatus.paused => Icons.pause,
     TaskStatus.completed => Icons.check_circle,
     TaskStatus.error => Icons.error,
+    TaskStatus.fail => Icons.error_outline,
     TaskStatus.queued => Icons.schedule,
     TaskStatus.resolving => Icons.travel_explore,
+    TaskStatus.parsed => Icons.playlist_add_check,
     TaskStatus.invalidated => Icons.block,
+    TaskStatus.deleting => Icons.delete_outline,
   };
 
   static String _formatSize(int bytes) {
