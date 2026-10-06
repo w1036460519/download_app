@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""原生库同步脚本：将 download_wrapper 构建产物分发到 download_app 各平台宿主目录。
+
+执行示例（download_app 目录下）：
+
+  # 自动检测当前宿主平台并同步（macOS/Linux/Windows）
+  python3 scripts/fetch_native_libs.py
+
+  # 同步全平台（macOS + Android）
+  python3 scripts/fetch_native_libs.py --platform all
+
+用法模型（每次执行都会真实执行一次同步动作）：
+
+- 默认（无参数）  Release 模式：从 GitHub Release 下载当前宿主平台的库并覆盖安装。
+- --local [DIR]   调试模式：从本地 wrapper dist 目录复制覆盖（默认取
+                  ../download_wrapper/dist，可指定其他目录）。无网络依赖，
+                  wrapper 重编译后执行一次即完成同步。
+- --platform P    选择目标平台（auto / all / macos / android），默认 auto。
+
+Token 解析链（闭源后需要）：--token > $GITHUB_TOKEN > $GH_TOKEN > `gh auth token` > 匿名。
+公开仓库匿名可用；闭源后配置仅授予 download_wrapper 只读（Contents: Read）的
+fine-grained PAT 即可，GitHub Actions 场景通过仓库 Secrets 注入环境变量。
+
+退出码：0 成功；1 失败（源缺失、网络错误、产物不齐）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import ssl
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+# wrapper 仓库（可通过环境变量覆盖，便于 fork 开发）
+WRAPPER_REPO = os.environ.get("WRAPPER_REPO", "w1036460519/download_wrapper")
+
+# 平台 → 安装目标列表
+# asset : Release 资产名后缀（wrapper-v{ver}-{asset}.tar.gz）
+# lib   : 压缩包/dist 内的库文件名
+# dest  : 相对 app 根目录的安装路径
+INSTALL_TARGETS: dict[str, list[dict[str, str]]] = {
+    "macos": [
+        {
+            "asset": "macos-universal",
+            "lib": "download-macos-universal.dylib",
+            "dest": "macos/Runner/download-macos-universal.dylib",
+        },
+    ],
+    "android": [
+        {
+            "asset": "android-arm64",
+            "lib": "download-android-arm64.so",
+            "dest": "android/app/src/main/jniLibs/arm64-v8a/download-android-arm64.so",
+        },
+        {
+            "asset": "android-x64",
+            "lib": "download-android-x64.so",
+            "dest": "android/app/src/main/jniLibs/x86_64/download-android-x64.so",
+        },
+    ],
+}
+
+
+def log(level: str, message: str) -> None:
+    """统一日志格式：英文大写标签 + 中文内容。"""
+    print(f"[{level}] {message}")
+
+
+def resolve_token(explicit: str | None) -> str | None:
+    """解析 GitHub token：参数 > 环境变量 > gh CLI 凭证 > 匿名。"""
+    if explicit:
+        return explicit
+    for env_name in ("GITHUB_TOKEN", "GH_TOKEN"):
+        value = os.environ.get(env_name)
+        if value:
+            return value
+    try:
+        result = subprocess.run(
+            ["gh", "auth", "token"],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def ssl_context() -> ssl.SSLContext:
+    """构建 CA 校验上下文：certifi 优先，回退 macOS 系统证书包。
+
+    python.org 发行版解释器未注册系统证书，直接 urlopen 会报
+    CERTIFICATE_VERIFY_FAILED；此处显式加载证书包，绝不关闭校验。
+    """
+    candidates: list[str] = []
+    try:
+        import certifi
+        candidates.append(certifi.where())
+    except ImportError:
+        pass
+    if sys.platform == "darwin" and Path("/etc/ssl/cert.pem").is_file():
+        candidates.append("/etc/ssl/cert.pem")
+    for cafile in candidates:
+        try:
+            return ssl.create_default_context(cafile=cafile)
+        except OSError:
+            continue
+    return ssl.create_default_context()
+
+
+def gh_api(url: str, token: str | None, accept: str = "application/vnd.github+json") -> bytes:
+    """请求 GitHub API，返回原始响应体。404 时给出闭源场景的明确提示。"""
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "download-app-native-libs-sync",
+        "Accept": accept,
+    })
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(request, timeout=60, context=ssl_context()) as response:
+            return response.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise RuntimeError(
+                f"GitHub API 返回 404：仓库不存在或无权限（闭源仓库需要配置 token）"
+            ) from e
+        if e.code == 403 and "rate limit" in e.read().decode("utf-8", "ignore").lower():
+            raise RuntimeError(
+                "GitHub API 匿名限流（60 次/小时/IP），请配置 GITHUB_TOKEN 环境变量"
+            ) from e
+        raise
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"GitHub API 网络错误：{e.reason}") from e
+
+
+def install_file(src: Path, dest: Path) -> None:
+    """覆盖安装单个库文件。"""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dest)
+
+
+def sync_from_local(app_root: Path, dist_dir: Path, targets: list[dict[str, str]]) -> None:
+    """--local 调试模式：从本地 dist 逐个复制覆盖。"""
+    for target in targets:
+        src = dist_dir / target["lib"]
+        if not src.is_file():
+            log("ERROR", f"本地产物缺失：{src}（请先在 download_wrapper 执行 build_wrapper.py）")
+            sys.exit(1)
+        install_file(src, app_root / target["dest"])
+        log("OK", f"已同步 {target['dest']}（本地 dist）")
+
+
+def sync_from_release(app_root: Path, platform: str, tag: str | None, token: str | None,
+                      targets: list[dict[str, str]]) -> None:
+    """Release 模式：每次执行都下载最新 Release 资产并覆盖安装。"""
+    release_url = (
+        f"https://api.github.com/repos/{WRAPPER_REPO}/releases/tags/{tag}"
+        if tag else
+        f"https://api.github.com/repos/{WRAPPER_REPO}/releases/latest"
+    )
+    try:
+        release = json.loads(gh_api(release_url, token))
+    except (RuntimeError, json.JSONDecodeError) as e:
+        log("ERROR", str(e))
+        sys.exit(1)
+    assets = {a["name"]: a for a in release.get("assets", [])}
+    log("INFO", f"Release: {release.get('tag_name', tag)}")
+
+    for target in targets:
+        asset_name = next(
+            (name for name in assets if name.endswith(f"-{target['asset']}.tar.gz")), None)
+        if asset_name is None:
+            log("ERROR", f"Release 中未找到资产 *-{target['asset']}.tar.gz")
+            sys.exit(1)
+
+        # 下载资产（优先走 API octet-stream 端点，闭源私有仓库同样可用）
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / asset_name
+            try:
+                body = gh_api(assets[asset_name]["url"], token,
+                              accept="application/octet-stream")
+                archive.write_bytes(body)
+                with tarfile.open(archive, "r:gz") as tar:
+                    tar.extractall(tmp, filter="data")
+            except (RuntimeError, tarfile.TarError, OSError) as e:
+                log("ERROR", f"下载/解压 {asset_name} 失败：{e}")
+                sys.exit(1)
+            src = Path(tmp) / target["lib"]
+            if not src.is_file():
+                log("ERROR", f"{asset_name} 内缺少 {target['lib']}")
+                sys.exit(1)
+            install_file(src, app_root / target["dest"])
+            log("OK", f"已同步 {target['dest']}（{release.get('tag_name')}）")
+
+
+def detect_platform() -> str:
+    """按宿主系统推导目标平台。"""
+    mapping = {"darwin": "macos", "linux": "linux", "win32": "windows"}
+    platform = mapping.get(sys.platform)
+    if platform not in INSTALL_TARGETS:
+        log("ERROR", f"宿主系统 {sys.platform} 暂无安装目标，请用 --platform 显式指定")
+        sys.exit(1)
+    return platform
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--platform", default="auto",
+                        choices=["auto", "all", *INSTALL_TARGETS.keys()],
+                        help="目标平台（auto=当前宿主，all=全部已配置平台）")
+    parser.add_argument("--local", nargs="?", const="", metavar="DIR",
+                        help="调试模式：从本地 wrapper dist 目录复制覆盖（默认取 "
+                             "../download_wrapper/dist，可指定其他目录）")
+    parser.add_argument("--tag", help="钉住 Release tag（默认 latest）")
+    parser.add_argument("--token", help="GitHub token（默认走环境变量 / gh CLI）")
+    args = parser.parse_args()
+
+    app_root = Path(__file__).resolve().parent.parent
+
+    # 推导要同步的平台列表
+    if args.platform == "all":
+        platforms = list(INSTALL_TARGETS.keys())
+    elif args.platform == "auto":
+        platforms = [detect_platform()]
+    else:
+        platforms = [args.platform]
+
+    # 解析 token（Release 模式需要）
+    token = None
+    if args.local is None:
+        token = resolve_token(args.token)
+        if token is None:
+            log("INFO", "未配置 token，按公开仓库匿名访问")
+        log("INFO", "模式: release")
+    else:
+        log("INFO", f"模式: local")
+
+    # 逐平台执行同步
+    for platform in platforms:
+        targets = INSTALL_TARGETS.get(platform)
+        if targets is None:
+            log("ERROR", f"平台 {platform} 的安装目标尚未配置")
+            sys.exit(1)
+        log("INFO", f"平台: {platform}")
+
+        if args.local is not None:
+            local_dir = Path(args.local) if args.local else app_root.parent / "download_wrapper" / "dist"
+            sync_from_local(app_root, local_dir, targets)
+        else:
+            sync_from_release(app_root, platform, args.tag, token, targets)
+
+
+if __name__ == "__main__":
+    main()

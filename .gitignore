@@ -43,3 +43,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# 原生库（由 scripts/fetch_native_libs.py 同步，不入库）
+macos/Runner/*.dylib
+android/app/src/main/jniLibs/**/*.so
+ios/native/*.a
+
+# 本地测试数据库（引擎层验证脚本产物）
+leopard_tasks.db*

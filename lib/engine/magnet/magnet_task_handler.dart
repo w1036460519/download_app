@@ -5,6 +5,7 @@ import 'package:download_app/log_manager.dart';
 import 'package:download_app/task_handler.dart';
 import 'package:download_app/task_manager.dart';
 import 'package:download_app/task_status.dart';
+import 'package:path/path.dart' as p;
 
 import '../http/download_wrapper_binding.dart';
 import 'task_file_info.dart';
@@ -26,6 +27,13 @@ class MagnetTaskHandler implements TaskHandler {
   /// 是否已初始化
   bool _initialized = false;
 
+  /// parse_torrent_file 解析缓存：infoHash → 文件清单
+  ///
+  /// 数据源为 dw_parse_torrent_file 响应的 data.files（JSON ABI）。
+  /// 文件选择对话框直接消费；磁力链接任务元数据就绪前无清单来源，
+  /// 由对话框轮询超时全选兑底。
+  static final Map<String, List<DwFileInfoData>> _parsedFiles = {};
+
   @override
   int get taskType => DownloadTaskType.torrent;
 
@@ -43,53 +51,22 @@ class MagnetTaskHandler implements TaskHandler {
     // 确保 FFI 库已加载（dw_init 由 HTTP 处理器在其 initialize 中触发）
     DownloadWrapperBinding.initialize();
 
-    // 注册 BT 进度回调，接管原 alert 轮询的状态推送职责
-    DownloadWrapperBinding.setTorrentProgressCallback(_onBtProgress);
+    // 引擎状态由 dw_progress_cb 回调驱动（DownloadManager._onProgressUpdate 接收端）：
+    // 回调在后台线程同步执行，实现方立即 toDartString 深拷贝后处理。
 
     _initialized = true;
     LogManager.instance.i('Torrent 处理器初始化成功');
   }
 
-  /// BT 进度回调处理
-  ///
-  /// 仅更新内存中的任务（UI 实时刷新），持久化由库内完成。
-  void _onBtProgress(DwBtProgress p) {
-    final key = p.key;
-    if (key.naturalKey.isEmpty) return;
-    final task = TaskManager.instance[key];
-    if (task == null) return;
-
-    task.taskStatus = p.status;
-    task.progress = p.progress >= 0 ? p.progress : -1.0;
-    task.totalSize = p.totalSize > 0 ? p.totalSize : -1;
-    task.totalDone = p.totalDone >= 0 ? p.totalDone : -1;
-    task.downloadRate = p.downloadRate >= 0 ? p.downloadRate : -1;
-    task.uploadRate = p.uploadRate >= 0 ? p.uploadRate : -1;
-    if (p.filename != null && p.filename!.isNotEmpty) {
-      task.filename = p.filename;
-    }
-    // 同步 contentRoot（PARSED 后由 wrapper 推送）
-    if (p.contentRoot.isNotEmpty) {
-      task.contentRoot = p.contentRoot;
-    }
-
-    TaskManager.instance.notifyChanged();
-  }
-
   @override
   void destroy() {
-    DownloadWrapperBinding.setTorrentProgressCallback(null);
     _initialized = false;
     _instance = null;
     LogManager.instance.i('Torrent 处理器已销毁');
   }
 
   @override
-  Future<Set<String>> createTasks(
-    List<String> sources,
-    String savePath, {
-    List<String>? trackers,
-  }) async {
+  Future<Set<String>> createTasks(List<String> sources, String savePath) async {
     if (!_initialized) return {};
 
     final infoHashes = <String>{};
@@ -97,70 +74,133 @@ class MagnetTaskHandler implements TaskHandler {
     for (final source in sources) {
       final isMagnet = source.trimLeft().toLowerCase().startsWith('magnet:');
 
-      // 解析 info_hash 作为幂等键
-      String? infoHash;
+      // 解析 info_hash 作为幂等键（JSON ABI：统一响应 code/data）
       if (isMagnet) {
-        infoHash = DownloadWrapperBinding.magnetToInfoHash(source);
-      } else {
-        final file = File(source);
-        if (!await file.exists()) {
-          LogManager.instance.w('Torrent 文件不存在: $source');
+        final infoHash = DownloadWrapperBinding.parseMagnet(source);
+        if (infoHash == null || infoHash.isEmpty) {
+          LogManager.instance.w('解析磁力链接失败: $source');
           continue;
         }
-        infoHash = DownloadWrapperBinding.torrentFileToInfoHash(source);
+        final hash = await _submitTorrentTask(
+          infoHash: infoHash,
+          magnetUri: source,
+          savePath: savePath,
+        );
+        if (hash != null) infoHashes.add(hash);
+      } else {
+        // 种子文件：默认全选添加；需用户选择时走
+        // prepareTorrentFile + submitTorrentTaskWithSelection（添加流程两步式）
+        final parsed = await prepareTorrentFile(source);
+        if (parsed == null) continue;
+        final hash = await _submitTorrentTask(
+          infoHash: parsed.infoHash,
+          torrentFile: source,
+          savePath: savePath,
+        );
+        if (hash != null) infoHashes.add(hash);
       }
-
-      if (infoHash == null || infoHash.isEmpty) {
-        LogManager.instance.w('无法解析 infoHash: $source');
-        continue;
-      }
-
-      // 提交到库：库内幂等，已存在则返回既有 id
-      // 所有任务直接入队 QUEUED，不等待文件选择。
-      final result = DownloadWrapperBinding.addTorrentTask(
-        magnetLink: isMagnet ? source : null,
-        torrentFile: isMagnet ? null : source,
-        savePath: savePath,
-        trackers: trackers,
-      );
-
-      if (result.code != DwReason.none) {
-        LogManager.instance.e('添加 Torrent 任务失败: $source, ${result.message}');
-        continue;
-      }
-
-      // 库内回填的 TaskKey；BT 任务 naturalKey = info_hash
-      final key = result.key ?? TaskKey.bt(infoHash);
-
-      // 任务已存在（库幂等返回既有 key）：前移展示位置
-      if (TaskManager.instance.contains(key)) {
-        infoHashes.add(infoHash);
-        TaskManager.instance.moveToFront(key);
-        LogManager.instance.i('Torrent 任务已存在，前移: $infoHash');
-        continue;
-      }
-
-      // 所有任务直接入队 QUEUED，引擎启动后自动开始。
-      final task = MagnetDownloadTask(
-        key: key,
-        name: infoHash,
-        sourceType: isMagnet ? MagnetSourceType.link : MagnetSourceType.file,
-        magnetUri: isMagnet ? source : null,
-        torrentPath: isMagnet ? null : source,
-        savePath: savePath,
-        infoHash: infoHash,
-        taskStatus: TaskStatus.queued,
-        createTime: DateTime.now(),
-      );
-
-      TaskManager.instance.addTask(task);
-      LogManager.instance.i(
-        '添加 Torrent 任务: $infoHash (来源: ${isMagnet ? "磁力链接" : "种子文件"})',
-      );
-      infoHashes.add(infoHash);
     }
 
     return infoHashes;
+  }
+
+  /// 预解析种子文件（不添加任务）：存在校验 → dw_parse_torrent_file → 缓存清单
+  ///
+  /// 返回 info_hash 与文件清单，供文件选择对话框展示勾选；失败返回 null。
+  Future<({String infoHash, List<DwFileInfoData> files})?> prepareTorrentFile(
+    String path,
+  ) async {
+    if (!_initialized) return null;
+    final file = File(path);
+    if (!await file.exists()) {
+      LogManager.instance.w('Torrent 文件不存在: $path');
+      return null;
+    }
+    final parsed = DownloadWrapperBinding.parseTorrentFile(path);
+    if (parsed == null) {
+      LogManager.instance.w('解析种子文件失败: $path');
+      return null;
+    }
+    // 缓存文件清单供文件选择对话框展示
+    _parsedFiles[parsed.infoHash] = parsed.files;
+    return parsed;
+  }
+
+  /// 携带文件选择提交种子任务（添加流程第二步，配合 [prepareTorrentFile]）
+  ///
+  /// [fileIndexes] 为 null 或空 = 下载全部文件；库内幂等，已存在则前移展示。
+  /// 成功返回 info_hash，失败返回 null。
+  Future<String?> submitTorrentTaskWithSelection({
+    required String torrentFile,
+    required String infoHash,
+    required String savePath,
+    List<int>? fileIndexes,
+  }) async {
+    if (!_initialized) return null;
+    return _submitTorrentTask(
+      infoHash: infoHash,
+      torrentFile: torrentFile,
+      savePath: savePath,
+      fileIndexes: fileIndexes,
+    );
+  }
+
+  /// 提交单个任务到库并注册进内存列表（createTasks 与选择提交共用的核心路径）
+  ///
+  /// [magnetUri] 与 [torrentFile] 二选一；[fileIndexes] 空 = 全选下载。
+  /// 成功返回 info_hash，失败返回 null。
+  Future<String?> _submitTorrentTask({
+    required String infoHash,
+    String? magnetUri,
+    String? torrentFile,
+    required String savePath,
+    List<int>? fileIndexes,
+  }) async {
+    final isMagnet = magnetUri != null;
+    final source = isMagnet ? magnetUri : (torrentFile ?? '');
+
+    // tracker 已下沉为 session 级配置（见 setConfig），不再逐任务传递
+    final result = DownloadWrapperBinding.addTorrentTask(
+      infoHash: infoHash,
+      magnetLink: magnetUri,
+      torrentFile: torrentFile,
+      savePath: savePath,
+      fileIndexes: fileIndexes,
+    );
+
+    if (result.code != DwReason.none) {
+      LogManager.instance.e('添加 Torrent 任务失败: $source, ${result.message}');
+      return null;
+    }
+
+    // 库内回填的 TaskKey；BT 任务 naturalKey = info_hash
+    final key = result.key ?? TaskKey.bt(infoHash);
+
+    // 任务已存在（库幂等返回既有 key）：前移展示位置
+    if (TaskManager.instance.contains(key)) {
+      TaskManager.instance.moveToFront(key);
+      LogManager.instance.i('Torrent 任务已存在，前移: $infoHash');
+      return infoHash;
+    }
+
+    // 所有任务直接入队 QUEUED，引擎启动后自动开始
+    final task = MagnetDownloadTask(
+      key: key,
+      name: infoHash,
+      sourceType: isMagnet ? MagnetSourceType.link : MagnetSourceType.file,
+      magnetUri: magnetUri,
+      torrentPath: torrentFile,
+      savePath: savePath,
+      infoHash: infoHash,
+      taskStatus: TaskStatus.queued,
+      createTime: DateTime.now(),
+    );
+
+    TaskManager.instance.addTask(task);
+    LogManager.instance.i(
+      '添加 Torrent 任务: $infoHash (来源: ${isMagnet ? "磁力链接" : "种子文件"})',
+    );
+    return infoHash;
   }
 
   @override
@@ -182,7 +222,7 @@ class MagnetTaskHandler implements TaskHandler {
   }
 
   @override
-  Future<bool> resumeTask(DownloadTask task, {List<String>? trackers}) async {
+  Future<bool> resumeTask(DownloadTask task) async {
     if (!DownloadTaskType.isTorrentBased(task.taskType)) return false;
     final key = task.key;
     if (key == null) return false;
@@ -204,12 +244,12 @@ class MagnetTaskHandler implements TaskHandler {
     final key = task.key;
     if (key == null) return;
 
-    // 从库删除（库内同步删除持久化记录与 resume data；deleteFiles=true 时由
-    // 库内待引擎释放资源后删除落盘文件，Dart 层不再直接操作磁盘）
+    // 从库删除（库内同步标记删除；deleteFiles=true 时由库内待引擎释放资源后
+    // 删除落盘文件，Dart 层不再直接操作磁盘）
     DownloadWrapperBinding.deleteTask(key, deleteFiles: deleteFiles);
 
-    // 从 TaskManager 移除
-    TaskManager.instance.removeTask(key);
+    // 不直接移除：wrapper maintenance_loop 会推送 is_delete 标识，
+    // 前端 _onProgressUpdate 收到后从列表移除（事件驱动）。
 
     LogManager.instance.i(
       deleteFiles
@@ -220,16 +260,24 @@ class MagnetTaskHandler implements TaskHandler {
 
   // ========== Torrent Info ==========
 
-  /// 从任务获取文件信息列表（供 UI 文件选择使用）
+  /// 获取 torrent 文件清单（供文件选择对话框使用）
   ///
-  /// 优先取库内已解析的文件列表；为空时（如尚未加入引擎的 torrent 文件）
-  /// 回退到直接解析本地 .torrent 文件。
+  /// 数据源为 createTasks 时 parse_torrent_file 的解析缓存；
+  /// 磁力链接任务元数据就绪前无清单来源，返回空由对话框超时全选兑底。
   Future<List<Map<String, dynamic>>> getTorrentInfo(DownloadTask task) async {
-    final key = task.key;
-    if (key == null) return [];
+    final hash = task.infoHash;
+    if (hash == null || hash.isEmpty) return [];
 
-    var files = DownloadWrapperBinding.getFileList(key);
+    return filesToDialogMaps(_parsedFiles[hash] ?? const <DwFileInfoData>[]);
+  }
 
+  /// DwFileInfoData 列表 → 文件选择对话框所需的 Map 列表
+  ///
+  /// 'index' 为真实 torrent 文件索引（pad 过滤后可能不连续），对话框
+  /// 确认时必须返回该索引而非列表位置。
+  static List<Map<String, dynamic>> filesToDialogMaps(
+    List<DwFileInfoData> files,
+  ) {
     return files
         .map(
           (f) => {
@@ -244,28 +292,45 @@ class MagnetTaskHandler implements TaskHandler {
 
   // ========== 文件列表 ==========
 
-  /// 获取文件列表（优先引擎实时数据，回退数据库持久化）
+  /// 获取任务下钻文件列表（磁盘扫描）
   ///
-  /// 文件树持久化由库内在元数据就绪时完成，app 侧只读不写
-  /// （回写扁平列表会覆盖库内节点树）。
-  /// 引擎 handle 存活时从实时接口获取；handle 已释放（任务完成/失败）时
-  /// 从数据库读取持久化记录。
+  /// 产品语义：任务列表展示 FileRecord（一任务一行），下钻展示
+  /// 物理路径中的文件。数据源为落盘目录（effectiveDir）真实文件树；
+  /// parse 缓存中的元数据（index/offset）按相对路径对齐补充，
+  /// 未命中时 index 置 -1（磁力任务无种子索引语义）。
   Future<List<TaskFileInfo>> getFileListWithFallback(DownloadTask task) async {
-    final key = task.key;
-    if (key == null) return [];
+    final dir = Directory(task.effectiveDir);
+    if (!dir.existsSync()) return [];
 
-    List<DwFileInfoData> files;
+    final cached = _parsedFiles[task.infoHash];
+    final diskFiles = dir.listSync(recursive: true).whereType<File>().toList()
+      ..sort((a, b) => a.path.compareTo(b.path));
 
-    // 优先尝试引擎实时接口
-    files = DownloadWrapperBinding.getFileList(key);
-
-    // 回退数据库
-    if (files.isEmpty) {
-      files = DownloadWrapperBinding.loadTaskFiles(key);
-    }
-
-    // 扁平文件列表：所有条目均为文件，直接附加物理状态判定
-    return files.map((f) => TaskFileInfo.fromDwFile(task, f)).toList();
+    return diskFiles.map((f) {
+      final rel = p.relative(f.path, from: dir.path);
+      DwFileInfoData? meta;
+      if (cached != null) {
+        for (final c in cached) {
+          if (c.name == rel) {
+            meta = c;
+            break;
+          }
+        }
+      }
+      int size = 0;
+      try {
+        size = f.lengthSync();
+      } catch (_) {
+        // 文件在扫描间隙被删除，大小置 0 交由状态判定兜底
+      }
+      return TaskFileInfo.fromDisk(
+        task,
+        relPath: rel,
+        fullPath: f.path,
+        size: size,
+        meta: meta,
+      );
+    }).toList();
   }
 
   static String _formatBytes(int bytes) {

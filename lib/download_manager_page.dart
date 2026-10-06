@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import 'components/animations.dart';
+import 'components/file_selection_dialog.dart';
 import 'components/task_status_style.dart';
 import 'download_manager.dart';
 import 'download_task.dart';
@@ -64,7 +66,10 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     _taskManager.addListener(_onTaskDataChanged);
     _lastDownloadPath = SettingsManager.instance.effectiveDownloadPath;
     SettingsManager.instance.addListener(_onSettingsChanged);
-    _initSession();
+    // 延迟到首帧后执行，确保 LogManager 已初始化
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initSession();
+    });
   }
 
   void _onSettingsChanged() {
@@ -72,7 +77,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     if (currentPath != _lastDownloadPath) {
       _lastDownloadPath = currentPath;
       if (currentPath.isNotEmpty) {
-        _downloadManager.scanAndValidateLocalTasks();
+        _downloadManager.scanLocalFile();
       }
     }
   }
@@ -115,7 +120,9 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         icon: Icons.download_outlined,
         selectedIcon: Icons.download,
         label: _sectionLabel(_NavSection.download),
-        badge: _taskManager.tasks.where((t) => t.isDownloading).length,
+        badge: _taskManager.tasks
+            .where((t) => t.taskStatus == TaskStatus.downloading)
+            .length,
       ),
       (
         icon: Icons.play_circle_outline,
@@ -193,6 +200,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     }
   }
 
+  /// 格式化下载进度："已下载 / 总量"，未知时回退 '--'
+  static String _formatProgress(int totalDone, int totalSize) {
+    final done = totalDone >= 0 ? _formatSize(totalDone) : '--';
+    final total = totalSize >= 0 ? _formatSize(totalSize) : '--';
+    return '$done / $total';
+  }
+
   static String _formatSpeed(int bytesPerSec) {
     const kb = 1024;
     const mb = 1024 * 1024;
@@ -218,7 +232,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       await _downloadManager.loadTasks();
       await _downloadManager.initializeHandlers();
       // 初始化完成后扫描本地任务（增量添加 + 失效标记）
-      await _downloadManager.scanAndValidateLocalTasks();
+      await _downloadManager.scanLocalFile();
       _log('下载管理器初始化成功');
     } catch (e, stack) {
       _log('初始化失败: $e');
@@ -236,34 +250,137 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       return;
     }
     try {
-      const torrentGroup = XTypeGroup(
-        label: 'torrent',
-        extensions: ['torrent'],
-      );
+      // iOS 文档选择器要求 UTI 过滤（仅 extensions 会抛异常），
+      // 自定义 UTI 已在 ios/Runner/Info.plist 的 UTImportedTypeDeclarations 声明
+      final torrentGroup = Platform.isIOS
+          ? const XTypeGroup(
+              label: 'torrent',
+              uniformTypeIdentifiers: ['com.bittorrent.torrent'],
+            )
+          : const XTypeGroup(label: 'torrent', extensions: ['torrent']);
       final files = await openFiles(acceptedTypeGroups: [torrentGroup]);
       if (files.isEmpty) {
         _log('用户取消选择');
         return;
       }
-      final filePaths = files.map((f) => f.path).toList();
-      if (filePaths.isEmpty) {
-        _log('未选择有效文件');
-        return;
-      }
-      _log('选择 ${filePaths.length} 个文件');
-      final taskIdentity = await _downloadManager.addFileTask(
-        filePaths,
-        downloadPath,
+      _log('选择 ${files.length} 个文件');
+
+      // 显示加载指示器
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const PopScope(
+          canPop: false,
+          child: Center(
+            child: Card(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: CircularProgressIndicator(),
+              ),
+            ),
+          ),
+        ),
       );
-      if (taskIdentity.isEmpty) {
-        _log('添加失败');
-        return;
+
+      try {
+        final handler = MagnetTaskHandler.instance;
+        if (files.length == 1) {
+          // 单文件：解析 → 文件选择弹框 → 携带勾选提交
+          final ok = await _addSingleTorrent(
+            handler,
+            files.single.path,
+            downloadPath,
+          );
+          _log(ok ? '添加成功: 1个任务' : '添加失败');
+        } else {
+          // 多文件（批量）：逐个解析，默认全选下载
+          var added = 0;
+          for (final f in files) {
+            final parsed = await handler.prepareTorrentFile(f.path);
+            if (parsed == null) continue;
+            final hash = await handler.submitTorrentTaskWithSelection(
+              torrentFile: f.path,
+              infoHash: parsed.infoHash,
+              savePath: downloadPath,
+            );
+            if (hash != null) added++;
+          }
+          _log('添加成功: $added个任务（${files.length}个文件）');
+        }
+      } finally {
+        // 关闭加载指示器
+        if (mounted && Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
       }
-      _log('添加成功: ${taskIdentity.length}个任务');
     } catch (e, stack) {
       _log('添加失败: $e');
       _log('堆栈: $stack');
     }
+  }
+
+  /// 移动端添加任务底部菜单（恢复响应式重构前的 FAB 入口）
+  void _showAddTaskSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.link, size: 20),
+              title: const Text('添加链接'),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                _showMagnetInputDialog();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.bluetooth, size: 20),
+              title: const Text('添加 BT（支持多选批量）'),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                _addFromTorrentFile();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 单个种子文件添加流程：解析 → 勾选文件 → 提交
+  ///
+  /// 返回是否添加成功；用户取消弹框视为未添加。
+  Future<bool> _addSingleTorrent(
+    MagnetTaskHandler handler,
+    String torrentPath,
+    String downloadPath,
+  ) async {
+    final parsed = await handler.prepareTorrentFile(torrentPath);
+    if (parsed == null) return false;
+    if (!mounted) return false;
+
+    final selected = await showDialog<List<int>>(
+      context: context,
+      builder: (_) => FileSelectionDialog(
+        title: p.basename(torrentPath),
+        files: MagnetTaskHandler.filesToDialogMaps(parsed.files),
+      ),
+    );
+    if (selected == null) {
+      _log('用户取消文件选择');
+      return false;
+    }
+    // 空列表 = 全选语义（与 wrapper 空选择一致）
+    final hash = await handler.submitTorrentTaskWithSelection(
+      torrentFile: torrentPath,
+      infoHash: parsed.infoHash,
+      savePath: downloadPath,
+      fileIndexes: selected.isEmpty ? null : selected,
+    );
+    return hash != null;
   }
 
   Future<void> _addFromMagnet() async {
@@ -331,8 +448,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   void _togglePause(DownloadTask task) async {
     _log('切换任务状态: $task');
-    final isPaused = !task.isPaused;
-    if (isPaused) {
+    if (task.isPaused) {
       await _downloadManager.resumeTask(task);
     } else {
       await _downloadManager.pauseTask(task);
@@ -525,9 +641,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     // compact 底部 NavigationBar / medium 紧凑 Rail（图标+文字）
     // / expanded 自绘展开侧栏（M3 2024 expanded rail 规格，整行胶囊）。
     return Theme(
-      data: Theme.of(
-        context,
-      ).copyWith(drawerTheme: const DrawerThemeData(width: 260)),
+      data: Theme.of(context)
+          .copyWith(drawerTheme: const DrawerThemeData(width: 260)),
       child: ResponsiveBuilder(
         builder: (context, screenType) {
           return switch (screenType) {
@@ -548,28 +663,40 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   /// 主内容区按导航区块切换。
   ///
+  /// 使用 [IndexedStack] 保持所有区块 State，避免切换时重建。
   /// [compact] 为 true 时设置区块不带标题头（标题由 AppBar 承担）。
   Widget _buildSectionBody(BuildContext context, {required bool compact}) {
-    return switch (_section) {
-      _NavSection.download => _buildMainContent(context),
-      _NavSection.playback => _buildPlaybackPlaceholder(context),
-      _NavSection.settings =>
+    return IndexedStack(
+      index: _section.index,
+      children: [
+        _buildMainContent(context),
+        _buildPlaybackPlaceholder(context),
         compact ? const SettingsBody() : _buildSettingsPanel(context),
-    };
+      ],
+    );
   }
 
   // ========== Compact 布局 (< 600px) ==========
 
-  /// Compact 布局：AppBar + 底部 NavigationBar（下载/播放/设置）
+  /// Compact 布局：底部 NavigationBar（下载/播放/设置），无 AppBar
   Widget _buildCompactScaffold(BuildContext context) {
     final items = _navItems();
     return Scaffold(
-      appBar: AppBar(title: Text(_sectionLabel(_section))),
-      body: Column(
-        children: [
-          Expanded(child: _buildSectionBody(context, compact: true)),
-          _buildStatusBar(context),
-        ],
+      // 移动端不显示 AppBar，节省顶部空间
+      // 添加任务入口（仅窄屏下载页显示，桌面端在标题行 + 菜单）
+      floatingActionButton: _section == _NavSection.download
+          ? FloatingActionButton(
+              onPressed: _showAddTaskSheet,
+              child: const Icon(Icons.add),
+            )
+          : null,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(child: _buildSectionBody(context, compact: true)),
+            _buildStatusBar(context),
+          ],
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedNavIndex,
@@ -607,15 +734,18 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                   _buildSidebarHeader(context, extended: true),
                   for (final item in items)
                     NavigationDrawerDestination(
-                      icon: _navIcon(item.icon, item.badge),
+                      icon: Icon(item.icon),
                       selectedIcon: Icon(item.selectedIcon),
-                      label: Text(item.label),
+                      label: Text(
+                        item.badge > 0
+                            ? '${item.label}  ${item.badge}'
+                            : item.label,
+                      ),
                     ),
                 ],
               )
             else
               NavigationRail(
-                backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
                 labelType: NavigationRailLabelType.all,
                 selectedIndex: _selectedNavIndex,
                 onDestinationSelected: _onNavSelected,
@@ -774,9 +904,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
             alignment: Alignment.centerLeft,
             child: Text(
               '设置',
-              style: Theme.of(
-                context,
-              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+              style: Theme.of(context).textTheme.headlineSmall
+                  ?.copyWith(fontWeight: FontWeight.bold),
             ),
           ),
         ),
@@ -886,9 +1015,6 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                           _showMagnetInputDialog();
                         case 'bt':
                           _addFromTorrentFile();
-                        case 'batch':
-                          // TODO: 批量添加
-                          break;
                       }
                     },
                     itemBuilder: (context) => [
@@ -908,17 +1034,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                           children: [
                             Icon(Icons.bluetooth, size: 20),
                             SizedBox(width: 12),
-                            Text('添加 BT'),
-                          ],
-                        ),
-                      ),
-                      const PopupMenuItem(
-                        value: 'batch',
-                        child: Row(
-                          children: [
-                            Icon(Icons.add_circle_outline, size: 20),
-                            SizedBox(width: 12),
-                            Text('批量添加任务'),
+                            Text('添加 BT（支持多选批量）'),
                           ],
                         ),
                       ),
@@ -1007,7 +1123,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                   ),
                 )
               : RefreshIndicator(
-                  onRefresh: () => _downloadManager.scanAndValidateLocalTasks(),
+                  onRefresh: () => _downloadManager.scanLocalFile(),
                   child: ListView.separated(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
@@ -1140,7 +1256,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        task.name,
+                        task.displayName,
                         style: const TextStyle(
                           fontWeight: FontWeight.w600,
                           fontSize: 14,
@@ -1148,10 +1264,11 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
+                      // 进度条：除完成外所有状态均显示
                       if (!isFinished) ...[
                         const SizedBox(height: 6),
                         AnimatedProgress(
-                          value: rawProgress,
+                          value: rawProgress.clamp(0.0, 1.0),
                           backgroundColor: colorScheme.surfaceContainerHighest,
                           valueColor: colorScheme.primary,
                         ),
@@ -1161,13 +1278,20 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                         children: [
                           Expanded(
                             child: Text(
-                              _formatSize(task.totalSize),
+                              // 已下载/总量：除完成外始终显示
+                              isFinished
+                                  ? task.taskStatus.description
+                                  : _formatProgress(
+                                      task.totalDone,
+                                      task.totalSize,
+                                    ),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: colorScheme.onSurfaceVariant,
                               ),
                             ),
                           ),
+                          // 右侧信息：下载中显示进度+速率，暂停/其他状态显示状态文字
                           if (isDownloading)
                             Text(
                               [
@@ -1177,6 +1301,18 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                               style: TextStyle(
                                 fontSize: 12,
                                 color: colorScheme.primary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            )
+                          else if (!isFinished)
+                            Text(
+                              task.taskStatus.description,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: TaskStatusStyle.of(
+                                  task.taskStatus,
+                                  colorScheme,
+                                ),
                                 fontWeight: FontWeight.w500,
                               ),
                             ),

@@ -11,6 +11,10 @@
 /// | 3  | error       | dw: DW_TASK_STATUS_ERROR       | 错误（终态）   |
 /// | 4  | queued      | dw: DW_TASK_STATUS_QUEUED      | 队列等待中     |
 /// | 5  | resolving   | dw: DW_TASK_STATUS_RESOLVING   | 解析中（BT 等待元数据/定名，占下载名额） |
+/// | 6  | parsed      | dw: DW_TASK_STATUS_PARSED      | 解析完成（文件列表已落库，等待调度准入） |
+/// | 7  | invalidated | dw: DW_TASK_STATUS_INVALIDATED | 已失效（物理文件不存在，仅可删除） |
+/// | 8  | deleting    | dw: DW_TASK_STATUS_DELETING    | 删除中（等待引擎回收） |
+/// | 9  | fail        | dw: DW_TASK_STATUS_FAIL        | 可重试失败（调度器自动重试） |
 enum TaskStatus {
   /// 下载中
   downloading(0, '下载中'),
@@ -30,8 +34,17 @@ enum TaskStatus {
   /// 解析中（BT 等待元数据/唯一名定名；就绪后按确认位转下载或回落暂停待选择）
   resolving(5, '解析中'),
 
+  /// 解析完成（元数据就绪且文件列表已落库，等待调度准入）
+  parsed(6, '解析完成'),
+
   /// 已失效（物理文件不存在，仅可删除）
-  invalidated(7, '已失效');
+  invalidated(7, '已失效'),
+
+  /// 删除中（已调引擎删除，等待回收事件）
+  deleting(8, '删除中'),
+
+  /// 可重试失败（调度器自动重试）
+  fail(9, '失败');
 
   final int value;
   final String description;

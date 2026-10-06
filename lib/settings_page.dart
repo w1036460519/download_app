@@ -4,12 +4,14 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import 'components/animations.dart';
+import 'components/common/colors.dart';
+import 'components/dropdown/adapt_dropdown.dart';
+import 'components/switch/adapt_switch.dart';
 import 'settings_manager.dart';
 
 /// 设置内容体（可嵌入任意容器）
 ///
-/// 包含外观、下载、代理三个设置分组。
+/// 包含外观、下载、限速、做种、通知、代理六个设置分组。
 /// 统一使用 Material 行控件（ListTile / SwitchListTile），标签左对齐，控件右对齐。
 class SettingsBody extends StatefulWidget {
   const SettingsBody({super.key});
@@ -25,15 +27,14 @@ class _SettingsBodyState extends State<SettingsBody> {
   late TextEditingController _proxyPortController;
   late TextEditingController _proxyUsernameController;
   late TextEditingController _proxyPasswordController;
-
-  // 下载路径显示（桌面端 + Android）
-  String _downloadPathDisplay = '';
+  late TextEditingController _downloadLimitController;
+  late TextEditingController _uploadLimitController;
+  late TextEditingController _seedRatioController;
 
   @override
   void initState() {
     super.initState();
     _initControllers();
-    _loadDownloadPathDisplay();
   }
 
   void _initControllers() {
@@ -47,23 +48,22 @@ class _SettingsBodyState extends State<SettingsBody> {
     _proxyPasswordController = TextEditingController(
       text: _settings.proxyPassword,
     );
-  }
-
-  /// 加载下载路径展示文本。
-  ///
-  /// 若用户未配置下载路径，则调用 [resolveDownloadPath] 解析默认可写目录。
-  /// iOS 平台是否展示由 [_buildBody] 控制，此处不做平台判断。
-  Future<void> _loadDownloadPathDisplay() async {
-    if (!mounted) return;
-    String path = _settings.downloadPath;
-    if (path.isEmpty) {
-      try {
-        path = await _settings.resolveDownloadPath();
-      } catch (_) {
-        path = '';
-      }
-    }
-    if (mounted) setState(() => _downloadPathDisplay = path);
+    // 限速与分享率：0 为默认值，输入框置空以展示占位提示。
+    _downloadLimitController = TextEditingController(
+      text: _settings.downloadRateLimitKbps > 0
+          ? _settings.downloadRateLimitKbps.toString()
+          : '',
+    );
+    _uploadLimitController = TextEditingController(
+      text: _settings.uploadRateLimitKbps > 0
+          ? _settings.uploadRateLimitKbps.toString()
+          : '',
+    );
+    _seedRatioController = TextEditingController(
+      text: _settings.seedRatioLimit > 0
+          ? _settings.seedRatioLimit.toString()
+          : '',
+    );
   }
 
   @override
@@ -72,34 +72,29 @@ class _SettingsBodyState extends State<SettingsBody> {
     _proxyPortController.dispose();
     _proxyUsernameController.dispose();
     _proxyPasswordController.dispose();
+    _downloadLimitController.dispose();
+    _uploadLimitController.dispose();
+    _seedRatioController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
     return ListenableBuilder(
       listenable: _settings,
       builder: (context, child) {
         return Container(
-          color: Theme.of(context).colorScheme.surface,
+          color: AppleColors.background(brightness),
           child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.symmetric(vertical: 8),
             children: [
-              FadeSlideIn(
-                delayMs: 0,
-                offset: 12,
-                child: _buildAppearanceSection(),
-              ),
-              FadeSlideIn(
-                delayMs: 80,
-                offset: 12,
-                child: _buildDownloadSection(),
-              ),
-              FadeSlideIn(
-                delayMs: 160,
-                offset: 12,
-                child: _buildProxySection(),
-              ),
+              _buildAppearanceSection(),
+              _buildTransferSection(),
+              _buildSeedingSection(),
+              _buildNotificationSection(),
+              _buildProxySection(),
             ],
           ),
         );
@@ -120,10 +115,27 @@ class _SettingsBodyState extends State<SettingsBody> {
 
   Widget _buildThemeTrailing() {
     return SegmentedButton<AppThemeMode>(
+      style: SegmentedButton.styleFrom(
+        shape: const ContinuousRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(16)),
+        ),
+      ),
       segments: const [
-        ButtonSegment(value: AppThemeMode.system, label: Text('系统')),
-        ButtonSegment(value: AppThemeMode.light, label: Text('浅色')),
-        ButtonSegment(value: AppThemeMode.dark, label: Text('深色')),
+        ButtonSegment(
+          value: AppThemeMode.system,
+          icon: Icon(Icons.contrast),
+          label: Text('系统'),
+        ),
+        ButtonSegment(
+          value: AppThemeMode.light,
+          icon: Icon(Icons.light_mode),
+          label: Text('浅色'),
+        ),
+        ButtonSegment(
+          value: AppThemeMode.dark,
+          icon: Icon(Icons.dark_mode),
+          label: Text('深色'),
+        ),
       ],
       selected: {_settings.themeMode},
       onSelectionChanged: (values) =>
@@ -131,33 +143,47 @@ class _SettingsBodyState extends State<SettingsBody> {
     );
   }
 
-  // ========== 下载设置 ==========
+  // ========== 传输设置 ==========
 
-  Widget _buildDownloadSection() {
+  Widget _buildTransferSection() {
+    final brightness = Theme.of(context).brightness;
     final children = <Widget>[
       // 同时下载数
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('同时下载数'),
-                Text('${_settings.maxConcurrentDownloads} 个任务'),
-              ],
-            ),
-            Slider(
-              value: _settings.maxConcurrentDownloads.toDouble(),
-              min: 1,
-              max: 10,
-              divisions: 9,
-              label: '${_settings.maxConcurrentDownloads}',
-              onChanged: (v) =>
-                  setState(() => _settings.maxConcurrentDownloads = v.round()),
-            ),
-          ],
+      ListTile(
+        title: const Text('同时下载数'),
+        trailing: AdaptDropdown<int>(
+          value: _settings.maxConcurrentDownloads,
+          items: List.generate(10, (i) => i + 1),
+          labelBuilder: (v) => '$v',
+          triggerLabelBuilder: (v) => '$v 个任务',
+          brightness: brightness,
+          onChanged: (v) {
+            if (v != null) {
+              setState(() => _settings.maxConcurrentDownloads = v);
+            }
+          },
+        ),
+      ),
+      // 下载限速
+      _buildFieldTile(
+        label: '下载限速',
+        controller: _downloadLimitController,
+        hint: 'KB/s，0=不限',
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        onChanged: (value) => setState(
+          () => _settings.downloadRateLimitKbps = int.tryParse(value) ?? 0,
+        ),
+      ),
+      // 上传限速
+      _buildFieldTile(
+        label: '上传限速',
+        controller: _uploadLimitController,
+        hint: 'KB/s，0=不限',
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        onChanged: (value) => setState(
+          () => _settings.uploadRateLimitKbps = int.tryParse(value) ?? 0,
         ),
       ),
     ];
@@ -165,10 +191,13 @@ class _SettingsBodyState extends State<SettingsBody> {
     if (_settings.isMobile) {
       // 移动网络下载开关
       children.add(
-        SwitchListTile(
+        ListTile(
           title: const Text('移动网络下载'),
-          value: _settings.mobileNetworkEnabled ?? false,
-          onChanged: (v) => setState(() => _settings.mobileNetworkEnabled = v),
+          trailing: AdaptSwitch(
+            value: _settings.mobileNetworkEnabled ?? false,
+            onChanged: (v) =>
+                setState(() => _settings.mobileNetworkEnabled = v),
+          ),
         ),
       );
     }
@@ -178,25 +207,13 @@ class _SettingsBodyState extends State<SettingsBody> {
       children.add(_buildDownloadPathTile());
     }
 
-    return _SectionCard(title: '下载设置', children: children);
+    return _SectionCard(title: '传输设置', children: children);
   }
 
   /// 通用下载路径行（桌面端 + Android，点击选择目录）
   Widget _buildDownloadPathTile() {
-    final valueText = _downloadPathDisplay;
-    final isPlaceholder = valueText.isEmpty;
     return ListTile(
       title: const Text('下载路径'),
-      subtitle: Text(
-        isPlaceholder ? '点击选择目录' : valueText,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: isPlaceholder
-              ? Theme.of(context).colorScheme.onSurfaceVariant
-              : null,
-        ),
-      ),
       trailing: Icon(
         Icons.chevron_right,
         size: 18,
@@ -215,9 +232,60 @@ class _SettingsBodyState extends State<SettingsBody> {
     if (path != null && path.isNotEmpty && mounted) {
       setState(() {
         _settings.downloadPath = path;
-        _downloadPathDisplay = path;
       });
     }
+  }
+
+  // ========== BT 做种 ==========
+
+  Widget _buildSeedingSection() {
+    // 负值代表永久做种，与“分享率上限”互斥展示。
+    final forever = _settings.seedRatioLimit < 0;
+    final rows = <Widget>[
+      ListTile(
+        title: const Text('完成后持续做种'),
+        trailing: AdaptSwitch(
+          value: forever,
+          onChanged: (v) =>
+              setState(() => _settings.seedRatioLimit = v ? -1 : 0),
+        ),
+      ),
+    ];
+
+    if (!forever) {
+      rows.add(
+        _buildFieldTile(
+          label: '分享率上限',
+          controller: _seedRatioController,
+          hint: '0=默认',
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+          ],
+          onChanged: (value) => setState(
+            () => _settings.seedRatioLimit = double.tryParse(value) ?? 0,
+          ),
+        ),
+      );
+    }
+    return _SectionCard(title: 'BT 做种', children: rows);
+  }
+
+  // ========== 通知 ==========
+
+  Widget _buildNotificationSection() {
+    return _SectionCard(
+      title: '通知',
+      children: [
+        ListTile(
+          title: const Text('任务完成提示'),
+          trailing: AdaptSwitch(
+            value: _settings.notifyOnComplete,
+            onChanged: (v) => setState(() => _settings.notifyOnComplete = v),
+          ),
+        ),
+      ],
+    );
   }
 
   // ========== 代理 ==========
@@ -225,22 +293,24 @@ class _SettingsBodyState extends State<SettingsBody> {
   Widget _buildProxySection() {
     final rows = <Widget>[
       // 代理开关
-      SwitchListTile(
+      ListTile(
         title: const Text('代理'),
-        value: _settings.proxyEnabled,
-        onChanged: (v) => setState(() => _settings.proxyEnabled = v),
+        trailing: AdaptSwitch(
+          value: _settings.proxyEnabled,
+          onChanged: (v) => setState(() => _settings.proxyEnabled = v),
+        ),
       ),
     ];
 
     if (_settings.proxyEnabled) {
       rows.addAll([
-        _buildProxyFieldTile(
+        _buildFieldTile(
           label: '服务器',
           controller: _proxyHostController,
           hint: '代理服务器地址',
           onChanged: (value) => _settings.proxyHost = value,
         ),
-        _buildProxyFieldTile(
+        _buildFieldTile(
           label: '端口',
           controller: _proxyPortController,
           hint: '1-65535',
@@ -252,22 +322,24 @@ class _SettingsBodyState extends State<SettingsBody> {
           },
         ),
         // 认证开关
-        SwitchListTile(
+        ListTile(
           title: const Text('认证'),
-          value: _settings.proxyAuthEnabled,
-          onChanged: (v) => setState(() => _settings.proxyAuthEnabled = v),
+          trailing: AdaptSwitch(
+            value: _settings.proxyAuthEnabled,
+            onChanged: (v) => setState(() => _settings.proxyAuthEnabled = v),
+          ),
         ),
       ]);
 
       if (_settings.proxyAuthEnabled) {
         rows.addAll([
-          _buildProxyFieldTile(
+          _buildFieldTile(
             label: '用户名',
             controller: _proxyUsernameController,
             hint: '代理认证用户名',
             onChanged: (value) => _settings.proxyUsername = value,
           ),
-          _buildProxyFieldTile(
+          _buildFieldTile(
             label: '密码',
             controller: _proxyPasswordController,
             hint: '代理认证密码',
@@ -280,8 +352,8 @@ class _SettingsBodyState extends State<SettingsBody> {
     return _SectionCard(title: '代理设置', children: rows);
   }
 
-  /// 代理文本输入行（ListTile + 右侧限宽 TextField）。
-  Widget _buildProxyFieldTile({
+  /// 文本输入行（ListTile + 右侧限宽 TextField）。
+  Widget _buildFieldTile({
     required String label,
     required TextEditingController controller,
     required String hint,
@@ -314,8 +386,8 @@ class _SettingsBodyState extends State<SettingsBody> {
 
 /// 分组卡片
 ///
-/// 背景为 secondarySystemGroupedBackground，卡片为 systemGroupedBackground，
-/// 与 iOS Settings 默认配色相反。卡片内使用简单全宽分割线分隔行。
+/// 背景为 [AppleColors.groupedBackground]，卡片为 [AppleColors.groupedCardBackground]，
+/// 对齐 iOS/macOS Settings 默认配色。卡片内使用简单全宽分割线分隔行。
 class _SectionCard extends StatelessWidget {
   final String title;
   final List<Widget> children;
@@ -324,6 +396,7 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Column(
@@ -336,12 +409,13 @@ class _SectionCard extends StatelessWidget {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                color: AppleColors.secondaryLabel(brightness),
               ),
             ),
           ),
-          Card(
-            margin: EdgeInsets.zero,
+          Material(
+            color: AppleColors.secondaryBackground(brightness),
+            borderRadius: BorderRadius.circular(10),
             clipBehavior: Clip.antiAlias,
             child: Column(children: _insertDividers(context, children)),
           ),

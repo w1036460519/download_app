@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
@@ -5,10 +6,18 @@ import 'package:ffi/ffi.dart';
 
 import 'package:download_app/task_status.dart';
 
-import 'http_download_task.dart';
-
-// 通用枚举（TaskStatus / DwReason / DwLogLevel）已统一迁移至 task_status.dart，
-// 与 download_wrapper 的 dw_* C ABI 枚举一一对应。
+/// Download Wrapper FFI 绑定（JSON ABI）
+///
+/// 与 download_wrapper 现行 C ABI 一一对应：
+///   - 任务类接口统一为 `DW_API char *dw_xxx(const char *params_json)`，
+///     JSON 进、JSON 出，返回串经 dw_free 释放；
+///   - 统一响应格式：成功 `{"code":0[,"data":{...}]}`，
+///     失败 `{"code":<dw_reason_t>,"message":"..."}`；
+///   - 进度回调 payload 为 FileRecord JSON（core/file_record.h，1 任务 = 1 行）；
+///   - 全局唯一 clientId 缓存于本绑定，所有接口自动携带。
+///
+/// 对象定义参照 download_wrapper：本文件中的 Dart 值对象字段与 C 端
+/// JSON 序列化输出逐字段对应，禁止在 Dart 侧自创字段语义。
 
 // HTTP 协议标识（对应 dw_protocol_t.DW_PROTOCOL_HTTP）
 const int _kProtocolHttp = 0;
@@ -16,26 +25,33 @@ const int _kProtocolHttp = 0;
 // BT/Torrent 协议标识（对应 dw_protocol_t.DW_PROTOCOL_TORRENT）
 const int _kProtocolTorrent = 1;
 
-// 任务键类型（对应 dw_key_type_t）
+// 本地文件协议标识（对应 dw_protocol_t.DW_PROTOCOL_LOCAL）
+const int _kProtocolLocal = 2;
+
+// 任务键类型别名（与 dw_protocol_t 同值域）
 //   HTTP  → naturalKey = url
 //   BT    → naturalKey = info_hash
 //   LOCAL → naturalKey = content_root
-const int kKeyTypeHttp = 0;
-const int kKeyTypeBt = 1;
-const int kKeyTypeLocal = 2;
+const int kKeyTypeHttp = _kProtocolHttp;
+const int kKeyTypeBt = _kProtocolTorrent;
+const int kKeyTypeLocal = _kProtocolLocal;
 
-// ========== 任务唯一键（值对象 + FFI 映射） ==========
+// 任务来源（对应 dw_source_t）
+//   LOCAL_FILE  → 本地文件条目，无引擎对应
+//   HTTP_TASK   → 用户主动添加的 HTTP 下载任务
+//   BT_TASK     → 用户主动添加的 BT 下载任务
+const int kSourceLocalFile = 0;
+const int kSourceHttpTask = 1;
+const int kSourceBtTask = 2;
 
-/// 任务唯一键（值对象，对应 C 端 `dw_task_key_t`）
+// ========== 任务唯一键（值对象） ==========
+
+/// 任务唯一键（Dart 侧值对象）
 ///
-/// 复合主键 `(keyType, naturalKey)`：
-///   - HTTP 任务：naturalKey = url
-///   - BT   任务：naturalKey = info_hash
-///   - LOCAL 任务：naturalKey = content_root
-///
-/// 作为 Map 主键、对象标识与 FFI 交互的统一抽象。
+/// C ABI 无对应结构体：接口入参拆为 `(protocol, natural_key)` 平铺进 JSON，
+/// clientId 统一由本绑定从 session 配置缓存后自动携带。
 class TaskKey {
-  final int keyType; // _kKeyTypeHttp / _kKeyTypeBt / _kKeyTypeLocal
+  final int keyType; // kKeyTypeHttp / kKeyTypeBt / kKeyTypeLocal
   final String naturalKey;
 
   const TaskKey({required this.keyType, required this.naturalKey});
@@ -61,308 +77,263 @@ class TaskKey {
   String toString() => 'TaskKey($keyType, $naturalKey)';
 }
 
-/// 任务唯一键的 C ABI 映射（对应 `dw_task_key_t`）
+// ========== 值对象（字段定义参照 download_wrapper 序列化输出） ==========
+
+/// 任务记录（对应 C 端 FileRecord JSON，见 wrapper src/core/file_record.h）
 ///
-/// 输入时（函数入参）：naturalKey 由调用方持有，调用期间须保持有效。
-/// 输出时（嵌入 DwProgress / DwSubmitResult / DwTaskSnapshot）：naturalKey
-/// 由库分配并随宿主结构体释放（dw_submit_result_release / dw_task_list_free）。
-///
-/// clientId 不在本结构中：clientId 由 App 启动时经 `dw_config_t.clientId`
-/// 注入 session，所有任务的 clientId 均取自 session 配置。
-base class DwTaskKey extends Struct {
-  @Int32()
-  external int keyType; // dw_key_type_t
-  external Pointer<Utf8> naturalKey;
-}
+/// C 端 `dw_list_tasks` 的 data.tasks[] 元素与进度回调 payload 均为本结构；
+/// 1 任务 = 1 行，root_name 即 content_root 语义（save_path 下的最终根名）。
+class DwFileRecordData {
+  /// 自增主键（0=未落库）
+  final int id;
 
-// ========== 结构体定义（与 download_wrapper.h 一一对应） ==========
+  /// 客户端标识
+  final String clientId;
 
-/// 进度 / 状态推送 payload（对应 dw_progress_t）
-///
-/// 字段顺序、类型必须与 C 结构体严格一致：
-/// 通用字段 → HTTP 特有 → BT 特有。
-base class DwProgress extends Struct {
-  // ===== 通用字段 =====
-  external Pointer<Utf8> url; // HTTP 识别键与展示；BT 为空串
-  external Pointer<Utf8> infoHash; // BT 识别键与展示；HTTP 为空串
+  /// 任务来源：0=本地文件 1=HTTP 任务 2=BT 任务（dw_source_t）
+  final int type;
 
-  @Int32()
-  external int protocol; // dw_protocol_t
+  /// 远程标识
+  final bool isRemote;
 
-  external Pointer<Utf8> name;
-  external Pointer<Utf8> outputPath;
+  /// 保存目录（用户指定，恒不变）
+  final String savePath;
 
-  @Int64()
-  external int totalSize;
+  /// 重名/包装前的原始根名（未重名时与 rootName 相同）
+  final String originalRootName;
 
-  @Int64()
-  external int totalDone;
+  /// 最终根名（save_path 下的实际根目录/文件名，content_root 语义）
+  final String rootName;
 
-  @Int64()
-  external int remaining;
+  /// 磁盘根实体全路径（save_path/root_name）；占位空串，元数据解析后回填
+  final String fullPath;
 
-  @Double()
-  external double progress;
+  /// true=目录 false=文件
+  final bool fileType;
 
-  @Double()
-  external double downloadRate;
+  /// 文件后缀（不含点，如 mp4）；目录为空
+  final String ext;
 
-  @Double()
-  external double eta;
+  /// 元数据已解析
+  final bool parsed;
 
-  @Int32()
-  external int taskStatus; // dw_task_status_t
+  /// 关联任务协议（dw_protocol_t；本地条目为 LOCAL）
+  final int taskProtocol;
 
-  @Int32()
-  external int reason; // dw_reason_t
+  /// 关联任务的 natural_key（HTTP=url, BT=info_hash；本地条目为空）
+  final String taskNaturalKey;
 
-  external Pointer<Utf8> message;
+  /// 任务状态原始值（dw_task_status_t）
+  final int statusValue;
 
-  @Int64()
-  external int savedAtUnixMs;
-
-  // ===== 扩展字段（追加，保持既有字段偏移） =====
-
-  @Int32()
-  external int source; // 0=本地任务 1=本地文件 2=远程文件
-
-  // 任务唯一键（内嵌，替代旧 clientId + taskId）
-  external DwTaskKey key;
-
-  // ===== HTTP 特有字段 =====
-  @Int32()
-  external int supportRange;
-
-  external Pointer<Utf8> etag;
-  external Pointer<Utf8> lastModified;
-
-  // ===== BT 特有字段 =====
-  @Double()
-  external double uploadRate;
-
-  // ===== content_root（追加，保持既有字段偏移） =====
-  // save_path 下的实际根目录名。物理路径 = outputPath / contentRoot。
-  external Pointer<Utf8> contentRoot;
-}
-
-/// 添加 / 恢复任务参数（对应 dw_task_params_t）
-base class DwTaskParams extends Struct {
-  // ===== 通用字段 =====
-  external Pointer<Utf8> clientId;
-  external Pointer<Utf8> savePath;
-
-  external Pointer<Uint8> resumeData;
-
-  @IntPtr()
-  external int resumeDataSize;
-
-  // ===== HTTP 特有 =====
-  external Pointer<Utf8> url;
-
-  // ===== BT 特有 =====
-  external Pointer<Utf8> infoHash;
-  external Pointer<Utf8> magnetLink;
-  external Pointer<Utf8> torrentFile;
-  external Pointer<Pointer<Utf8>> trackers;
-
-  @Int32()
-  external int trackerCount;
-
-  external Pointer<Int32> fileIndexes;
-
-  @Int32()
-  external int fileIndexSize;
-
-  external Pointer<Int32> priorityFileIndexes;
-
-  @Int32()
-  external int priorityFileIndexSize;
-
-  external Pointer<Pointer<Utf8>> urlSeeds;
-
-  @Int32()
-  external int urlSeedCount;
-
-  // ===== 队列（通用，追加保持 ABI 兼容） =====
-  // 队列优先级：越大越优先，默认 0；同级按提交顺序 FIFO。
-  @Int32()
-  external int priority;
-
-  // 来源：0=本地任务 1=本地文件 2=远程文件；默认 0。
-  @Int32()
-  external int source;
-}
-
-/// 同步返回结果（对应 dw_submit_result_t）
-///
-/// 任务标识不在此返回：调用方已知入参 key。
-base class DwSubmitResult extends Struct {
-  @Int32()
-  external int code;
-
-  external Pointer<Utf8> message;
-}
-
-/// 任务列表快照（对应 dw_task_snapshot_t）
-///
-/// 由 dw_list_tasks 返回，用于启动时一次性还原任务列表。
-/// 字段顺序、类型必须与 C 结构体严格一致。
-base class DwTaskSnapshot extends Struct {
-  // 任务唯一键置于最前（替代旧 clientId + taskId 字段）
-  external DwTaskKey key;
-
-  external Pointer<Utf8> url; // HTTP 识别键与展示；BT 为空串
-  external Pointer<Utf8> infoHash; // BT 识别键与展示；HTTP 为空串
-
-  @Int32()
-  external int protocol; // dw_protocol_t
-
-  external Pointer<Utf8> name;
-  external Pointer<Utf8> savePath;
-
-  @Int32()
-  external int status; // dw_task_status_t
-
-  @Double()
-  external double progress;
-
-  @Int64()
-  external int totalSize;
-
-  @Int64()
-  external int totalDone;
-
-  @Int32()
-  external int priority;
-
-  @Int64()
-  external int createdAt; // Unix 毫秒
-
-  @Int64()
-  external int modifiedAt; // Unix 毫秒
-
-  @Int32()
-  external int source; // 0=本地任务 1=本地文件 2=远程文件
-
-  external Pointer<Utf8> contentRoot; // save_path 下的实际根目录名
-}
-
-/// 任务快照数据（Dart 侧值对象，与 native 内存解耦）
-///
-/// 从 [DwTaskSnapshot] 深拷贝而来，调用方无需关心 native 生命周期。
-class DwTaskSnapshotData {
-  /// 任务唯一键（keyType + naturalKey）；naturalKey 由库分配
-  final TaskKey key;
-
-  final String url; // HTTP 识别键；BT 为空串
-  final String infoHash; // BT 识别键；HTTP 为空串
-  final int protocol;
-  final String name; // 任务显示名称
-  final String savePath; // 用户提供的 save_path（恒不变）
-  final String? filename; // content_root 内的主文件名
-  final String contentRoot; // save_path 下的实际根目录名
-  final TaskStatus status;
-  final double progress;
+  /// 总字节；-1=未知
   final int totalSize;
-  final int totalDone;
-  final int priority;
-  final int createdAtMs;
-  final int source; // 0=本地任务 1=本地文件 2=远程文件
 
-  const DwTaskSnapshotData({
-    required this.key,
-    required this.url,
-    required this.infoHash,
-    required this.protocol,
-    required this.name,
+  /// 已完成字节
+  final int totalDone;
+
+  /// 下载速率（B/s）；-1=未知（C 端 to_json 已输出，旧包缺失时回退 -1）
+  final int downloadRate;
+
+  /// 上传速率（B/s）；-1=未知；HTTP 恒 -1
+  final int uploadRate;
+
+  /// 队列优先级（越大越优先）
+  final int priority;
+
+  /// 错误原因原始值（dw_reason_t）；仅 ERROR 态有效
+  final int reasonValue;
+
+  /// 错误文本 / 状态描述
+  final String message;
+
+  /// 创建时间（Unix 毫秒）
+  final int createdAt;
+
+  /// 最近修改时间（Unix 毫秒）
+  final int modifiedAt;
+
+  /// 删除标识（wrapper 推送删除事件时为 true，前端据此从列表移除）
+  final bool isDelete;
+
+  const DwFileRecordData({
+    required this.id,
+    required this.clientId,
+    required this.type,
+    required this.isRemote,
     required this.savePath,
-    required this.filename,
-    required this.contentRoot,
-    required this.status,
-    required this.progress,
+    required this.originalRootName,
+    required this.rootName,
+    required this.fullPath,
+    required this.fileType,
+    required this.ext,
+    required this.parsed,
+    required this.taskProtocol,
+    required this.taskNaturalKey,
+    required this.statusValue,
     required this.totalSize,
     required this.totalDone,
+    this.downloadRate = -1,
+    this.uploadRate = -1,
     required this.priority,
-    required this.createdAtMs,
-    this.source = 0,
+    required this.reasonValue,
+    required this.message,
+    required this.createdAt,
+    required this.modifiedAt,
+    this.isDelete = false,
   });
 
-  /// 展示名：name 字段已含可能的 (n) 后缀，直接透传。
-  String get displayName => name;
+  /// FileRecord JSON → 值对象（字段名与 C 端 to_json 输出逐字段对应）
+  factory DwFileRecordData.fromJson(Map<String, dynamic> json) {
+    return DwFileRecordData(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      clientId: json['client_id'] as String? ?? '',
+      type: (json['type'] as num?)?.toInt() ?? kSourceLocalFile,
+      isRemote: json['is_remote'] as bool? ?? false,
+      savePath: json['save_path'] as String? ?? '',
+      originalRootName: json['original_root_name'] as String? ?? '',
+      rootName: json['root_name'] as String? ?? '',
+      fullPath: json['full_path'] as String? ?? '',
+      fileType: json['file_type'] as bool? ?? true,
+      ext: json['ext'] as String? ?? '',
+      parsed: json['parsed'] as bool? ?? false,
+      taskProtocol: (json['task_protocol'] as num?)?.toInt() ?? kKeyTypeLocal,
+      taskNaturalKey: json['task_natural_key'] as String? ?? '',
+      statusValue: (json['status'] as num?)?.toInt() ?? 0,
+      totalSize: (json['total_size'] as num?)?.toInt() ?? -1,
+      totalDone: (json['total_done'] as num?)?.toInt() ?? 0,
+      downloadRate: (json['download_rate'] as num?)?.toInt() ?? -1,
+      uploadRate: (json['upload_rate'] as num?)?.toInt() ?? -1,
+      priority: (json['priority'] as num?)?.toInt() ?? 0,
+      reasonValue: (json['reason'] as num?)?.toInt() ?? 0,
+      message: json['message'] as String? ?? '',
+      createdAt: (json['created_at'] as num?)?.toInt() ?? 0,
+      modifiedAt: (json['modified_at'] as num?)?.toInt() ?? 0,
+      isDelete: json['is_delete'] as bool? ?? false,
+    );
+  }
 
-  /// 兼容旧 API：等同于 `key.naturalKey`。
-  String get taskId => key.naturalKey;
+  // ---- 派生访问器 ----
+
+  /// 任务状态
+  TaskStatus get status => TaskStatus.fromValue(statusValue);
+
+  /// 错误原因（仅 ERROR 态有效）
+  DwReason get reason => DwReason.fromValue(reasonValue);
+
+  /// 任务唯一键：本地条目 natural_key 为空时回退 rootName（content_root 语义）
+  TaskKey get key => TaskKey(
+    keyType: taskProtocol,
+    naturalKey: taskNaturalKey.isNotEmpty ? taskNaturalKey : rootName,
+  );
+
+  /// 任务显示名（= root_name）
+  String get name => rootName;
+
+  /// content_root 语义（= root_name），兼容旧快照消费方
+  String get contentRoot => rootName;
+
+  /// 下载 URL：仅 HTTP 任务有值（识别键即 url）
+  String get url => taskProtocol == kKeyTypeHttp ? taskNaturalKey : '';
+
+  /// info_hash：仅 BT 任务有值（识别键即 info_hash）
+  String get infoHash => taskProtocol == kKeyTypeBt ? taskNaturalKey : '';
+
+  /// 协议（兼容旧快照消费方）
+  int get protocol => taskProtocol;
+
+  /// 来源（兼容旧快照消费方）
+  int get source => type;
+
+  /// 进度 0.0-1.0；总量未知时 -1
+  double get progress => totalSize > 0 ? totalDone / totalSize : -1.0;
+
+  /// 创建时间（兼容旧快照消费方）
+  int get createdAtMs => createdAt;
+
+  /// 最近修改时间（兼容旧快照消费方）
+  int get modifiedAtMs => modifiedAt;
+
+  /// 主文件名（= root_name；C 端 FileRecord 无独立 filename 字段）
+  String? get filename => rootName.isNotEmpty ? rootName : null;
 }
 
-/// BT 文件信息（对应 dw_file_info_t）
+/// 文件信息（对应 C 端 FileInfo JSON，见 wrapper src/internal/file_info.h）
 ///
-/// 字段顺序与 C 端 dw_file_info_t 严格一致：Dart FFI 按本结构大小
-/// 计算数组步进。
-base class DwFileInfo extends Struct {
-  @Int32()
-  external int index;
-
-  external Pointer<Utf8> name;
-
-  @Int64()
-  external int size;
-
-  external Pointer<Utf8> ext;
-
-  @Int32()
-  external int status;
-
-  @Int64()
-  external int offset;
-
-  @Int64()
-  external int downloadedBytes;
-
-  @Int64()
-  external int playPositionMs;
-}
-
-/// BT 文件信息数据（Dart 侧值对象）
-///
-/// 扁平文件列表：name 为相对路径（含目录），ext 为后缀。
-/// offset 为文件在 torrent 全局字节流中的起始偏移（HTTP 单文件恒为 0）。
+/// 来源：dw_parse_torrent_file 响应的 data.files[]。
+/// name 为相对路径（含目录），fullPath 为库侧算出的完整物理路径。
 class DwFileInfoData {
   final int index;
+
+  /// 相对路径（含目录）
   final String name;
+
+  /// 完整物理路径（save_path + name）
+  final String fullPath;
+
+  /// 文件字节数
   final int size;
+
+  /// 后缀（不含点，如 mkv）
   final String ext;
+
+  /// 文件状态：0=下载中，1=磁盘已删除，2=完成正常
   final int status;
+
+  /// 文件在 torrent 全局字节流中的起始偏移（HTTP 单文件恒为 0）
   final int offset;
+
+  /// 已下载字节数
   final int downloadedBytes;
-  final int playPositionMs;
+
+  /// 是否被选中下载（BT 文件选择）
+  final bool selected;
+
+  /// 是否目录
+  final bool isDir;
+
+  /// 已下载区间 [[start, end], ...]（end 含）
+  final List<List<int>> segments;
 
   const DwFileInfoData({
     required this.index,
     required this.name,
+    this.fullPath = '',
     required this.size,
     this.ext = '',
     this.status = 0,
     this.offset = 0,
     this.downloadedBytes = 0,
-    this.playPositionMs = 0,
+    this.selected = true,
+    this.isDir = false,
+    this.segments = const [],
   });
 
-  /// 保存目录下的相对路径（已含种子根目录段），拼接物理路径用
+  /// FileInfo JSON → 值对象
+  factory DwFileInfoData.fromJson(Map<String, dynamic> json) {
+    final rawSegments = json['segments'] as List? ?? const [];
+    return DwFileInfoData(
+      index: (json['index'] as num?)?.toInt() ?? 0,
+      name: json['name'] as String? ?? '',
+      fullPath: json['full_path'] as String? ?? '',
+      size: (json['size'] as num?)?.toInt() ?? 0,
+      ext: json['ext'] as String? ?? '',
+      status: (json['status'] as num?)?.toInt() ?? 0,
+      offset: (json['offset'] as num?)?.toInt() ?? 0,
+      downloadedBytes: (json['downloaded_bytes'] as num?)?.toInt() ?? 0,
+      selected: json['selected'] as bool? ?? true,
+      isDir: json['is_dir'] as bool? ?? false,
+      segments: rawSegments
+          .map((s) => (s as List).map((v) => (v as num).toInt()).toList())
+          .toList(),
+    );
+  }
+
+  /// 保存目录下的相对路径（已含种子根目录段）
   String get relPath => name;
 }
 
-/// 文件内已下载字节区间（对应 dw_byte_range_t）
-///
-/// start / end 均为文件内偏移，end 含（闭区间）。
-base class DwByteRange extends Struct {
-  @Int64()
-  external int start;
-
-  @Int64()
-  external int end;
-}
-
-/// 文件内已下载字节区间数据（Dart 侧值对象）
+/// 文件内已下载字节区间（对应 data.ranges [[start, end]]，end 含闭区间）
 class DwByteRangeData {
   final int start; // 文件内起始字节（含）
   final int end; // 文件内结束字节（含）
@@ -370,26 +341,23 @@ class DwByteRangeData {
   const DwByteRangeData({required this.start, required this.end});
 }
 
-/// BT 进度推送数据（从 dw_progress_t 的 BT 字段深拷贝）
-///
-/// 与 HTTP 共用同一回调，由 protocol 字段区分后分发。
+/// BT 进度推送数据（从 FileRecord JSON 构造，BT 协议分发）
 class DwBtProgress {
   /// 任务唯一键（keyType + naturalKey）
   final TaskKey key;
 
   final String infoHash;
-  final String name; // 种子原始显示名（STATUS_UPDATE 可覆盖）
-  final String? filename; // content_root 内的主文件名
+  final String name; // 种子显示名（= root_name）
+  final String? filename; // 主文件名（= root_name）
   final String savePath; // 用户提供的 save_path（恒不变）
-  final String contentRoot; // save_path 下的实际根目录名
+  final String contentRoot; // save_path 下的实际根名
   final TaskStatus status;
   final double progress;
   final int totalSize;
   final int totalDone;
-  final int downloadRate;
-  final int uploadRate;
-  final int totalUpload;
-  final int source; // 0=本地任务 1=本地文件 2=远程文件
+  final int downloadRate; // B/s；旧版 C 端包未输出速率时回退 -1
+  final int uploadRate; // 同上；HTTP 引擎恒 -1
+  final int source; // dw_source_t
 
   const DwBtProgress({
     required this.key,
@@ -404,8 +372,7 @@ class DwBtProgress {
     required this.totalDone,
     required this.downloadRate,
     required this.uploadRate,
-    required this.totalUpload,
-    this.source = 0,
+    required this.source,
   });
 
   /// 展示名：name 字段已含可能的 (n) 后缀，直接透传。
@@ -414,272 +381,96 @@ class DwBtProgress {
   /// 兼容旧 API：等同于 `key.naturalKey`。
   String get taskId => key.naturalKey;
 
-  /// 从 C 端 dw_progress_t 构造（BT 协议识别键为 info_hash）
-  factory DwBtProgress.fromStruct(DwProgress p) {
-    final hash = p.infoHash.address != 0 ? p.infoHash.toDartString() : '';
-    final key = TaskKey(
-      keyType: p.key.keyType,
-      naturalKey: p.key.naturalKey.address != 0
-          ? p.key.naturalKey.toDartString()
-          : hash,
-    );
+  /// 从 FileRecord JSON 构造（BT 协议识别键为 info_hash）
+  factory DwBtProgress.fromRecord(DwFileRecordData r) {
     return DwBtProgress(
-      key: key,
-      infoHash: hash,
-      name: p.name.address != 0 ? p.name.toDartString() : '',
-      filename: null, // 原生结构体无此字段，暂置 null
-      savePath: p.outputPath.address != 0 ? p.outputPath.toDartString() : '',
-      contentRoot: p.contentRoot.address != 0
-          ? p.contentRoot.toDartString()
-          : '',
-      status: TaskStatus.fromValue(p.taskStatus),
-      progress: p.progress,
-      totalSize: p.totalSize,
-      totalDone: p.totalDone,
-      downloadRate: p.downloadRate >= 0 ? p.downloadRate.toInt() : -1,
-      uploadRate: p.uploadRate >= 0 ? p.uploadRate.toInt() : -1,
-      totalUpload: 0, // 原生结构体无此字段，暂置 0
-      source: p.source,
+      key: r.key,
+      infoHash: r.infoHash,
+      name: r.rootName,
+      filename: r.filename,
+      savePath: r.savePath,
+      contentRoot: r.rootName,
+      status: r.status,
+      progress: r.progress,
+      totalSize: r.totalSize,
+      totalDone: r.totalDone,
+      downloadRate: r.downloadRate,
+      uploadRate: r.uploadRate,
+      source: r.type,
     );
   }
 }
 
-/// 下载器全局配置（对应 dw_config_t）
-///
-/// 布局：HTTP 配置 → BT 配置 → 通用配置。
-base class DwConfig extends Struct {
-  // ===== HTTP 配置 =====
-  @Int32()
-  external int connectTimeoutSeconds;
+/// JSON 形态接口的统一 Native/Dart 签名：char *fn(const char *params_json)
+typedef DwJsonCallNative = Pointer<Utf8> Function(Pointer<Utf8> paramsJson);
+typedef DwJsonCallDart = Pointer<Utf8> Function(Pointer<Utf8> paramsJson);
 
-  @Int32()
-  external int requestTimeoutSeconds;
-
-  @Int32()
-  external int lowSpeedLimitBps;
-
-  @Int32()
-  external int lowSpeedTime;
-
-  @Int32()
-  external int maxRedirect;
-
-  external Pointer<Utf8> proxy;
-  external Pointer<Utf8> proxyUsername;
-  external Pointer<Utf8> proxyPassword;
-  external Pointer<Utf8> userAgent;
-
-  @Int32()
-  external int verifySsl;
-
-  external Pointer<Utf8> caBundle;
-
-  @Int32()
-  external int maxRetries;
-
-  @Int32()
-  external int defaultParts;
-
-  @Int64()
-  external int minSizeForSplit;
-
-  // ===== BT 配置 =====
-  @Int32()
-  external int listenPort;
-
-  @Int32()
-  external int maxConcurrentDownloads;
-
-  @Int32()
-  external int downloadRateLimit;
-
-  @Int32()
-  external int uploadRateLimit;
-
-  // ===== 通用配置 =====
-  @Int32()
-  external int statusCallbackIntervalMs;
-
-  @Int32()
-  external int logLevel; // dw_log_level_t
-
-  external Pointer<Utf8> workDir;
-
-  // ===== 追加字段（置于末尾，与 C 端 dw_config_t 对齐） =====
-  // BT 做种分享率上限：0=库内默认 3.0（下载:上传=1:3），<0=永久做种。
-  @Double()
-  external double seedRatioLimit;
-
-  // 终端唯一标识（32字符hex），初始化时由调用方传入。
-  external Pointer<Utf8> clientId;
-}
+/// 同步操作结果（对齐 C 端统一响应：code / message / data）
+typedef OperationResult = ({
+  int count,
+  DwReason code,
+  String message,
+  TaskKey? key,
+});
 
 // ========== 回调类型定义 ==========
 
 /// 进度回调 Native 签名（对应 dw_progress_cb）
-typedef DwProgressCallbackNative = Void Function(Pointer<DwProgress> progress);
-
-/// 日志回调 Native 签名（对应 dw_log_cb）
 ///
-/// 相比旧版新增 func / line 两个参数。
-typedef DwLogCallbackNative = Void Function(
-  Int32 level, // dw_log_level_t: 0=DEBUG 1=INFO 2=ERROR
-  Pointer<Utf8> message,
-  Pointer<Utf8> traceId,
-  Pointer<Utf8> func,
-  Int32 line,
-  Int64 timestampUnixMs,
-);
+/// C 端在后台线程同步调用，json 指针仅在回调期间有效。
+/// NativeCallable.listener 处理器内必须立即 toDartString 拷贝。
+typedef DwProgressCallbackNative = Void Function(Pointer<Utf8> json);
 
 // ========== FFI 绑定类 ==========
 
-/// Download Wrapper FFI 绑定
-///
-/// 封装 download_wrapper 动态库的 dw_* C ABI，全局单例模式，无需持有句柄。
-/// 本绑定当前仅服务 HTTP 协议（protocol = DW_PROTOCOL_HTTP）。
+/// Download Wrapper FFI 绑定（全局单例模式，无需持有句柄）
 class DownloadWrapperBinding {
   static DynamicLibrary? _lib;
 
   /// 是否已调用过 dw_init
   static bool _inited = false;
 
-  // ========== 函数指针 ==========
+  // ========== 函数指针（全部对齐 C 端现行签名） ==========
 
-  static int Function(Pointer<DwConfig> cfg)? _dwInit;
-  static void Function()? _dwDestroy;
-  static int Function(Pointer<DwConfig> cfg)? _dwSetConfig;
-  static void Function(bool allowed)? _dwSetNetworkAllowed;
-  static void Function(Pointer<NativeFunction<DwProgressCallbackNative>> cb)?
-  _dwSetProgressCallback;
-  static void Function(Pointer<NativeFunction<DwLogCallbackNative>> cb)?
-  _dwSetLogCallback;
-  static int Function(
-    int protocol,
-    Pointer<Utf8> clientId,
-    Pointer<DwTaskParams> params,
-    Pointer<DwSubmitResult> outResult,
-    int force,
-  )?
-  _dwAddTask;
-  static int Function(
-    int protocol,
-    Pointer<Utf8> clientId,
-    Pointer<DwTaskKey> key,
-    Pointer<DwSubmitResult> outResult,
-  )?
-  _dwPauseTask;
-  static int Function(
-    int protocol,
-    Pointer<Utf8> clientId,
-    Pointer<DwTaskKey> key,
-    int deleteFiles,
-    Pointer<DwSubmitResult> outResult,
-  )?
-  _dwDeleteTask;
-  static void Function(Pointer<DwSubmitResult> result)? _dwSubmitResultRelease;
-  static int Function(
-    Pointer<Pointer<DwTaskSnapshot>> outTasks,
-    Pointer<Int32> outCount,
-  )?
-  _dwListTasks;
-  static int Function(Pointer<DwTaskKey> key, int priority)? _dwSetTaskPriority;
-  static void Function(Pointer<DwTaskSnapshot> tasks, int count)?
-  _dwTaskListFree;
-
-  // ----- BT 专用 -----
-  static int Function(
-    int protocol,
-    Pointer<Utf8> clientId,
-    Pointer<DwTaskKey> key,
-    Pointer<Pointer<Utf8>> trackers,
-    int trackerCount,
-    Pointer<DwSubmitResult> outResult,
-  )?
-  _dwResumeTask;
-  static Pointer<Utf8> Function(Pointer<Utf8> magnet)? _dwMagnetToInfoHash;
-  static Pointer<Utf8> Function(Pointer<Utf8> path)? _dwTorrentFileToInfoHash;
-  static Pointer<Utf8> Function(Pointer<DwTaskKey> key)? _dwInfoHashToMagnet;
-  static int Function(
-    Pointer<DwTaskKey> key,
-    Pointer<Pointer<DwFileInfo>> outFiles,
-    Pointer<Int32> outCount,
-  )?
-  _dwGetFileList;
-  static void Function(Pointer<DwFileInfo> files, int count)? _dwFileListFree;
+  static DwJsonCallDart? _dwInit; // dw_init(config_json)
+  static void Function()? _dwDestroy; // dw_destroy(void)
+  static DwJsonCallDart? _dwSetConfig; // dw_set_config(config_json)
+  static DwJsonCallDart? _dwAddTask;
+  static DwJsonCallDart? _dwPauseTask;
+  static DwJsonCallDart? _dwResumeTask;
+  static DwJsonCallDart? _dwDeleteTask;
+  static DwJsonCallDart? _dwParseMagnet;
+  static DwJsonCallDart? _dwParseTorrentFile;
+  static DwJsonCallDart? _dwInfoHashToMagnet;
+  static DwJsonCallDart? _dwGetFileRanges;
+  static DwJsonCallDart? _dwGetTaskFileInfo;
+  static DwJsonCallDart? _dwSetPlayPosition;
+  static DwJsonCallDart? _dwGetPlayPosition;
+  static DwJsonCallDart? _dwListTasks;
+  static DwJsonCallDart? _dwSetTaskPriority;
+  static DwJsonCallDart? _dwScanLocalFile;
   static void Function(Pointer<Void> ptr)? _dwFree;
-
-  // ----- 任务文件持久化 -----
-  static int Function(
-    Pointer<DwTaskKey> key,
-    Pointer<Pointer<DwFileInfo>> outFiles,
-    Pointer<Int32> outCount,
-  )?
-  _dwLoadTaskFiles;
-
-  // ----- 边下边播（播放区间 / 提优 / 播放进度） -----
-  static int Function(
-    Pointer<DwTaskKey> key,
-    int fileIndex,
-    Pointer<Pointer<DwByteRange>> outRanges,
-    Pointer<Int32> outCount,
-  )?
-  _dwGetFileRanges;
-  static void Function(Pointer<DwByteRange> ranges, int count)?
-  _dwByteRangeFree;
-  static int Function(
-    Pointer<DwTaskKey> key,
-    int fileIndex,
-    int byteOffset,
-    Pointer<DwSubmitResult> outResult,
-  )?
-  _dwSetPlayingFile;
-  static int Function(
-    Pointer<DwTaskKey> key,
-    int fileIndex,
-    int positionMs,
-    Pointer<DwSubmitResult> outResult,
-  )?
-  _dwSetPlayPosition;
-  static int Function(
-    Pointer<DwTaskKey> key,
-    int fileIndex,
-    Pointer<Int64> outPositionMs,
-  )?
-  _dwGetPlayPosition;
-
-  // ----- 本地文件浏览与管理 -----
-  static int Function(
-    Pointer<Utf8> savePath,
-    Pointer<Pointer<DwTaskSnapshot>> outTasks,
-    Pointer<Int32> outCount,
-  )?
-  _dwScanLocalTasks;
-  static int Function(
-    Pointer<Utf8> savePath,
-    Pointer<Int32> outInvalidatedCount,
-  )?
-  _dwValidateLocalTasks;
-  static int Function(Pointer<Utf8> savePath)? _dwClearLocalTasks;
-  static int Function(Pointer<DwTaskKey> key)? _dwDeleteLocalEntry;
-
-  // 进度回调 Dart 层缓存（按协议分发）
-  static void Function(HttpDownloadTask progress)? _httpProgressCallback;
-  static void Function(DwBtProgress progress)? _btProgressCallback;
+  static NativeCallable<DwProgressCallbackNative>? _progressCallable;
+  static void Function(Pointer<NativeFunction<DwProgressCallbackNative>>)?
+  _dwSetProgressCallback;
 
   /// 初始化库
   ///
   /// 支持重复调用（库已加载时直接返回）。
+  /// 绑定失败时清空 _lib 并抛出异常（fail-fast），杜绝半初始化状态：
+  /// 所有符号要么全部就绪，要么整体不可用。
   ///
   /// 平台对应库文件（按 Abi.current() 精确匹配）：
-  /// - macOS        : `download-macos-universal.dylib`（回退单架构名 / process()）
+  /// - macOS        : `download-macos-universal.dylib`（打开失败时回退 process()）
   /// - iOS          : 静态链接，走 `DynamicLibrary.process()`
   /// - Linux        : `download-linux-{x64|arm64}.so`
   /// - Windows      : `download-windows-{x64|arm64}.dll`
   /// - Android      : `download-android-{arm64|x64}.so`
   static void initialize() {
     if (_lib != null) return;
-    _lib = _loadLibrary();
-    _bindFunctions();
+    final lib = _loadLibrary();
+    _bindFunctions(lib);
+    _lib = lib;
   }
 
   /// 加载动态库（按 Abi.current() 精确匹配平台与架构）
@@ -689,9 +480,16 @@ class DownloadWrapperBinding {
       return DynamicLibrary.process();
     }
 
+    // 测试 / 脚本环境可用 DW_LIB_PATH 指定 dylib 绝对路径，
+    // 绕开宿主进程的库搜索路径限制（flutter test 无法使用 DYLD_LIBRARY_PATH）。
+    final envPath = Platform.environment['DW_LIB_PATH'];
+    if (envPath != null && envPath.isNotEmpty) {
+      return DynamicLibrary.open(envPath);
+    }
+
     final libName = switch (Abi.current()) {
-      // macOS：优先 universal（CI 合并产物），回退单架构名（开发阶段）。
-      Abi.macosArm64 || Abi.macosX64 => _macosLibName(),
+      // macOS：统一加载 universal（lipo 合并产物，install name 同名）。
+      Abi.macosArm64 || Abi.macosX64 => 'download-macos-universal.dylib',
       // Linux
       Abi.linuxX64 => 'download-linux-x64.so',
       Abi.linuxArm64 => 'download-linux-arm64.so',
@@ -715,305 +513,123 @@ class DownloadWrapperBinding {
     }
   }
 
-  /// macOS 库名解析：优先 universal（CI 发布产物），回退单架构名（本地开发）。
-  static String _macosLibName() {
-    // 尝试 universal 名称（CI lipo 合并后）。
-    // 若不存在则回退到当前架构的单架构名称（本地 cmake 构建产物）。
-    final archSuffix = Abi.current() == Abi.macosArm64 ? 'arm64' : 'x64';
-    return 'download-macos-$archSuffix.dylib';
-  }
+  /// 绑定全部 dw_* 符号（任一缺失直接抛出，fail-fast）
+  static void _bindFunctions(DynamicLibrary lib) {
+    DwJsonCallDart bindJson(String name) =>
+        lib.lookupFunction<DwJsonCallNative, DwJsonCallDart>(name);
 
-  static void _bindFunctions() {
-    _dwInit = _lib!
-        .lookupFunction<
-          Int32 Function(Pointer<DwConfig>),
-          int Function(Pointer<DwConfig>)
-        >('dw_init');
-
-    _dwDestroy = _lib!.lookupFunction<Void Function(), void Function()>(
+    _dwInit = bindJson('dw_init');
+    _dwDestroy = lib.lookupFunction<Void Function(), void Function()>(
       'dw_destroy',
     );
-
-    _dwSetConfig = _lib!
-        .lookupFunction<
-          Int32 Function(Pointer<DwConfig>),
-          int Function(Pointer<DwConfig>)
-        >('dw_set_config');
-
-    _dwSetNetworkAllowed = _lib!
-        .lookupFunction<Void Function(Bool), void Function(bool)>(
-          'dw_set_network_allowed',
-        );
-
-    _dwSetProgressCallback = _lib!
-        .lookupFunction<
-          Void Function(Pointer<NativeFunction<DwProgressCallbackNative>>),
-          void Function(Pointer<NativeFunction<DwProgressCallbackNative>>)
-        >('dw_set_progress_callback');
-
-    _dwSetLogCallback = _lib!
-        .lookupFunction<
-          Void Function(Pointer<NativeFunction<DwLogCallbackNative>>),
-          void Function(Pointer<NativeFunction<DwLogCallbackNative>>)
-        >('dw_set_log_callback');
-
-    _dwAddTask = _lib!
-        .lookupFunction<
-          Int32 Function(
-            Int32,
-            Pointer<Utf8>,
-            Pointer<DwTaskParams>,
-            Pointer<DwSubmitResult>,
-            Int32,
-          ),
-          int Function(
-            int,
-            Pointer<Utf8>,
-            Pointer<DwTaskParams>,
-            Pointer<DwSubmitResult>,
-            int,
-          )
-        >('dw_add_task');
-
-    _dwPauseTask = _lib!
-        .lookupFunction<
-          Int32 Function(
-            Int32,
-            Pointer<Utf8>,
-            Pointer<DwTaskKey>,
-            Pointer<DwSubmitResult>,
-          ),
-          int Function(
-            int,
-            Pointer<Utf8>,
-            Pointer<DwTaskKey>,
-            Pointer<DwSubmitResult>,
-          )
-        >('dw_pause_task');
-
-    _dwDeleteTask = _lib!
-        .lookupFunction<
-          Int32 Function(
-            Int32,
-            Pointer<Utf8>,
-            Pointer<DwTaskKey>,
-            Int32,
-            Pointer<DwSubmitResult>,
-          ),
-          int Function(
-            int,
-            Pointer<Utf8>,
-            Pointer<DwTaskKey>,
-            int,
-            Pointer<DwSubmitResult>,
-          )
-        >('dw_delete_task');
-
-    _dwSubmitResultRelease = _lib!
-        .lookupFunction<
-          Void Function(Pointer<DwSubmitResult>),
-          void Function(Pointer<DwSubmitResult>)
-        >('dw_submit_result_release');
-
-    _dwListTasks = _lib!
-        .lookupFunction<
-          Int32 Function(Pointer<Pointer<DwTaskSnapshot>>, Pointer<Int32>),
-          int Function(Pointer<Pointer<DwTaskSnapshot>>, Pointer<Int32>)
-        >('dw_list_tasks');
-
-    _dwSetTaskPriority = _lib!
-        .lookupFunction<
-          Int32 Function(Pointer<DwTaskKey>, Int32),
-          int Function(Pointer<DwTaskKey>, int)
-        >('dw_set_task_priority');
-
-    _dwTaskListFree = _lib!
-        .lookupFunction<
-          Void Function(Pointer<DwTaskSnapshot>, Int32),
-          void Function(Pointer<DwTaskSnapshot>, int)
-        >('dw_task_list_free');
-
-    _dwResumeTask = _lib!
-        .lookupFunction<
-          Int32 Function(
-            Int32,
-            Pointer<Utf8>,
-            Pointer<DwTaskKey>,
-            Pointer<Pointer<Utf8>>,
-            Int32,
-            Pointer<DwSubmitResult>,
-          ),
-          int Function(
-            int,
-            Pointer<Utf8>,
-            Pointer<DwTaskKey>,
-            Pointer<Pointer<Utf8>>,
-            int,
-            Pointer<DwSubmitResult>,
-          )
-        >('dw_resume_task');
-
-    _dwMagnetToInfoHash = _lib!
-        .lookupFunction<
-          Pointer<Utf8> Function(Pointer<Utf8>),
-          Pointer<Utf8> Function(Pointer<Utf8>)
-        >('dw_magnet_to_info_hash');
-
-    _dwTorrentFileToInfoHash = _lib!
-        .lookupFunction<
-          Pointer<Utf8> Function(Pointer<Utf8>),
-          Pointer<Utf8> Function(Pointer<Utf8>)
-        >('dw_torrent_file_to_info_hash');
-
-    _dwInfoHashToMagnet = _lib!
-        .lookupFunction<
-          Pointer<Utf8> Function(Pointer<DwTaskKey>),
-          Pointer<Utf8> Function(Pointer<DwTaskKey>)
-        >('dw_info_hash_to_magnet');
-
-    _dwGetFileList = _lib!
-        .lookupFunction<
-          Int32 Function(
-            Pointer<DwTaskKey>,
-            Pointer<Pointer<DwFileInfo>>,
-            Pointer<Int32>,
-          ),
-          int Function(
-            Pointer<DwTaskKey>,
-            Pointer<Pointer<DwFileInfo>>,
-            Pointer<Int32>,
-          )
-        >('dw_get_file_list');
-
-    _dwFileListFree = _lib!
-        .lookupFunction<
-          Void Function(Pointer<DwFileInfo>, Int32),
-          void Function(Pointer<DwFileInfo>, int)
-        >('dw_file_list_free');
-
-    _dwFree = _lib!
+    _dwSetConfig = bindJson('dw_set_config');
+    _dwAddTask = bindJson('dw_add_task');
+    _dwPauseTask = bindJson('dw_pause_task');
+    _dwResumeTask = bindJson('dw_resume_task');
+    _dwDeleteTask = bindJson('dw_delete_task');
+    _dwParseMagnet = bindJson('dw_parse_magnet');
+    _dwParseTorrentFile = bindJson('dw_parse_torrent_file');
+    _dwInfoHashToMagnet = bindJson('dw_info_hash_to_magnet');
+    _dwGetFileRanges = bindJson('dw_get_file_ranges');
+    _dwGetTaskFileInfo = bindJson('dw_get_task_file_info');
+    _dwSetPlayPosition = bindJson('dw_set_play_position');
+    _dwGetPlayPosition = bindJson('dw_get_play_position');
+    _dwListTasks = bindJson('dw_list_tasks');
+    _dwSetTaskPriority = bindJson('dw_set_task_priority');
+    _dwScanLocalFile = bindJson('dw_scan_local_file');
+    _dwFree = lib
         .lookupFunction<
           Void Function(Pointer<Void>),
           void Function(Pointer<Void>)
         >('dw_free');
-
-    _dwLoadTaskFiles = _lib!
+    _dwSetProgressCallback = lib
         .lookupFunction<
-          Int32 Function(
-            Pointer<DwTaskKey>,
-            Pointer<Pointer<DwFileInfo>>,
-            Pointer<Int32>,
-          ),
-          int Function(
-            Pointer<DwTaskKey>,
-            Pointer<Pointer<DwFileInfo>>,
-            Pointer<Int32>,
-          )
-        >('dw_load_task_files');
-
-    _dwGetFileRanges = _lib!
-        .lookupFunction<
-          Int32 Function(
-            Pointer<DwTaskKey>,
-            Int32,
-            Pointer<Pointer<DwByteRange>>,
-            Pointer<Int32>,
-          ),
-          int Function(
-            Pointer<DwTaskKey>,
-            int,
-            Pointer<Pointer<DwByteRange>>,
-            Pointer<Int32>,
-          )
-        >('dw_get_file_ranges');
-
-    _dwByteRangeFree = _lib!
-        .lookupFunction<
-          Void Function(Pointer<DwByteRange>, Int32),
-          void Function(Pointer<DwByteRange>, int)
-        >('dw_byte_range_free');
-
-    _dwSetPlayingFile = _lib!
-        .lookupFunction<
-          Int32 Function(
-            Pointer<DwTaskKey>,
-            Int32,
-            Int64,
-            Pointer<DwSubmitResult>,
-          ),
-          int Function(Pointer<DwTaskKey>, int, int, Pointer<DwSubmitResult>)
-        >('dw_set_playing_file');
-
-    _dwSetPlayPosition = _lib!
-        .lookupFunction<
-          Int32 Function(
-            Pointer<DwTaskKey>,
-            Int32,
-            Int64,
-            Pointer<DwSubmitResult>,
-          ),
-          int Function(Pointer<DwTaskKey>, int, int, Pointer<DwSubmitResult>)
-        >('dw_set_play_position');
-
-    _dwGetPlayPosition = _lib!
-        .lookupFunction<
-          Int32 Function(Pointer<DwTaskKey>, Int32, Pointer<Int64>),
-          int Function(Pointer<DwTaskKey>, int, Pointer<Int64>)
-        >('dw_get_play_position');
-
-    _dwScanLocalTasks = _lib!
-        .lookupFunction<
-          Int32 Function(
-            Pointer<Utf8>,
-            Pointer<Pointer<DwTaskSnapshot>>,
-            Pointer<Int32>,
-          ),
-          int Function(
-            Pointer<Utf8>,
-            Pointer<Pointer<DwTaskSnapshot>>,
-            Pointer<Int32>,
-          )
-        >('dw_scan_local_tasks');
-
-    _dwValidateLocalTasks = _lib!
-        .lookupFunction<
-          Int32 Function(Pointer<Utf8>, Pointer<Int32>),
-          int Function(Pointer<Utf8>, Pointer<Int32>)
-        >('dw_validate_local_tasks');
-
-    _dwClearLocalTasks = _lib!
-        .lookupFunction<
-          Int32 Function(Pointer<Utf8>),
-          int Function(Pointer<Utf8>)
-        >('dw_clear_local_tasks');
-
-    _dwDeleteLocalEntry = _lib!
-        .lookupFunction<
-          Int32 Function(Pointer<DwTaskKey>),
-          int Function(Pointer<DwTaskKey>)
-        >('dw_delete_local_entry');
+          Void Function(Pointer<NativeFunction<DwProgressCallbackNative>>),
+          void Function(Pointer<NativeFunction<DwProgressCallbackNative>>)
+        >('dw_set_progress_callback');
   }
 
-  // ========== 生命周期 ==========
+  // ========== 进度回调 ==========
 
-  // ========== TaskKey 工具 ==========
+  /// Dart 侧进度回调（main isolate 上执行，String 已由 FFI 运行时拷贝）
+  static void Function(String json)? _progressCallback;
 
-  /// 从 Dart TaskKey 分配 native DwTaskKey（输入参数用），调用方负责 [_freeTaskKey]
-  static Pointer<DwTaskKey> _allocTaskKey(TaskKey key) {
-    final ptr = calloc<DwTaskKey>();
-    ptr.ref.keyType = key.keyType;
-    ptr.ref.naturalKey = key.naturalKey.toNativeUtf8();
-    return ptr;
-  }
-
-  /// 释放 _allocTaskKey 分配的 native DwTaskKey
-  static void _freeTaskKey(Pointer<DwTaskKey> ptr) {
-    if (ptr.address == 0) return;
-    if (ptr.ref.naturalKey.address != 0) {
-      calloc.free(ptr.ref.naturalKey);
+  /// 注册进度回调
+  ///
+  /// wrapper 的 maintenance_loop 周期性将脏记录序列化为 JSON 后通过
+  /// dw_progress_cb 推送。使用 NativeCallable.listener 将后台线程的回调
+  /// 安全投递到 main isolate，FFI 运行时自动完成 `Pointer<Utf8>` → String 深拷贝。
+  /// [callback] 为 null 时注销回调。
+  static void setProgressCallback(void Function(String json)? callback) {
+    _progressCallback = callback;
+    if (_dwSetProgressCallback == null) return;
+    if (callback != null) {
+      // 创建 listener：C 端后台线程调用 → FFI 运行时投递到 main isolate
+      _progressCallable = NativeCallable<DwProgressCallbackNative>.listener(
+        _onProgressPointer,
+      );
+      _dwSetProgressCallback!(_progressCallable!.nativeFunction);
+    } else {
+      _dwSetProgressCallback!(nullptr);
+      _progressCallable?.close();
+      _progressCallable = null;
     }
-    calloc.free(ptr);
   }
+
+  /// 进度回调入口（main isolate 上执行）
+  ///
+  /// C 端 emit_progress 用 strdup 堆分配，所有权交给 Dart 侧释放。
+  /// 立即 toDartString 深拷贝 + dw_free 释放，再交给业务回调处理。
+  static void _onProgressPointer(Pointer<Utf8> jsonPtr) {
+    if (jsonPtr.address == 0) return;
+    final json = jsonPtr.toDartString();
+    _dwFree?.call(jsonPtr.cast<Void>());
+    _progressCallback?.call(json);
+  }
+
+  // ========== 统一调用骨架 ==========
+
+  /// 调用 JSON 形态接口：nativeUtf8 → 调用 → 解码 → dw_free
+  ///
+  /// 返回完整响应对象；C 端返回 NULL 时返回 null。
+  static Map<String, dynamic>? _callJson(DwJsonCallDart fn, String paramsJson) {
+    final p = paramsJson.toNativeUtf8();
+    try {
+      final r = fn(p);
+      if (r.address == 0) return null;
+      final s = r.toDartString();
+      _dwFree!(r.cast());
+      return jsonDecode(s) as Map<String, dynamic>;
+    } finally {
+      calloc.free(p);
+    }
+  }
+
+  /// 调用操作类接口并解析统一响应（code / message / data）
+  static ({int code, String message, Map<String, dynamic>? data}) _callAction(
+    DwJsonCallDart? fn,
+    Map<String, dynamic> params,
+  ) {
+    final resp = _callJson(fn!, jsonEncode(params));
+    if (resp == null) {
+      return (code: DwReason.error.value, message: '库无响应', data: null);
+    }
+    return (
+      code: (resp['code'] as num?)?.toInt() ?? DwReason.error.value,
+      message: resp['message'] as String? ?? '',
+      data: resp['data'] as Map<String, dynamic>?,
+    );
+  }
+
+  /// session 级 clientId：由 [setConfig] 写入，所有接口自动携带。
+  static String _clientId = '';
+
+  /// 组装任务身份 JSON 字段（protocol / client_id / natural_key）
+  static Map<String, dynamic> _identity(TaskKey key) => {
+    'protocol': key.keyType,
+    'client_id': _clientId,
+    'natural_key': key.naturalKey,
+  };
 
   // ========== 生命周期 ==========
 
@@ -1021,7 +637,14 @@ class DownloadWrapperBinding {
   ///
   /// 首次调用执行 dw_init（初始化引擎 + 应用配置），后续调用执行 dw_set_config
   /// （热更新可变字段）。返回 0 表示成功。
+  ///
+  /// [clientId] 终端唯一标识，库内以此隔离多客户端任务；同时缓存到本绑定，
+  /// 后续所有接口自动携带，调用方无需重复传入。
+  /// [trackers] BT 默认 tracker 列表；C 端仅在 dw_init 时生效（热更新无效）。
+  ///
+  /// JSON 字段名与 wrapper src/internal/config.h 的 from_json 一一对应。
   static int setConfig({
+    required String clientId,
     int defaultParts = 4,
     int maxRetries = 10,
     int maxConcurrentDownloads = 5,
@@ -1030,39 +653,46 @@ class DownloadWrapperBinding {
     String? proxy,
     String? proxyUsername,
     String? proxyPassword,
+    List<String>? trackers,
+    int downloadRateLimit = 0,
+    int uploadRateLimit = 0,
+    double seedRatioLimit = 0,
+    String? workDir,
   }) {
-    final cfg = calloc<DwConfig>();
-    cfg.ref.defaultParts = defaultParts;
-    cfg.ref.maxRetries = maxRetries;
-    cfg.ref.maxConcurrentDownloads = maxConcurrentDownloads;
-    cfg.ref.logLevel = logLevel.value;
-    cfg.ref.statusCallbackIntervalMs = statusCallbackIntervalMs;
+    _clientId = clientId;
 
-    cfg.ref.proxy = proxy != null ? proxy.toNativeUtf8() : nullptr;
-    cfg.ref.proxyUsername = proxyUsername != null
-        ? proxyUsername.toNativeUtf8()
-        : nullptr;
-    cfg.ref.proxyPassword = proxyPassword != null
-        ? proxyPassword.toNativeUtf8()
-        : nullptr;
-
-    // 其余字段保持 0 / NULL，由库内填充默认值（calloc 已清零）。
-
-    final int result;
-    if (!_inited) {
-      result = _dwInit!(cfg);
-      if (result == 0) _inited = true;
-    } else {
-      result = _dwSetConfig!(cfg);
+    // 限速单位为 B/s，0 = 不限；做种分享率 0 = 库内默认，负值 = 永久做种。
+    final config = <String, dynamic>{
+      'client_id': clientId,
+      'default_parts': defaultParts,
+      'max_retries': maxRetries,
+      'max_concurrent': maxConcurrentDownloads,
+      'log_level': logLevel.value,
+      'status_callback_interval_ms': statusCallbackIntervalMs,
+      'dl_rate_limit': downloadRateLimit,
+      'ul_rate_limit': uploadRateLimit,
+      'seed_ratio': seedRatioLimit,
+    };
+    if (proxy != null) config['proxy'] = proxy;
+    if (proxyUsername != null) config['proxy_username'] = proxyUsername;
+    if (proxyPassword != null) config['proxy_password'] = proxyPassword;
+    if (trackers != null && trackers.isNotEmpty) {
+      config['trackers'] = trackers;
+    }
+    if (workDir != null && workDir.isNotEmpty) {
+      config['work_dir'] = workDir;
     }
 
-    // 释放分配的字符串
-    if (cfg.ref.proxy.address != 0) calloc.free(cfg.ref.proxy);
-    if (cfg.ref.proxyUsername.address != 0) calloc.free(cfg.ref.proxyUsername);
-    if (cfg.ref.proxyPassword.address != 0) calloc.free(cfg.ref.proxyPassword);
-    calloc.free(cfg);
-
-    return result;
+    final result = _callAction(_inited ? _dwSetConfig : _dwInit, config);
+    if (result.code == DwReason.none.value) {
+      _inited = true;
+    } else {
+      // 输出 native 返回的错误信息，便于调试
+      print(
+        '[DW_ERROR] setConfig failed: code=${result.code} message=${result.message}',
+      );
+    }
+    return result.code;
   }
 
   /// 销毁 Downloader
@@ -1073,829 +703,259 @@ class DownloadWrapperBinding {
 
   /// 流量闸门：由 App 层根据网络状态主动下发。
   ///
-  /// allowed=false 时暂停所有下载与做种流量；
-  /// allowed=true 时恢复并唤醒调度。
-  static void setNetworkAllowed(bool allowed) {
-    _dwSetNetworkAllowed?.call(allowed);
-  }
-
-  // ========== 回调注册 ==========
-
-  /// 设置 HTTP 进度回调
-  static void setProgressCallback(
-    void Function(HttpDownloadTask progress)? callback,
-  ) {
-    _httpProgressCallback = callback;
-    _ensureNativeProgressCallback();
-  }
-
-  /// 设置 BT 进度回调
-  static void setTorrentProgressCallback(
-    void Function(DwBtProgress progress)? callback,
-  ) {
-    _btProgressCallback = callback;
-    _ensureNativeProgressCallback();
-  }
-
-  /// 按需注册 / 注销 native 进度回调（任一 Dart 回调存在即注册）
-  static void _ensureNativeProgressCallback() {
-    if (_httpProgressCallback != null || _btProgressCallback != null) {
-      _dwSetProgressCallback!(
-        Pointer.fromFunction<DwProgressCallbackNative>(_nativeProgressCallback),
-      );
-    } else {
-      _dwSetProgressCallback!(nullptr);
-    }
-  }
-
-  /// Native 进度回调桥接（按 protocol 分发到 HTTP / BT）
-  static void _nativeProgressCallback(Pointer<DwProgress> progressPtr) {
-    if (progressPtr.address == 0) return;
-
-    final protocol = progressPtr.ref.protocol;
-    if (protocol == _kProtocolHttp) {
-      final cb = _httpProgressCallback;
-      if (cb == null) return;
-      cb(HttpDownloadTask.fromStruct(progressPtr.ref));
-    } else if (protocol == _kProtocolTorrent) {
-      final cb = _btProgressCallback;
-      if (cb == null) return;
-      cb(DwBtProgress.fromStruct(progressPtr.ref));
-    }
-  }
-
-  /// 设置日志回调
-  ///
-  /// [callback] 参数说明：
-  /// - `level`     ：日志级别（[DwLogLevel]）
-  /// - `message`   ：已由库内格式化的日志行
-  /// - `traceId`   ：任务追踪 ID
-  /// - `timestamp` ：日志生成时刻（Unix 毫秒）
-  ///
-  /// 说明：C 端 dw_log_cb 额外携带 func / line（源码位置），Dart 侧当前忽略。
-  static void setLogCallback(
-    void Function(
-      DwLogLevel level,
-      String message,
-      String traceId,
-      int timestamp,
-    )?
-    callback,
-  ) {
-    if (callback != null) {
-      _logCallbackDart = callback;
-      _dwSetLogCallback!(
-        Pointer.fromFunction<DwLogCallbackNative>(_nativeLogCallback),
-      );
-    } else {
-      _logCallbackDart = null;
-      _dwSetLogCallback!(nullptr);
-    }
-  }
-
-  static void Function(
-    DwLogLevel level,
-    String message,
-    String traceId,
-    int timestamp,
-  )?
-  _logCallbackDart;
-
-  /// Native 日志回调桥接（忽略 func / line）
-  static void _nativeLogCallback(
-    int level,
-    Pointer<Utf8> message,
-    Pointer<Utf8> traceId,
-    Pointer<Utf8> func,
-    int line,
-    int timestampUnixMs,
-  ) {
-    if (_logCallbackDart == null) return;
-    final msg = message.address != 0 ? message.toDartString() : '';
-    final tid = traceId.address != 0 ? traceId.toDartString() : '';
-    final lvl = DwLogLevel.fromValue(level);
-    _logCallbackDart!(lvl, msg, tid, timestampUnixMs);
+  /// networkType: 0=无网络, 1=WiFi, 2=移动数据
+  /// 无网络时暂停所有下载与做种流量；有网络时恢复并唤醒调度。
+  static void setNetworkType(int networkType) {
+    if (_dwSetConfig == null) return;
+    _callJson(_dwSetConfig!, jsonEncode({'network_type': networkType}));
   }
 
   // ========== 任务接口 ==========
 
-  /// 添加下载任务
+  /// 包装操作类响应为兼容记录（count 恒 0，仅为保持既有调用方签名）
+  static OperationResult _toResult(
+    ({int code, String message, Map<String, dynamic>? data}) resp,
+    TaskKey? key,
+  ) => (
+    count: 0,
+    code: DwReason.fromValue(resp.code),
+    message: resp.message,
+    key: key,
+  );
+
+  /// 添加 HTTP 下载任务
   ///
-  /// [clientId] 客户端标识（必填）
-  /// [url] 下载地址（同时作为 HTTP 任务识别键）
-  /// [outputPath] 保存目录（不含文件名）
+  /// [url] 下载地址（同时作为 HTTP 任务识别键 natural_key）；[outputPath] 保存目录。
   ///
   /// 文件名不接受上层指定：库内以磁盘为唯一真相源判重定名，结果经进度回调回报。
-  ///
-  /// 返回 (返回码, 错误码, 错误消息, 回填的 TaskKey)
-  static ({int count, DwReason code, String message, TaskKey? key}) addTask({
-    required String clientId,
+  static OperationResult addTask({
     required String url,
     required String outputPath,
-  }) => _submitHttp(clientId: clientId, url: url, savePath: outputPath);
-
-  /// 恢复任务（HTTP / BT 共用）
-  ///
-  /// [protocol] 协议类型。
-  /// [clientId] 客户端标识（必填）。
-  /// [key] 任务唯一键。
-  /// 续传语义已下沉到库内：仅需 TaskKey，库内按 key 回读全字段还原引擎参数
-  /// 与 resume_data，无需再由上层重建参数结构。
-  static ({int count, DwReason code, String message, TaskKey? key}) resumeTask({
-    required int protocol,
-    required String clientId,
-    required TaskKey key,
   }) {
-    final resultPtr = calloc<DwSubmitResult>();
-    final nativeKey = _allocTaskKey(key);
-    final nativeClientId = clientId.toNativeUtf8();
-    try {
-      final rc = _dwResumeTask!(
-        protocol,
-        nativeClientId,
-        nativeKey,
-        nullptr,
-        0,
-        resultPtr,
-      );
-      return (
-        count: rc,
-        code: DwReason.fromValue(resultPtr.ref.code),
-        message: resultPtr.ref.message.address != 0
-            ? resultPtr.ref.message.toDartString()
-            : '',
-        key: key,
-      );
-    } finally {
-      _dwSubmitResultRelease!(resultPtr);
-      calloc.free(nativeClientId);
-      _freeTaskKey(nativeKey);
-      calloc.free(resultPtr);
-    }
+    final key = TaskKey.http(url);
+    final resp = _callAction(_dwAddTask, {
+      ..._identity(key),
+      'save_path': outputPath,
+      'url': url,
+    });
+    return _toResult(resp, key);
   }
 
-  /// HTTP add 实现（续传改由 [resumeTask] 按 key 处理）
-  static ({int count, DwReason code, String message, TaskKey? key})
-  _submitHttp({
-    required String clientId,
-    required String url,
+  /// 添加 BT 任务（磁力链接或 .torrent 文件）
+  ///
+  /// [infoHash] 任务识别键（磁力任务须先经 [parseMagnet] 解析得出，必填）。
+  /// [magnetLink] / [torrentFile] 由库内保存用于断点续传兜底。
+  /// [fileIndexes] 文件选择：空列表表示下载全部，非空表示指定文件。
+  /// tracker 已下沉为 session 级配置（见 [setConfig]），本接口不再接收。
+  static OperationResult addTorrentTask({
+    required String infoHash,
+    String? magnetLink,
+    String? torrentFile,
     required String savePath,
+    List<int>? fileIndexes,
   }) {
-    final params = calloc<DwTaskParams>();
-    params.ref.clientId = clientId.toNativeUtf8();
-    params.ref.savePath = savePath.toNativeUtf8();
-    params.ref.url = url.toNativeUtf8();
-
-    final nativeClientId = clientId.toNativeUtf8();
-    final resultPtr = calloc<DwSubmitResult>();
-    try {
-      final rc = _dwAddTask!(
-        _kProtocolHttp,
-        nativeClientId,
-        params,
-        resultPtr,
-        0,
-      );
+    if (infoHash.isEmpty) {
       return (
-        count: rc,
-        code: DwReason.fromValue(resultPtr.ref.code),
-        message: resultPtr.ref.message.address != 0
-            ? resultPtr.ref.message.toDartString()
-            : '',
+        count: 0,
+        code: DwReason.invalidInput,
+        message: 'info_hash 为空（磁力任务须先解析）',
         key: null,
       );
-    } finally {
-      _dwSubmitResultRelease!(resultPtr);
-      calloc.free(nativeClientId);
-      calloc.free(params.ref.clientId);
-      calloc.free(params.ref.savePath);
-      calloc.free(params.ref.url);
-      calloc.free(params);
-      calloc.free(resultPtr);
     }
+    final key = TaskKey.bt(infoHash);
+    final params = <String, dynamic>{
+      ..._identity(key),
+      'save_path': savePath,
+      'info_hash': infoHash,
+    };
+    if (magnetLink != null) params['magnet_link'] = magnetLink;
+    if (torrentFile != null) params['torrent_file'] = torrentFile;
+    if (fileIndexes != null && fileIndexes.isNotEmpty) {
+      params['file_indexes'] = fileIndexes;
+    }
+    final resp = _callAction(_dwAddTask, params);
+    return _toResult(resp, key);
   }
 
   /// 暂停任务
   ///
-  /// [protocol] 协议类型。
-  /// [clientId] 客户端标识（必填）。
-  /// [key] 任务唯一键（keyType + naturalKey）。
-  /// 返回 (返回码, 错误码, 错误消息, 回显 TaskKey)
-  static ({int count, DwReason code, String message, TaskKey? key}) pauseTask({
-    required int protocol,
-    required String clientId,
-    required TaskKey key,
-  }) {
-    final resultPtr = calloc<DwSubmitResult>();
-    final nativeKey = _allocTaskKey(key);
-    final nativeClientId = clientId.toNativeUtf8();
-    try {
-      final rc = _dwPauseTask!(protocol, nativeClientId, nativeKey, resultPtr);
-      return (
-        count: rc,
-        code: DwReason.fromValue(resultPtr.ref.code),
-        message: resultPtr.ref.message.address != 0
-            ? resultPtr.ref.message.toDartString()
-            : '',
-        key: key,
-      );
-    } finally {
-      _dwSubmitResultRelease!(resultPtr);
-      calloc.free(nativeClientId);
-      _freeTaskKey(nativeKey);
-      calloc.free(resultPtr);
-    }
-  }
+  /// [key] 任务唯一键；协议由 `key.keyType` 决定（与 dw_protocol_t 同值）。
+  static OperationResult pauseTask(TaskKey key) =>
+      _toResult(_callAction(_dwPauseTask, _identity(key)), key);
+
+  /// 恢复任务（HTTP / BT 共用）
+  ///
+  /// 续传语义已下沉到库内：仅需 [key]，库内按 key 回读全字段还原引擎参数
+  /// 与 resume_data，无需再由上层重建参数结构。
+  static OperationResult resumeTask(TaskKey key) =>
+      _toResult(_callAction(_dwResumeTask, _identity(key)), key);
 
   /// 删除任务
   ///
-  /// [protocol] 协议类型。
-  /// [clientId] 客户端标识（必填）。
-  /// [key] 任务唯一键（keyType + naturalKey）。
+  /// [key] 任务唯一键；协议由 `key.keyType` 决定。
   /// [deleteFiles] true=同步删除落盘文件（库内待引擎释放资源后异步执行一次）。
-  static ({int count, DwReason code, String message, TaskKey? key}) deleteTask({
-    required int protocol,
-    required String clientId,
-    required TaskKey key,
-    bool deleteFiles = false,
-  }) {
-    final resultPtr = calloc<DwSubmitResult>();
-    final nativeKey = _allocTaskKey(key);
-    final nativeClientId = clientId.toNativeUtf8();
-    try {
-      final rc = _dwDeleteTask!(
-        protocol,
-        nativeClientId,
-        nativeKey,
-        deleteFiles ? 1 : 0,
-        resultPtr,
-      );
-      return (
-        count: rc,
-        code: DwReason.fromValue(resultPtr.ref.code),
-        message: resultPtr.ref.message.address != 0
-            ? resultPtr.ref.message.toDartString()
-            : '',
-        key: key,
-      );
-    } finally {
-      _dwSubmitResultRelease!(resultPtr);
-      calloc.free(nativeClientId);
-      _freeTaskKey(nativeKey);
-      calloc.free(resultPtr);
-    }
+  static OperationResult deleteTask(TaskKey key, {bool deleteFiles = false}) {
+    final params = _identity(key);
+    if (deleteFiles) params['delete_files'] = true;
+    return _toResult(_callAction(_dwDeleteTask, params), key);
   }
 
   // ========== 启动恢复 / 队列接口 ==========
 
-  /// 获取全部任务快照（启动时一次性还原列表）
+  /// 获取全部任务记录（启动时一次性还原列表）
   ///
-  /// 返回包含 HTTP 与 BT 两种协议的任务，由调用方按 [DwTaskSnapshotData.protocol]
-  /// 分发构造具体任务实例。native 数组在本方法内完成拷贝并释放。
-  static List<DwTaskSnapshotData> listTasks() {
-    final outTasks = calloc<Pointer<DwTaskSnapshot>>();
-    final outCount = calloc<Int32>();
-
-    final result = <DwTaskSnapshotData>[];
-    try {
-      final rc = _dwListTasks!(outTasks, outCount);
-      final arr = outTasks.value;
-      if (rc == 0 && arr.address != 0) {
-        final count = outCount.value;
-        for (int i = 0; i < count; i++) {
-          final s = arr[i];
-          final key = TaskKey(
-            keyType: s.key.keyType,
-            naturalKey: s.key.naturalKey.address != 0
-                ? s.key.naturalKey.toDartString()
-                : '',
-          );
-          result.add(
-            DwTaskSnapshotData(
-              key: key,
-              url: s.url.address != 0 ? s.url.toDartString() : '',
-              infoHash: s.infoHash.address != 0
-                  ? s.infoHash.toDartString()
-                  : '',
-              protocol: s.protocol,
-              name: s.name.address != 0 ? s.name.toDartString() : '',
-              savePath: s.savePath.address != 0
-                  ? s.savePath.toDartString()
-                  : '',
-              filename: null, // 原生结构体无此字段
-              contentRoot: s.contentRoot.address != 0
-                  ? s.contentRoot.toDartString()
-                  : '',
-              status: TaskStatus.fromValue(s.status),
-              progress: s.progress,
-              totalSize: s.totalSize,
-              totalDone: s.totalDone,
-              priority: s.priority,
-              createdAtMs: s.createdAt,
-              source: s.source,
-            ),
-          );
-        }
-        _dwTaskListFree!(arr, count);
-      }
-    } finally {
-      calloc.free(outTasks);
-      calloc.free(outCount);
-    }
-    return result;
+  /// 对应 dw_list_tasks：返回该 clientId 的 FileRecord 列表（含 HTTP / BT /
+  /// 本地文件条目），由调用方按 [DwFileRecordData.taskProtocol] 分发构造
+  /// 具体任务实例。数据来自库内 SQLite，无需引擎运行。
+  static List<DwFileRecordData> listTasks() {
+    if (_dwListTasks == null) return const [];
+    final resp = _callJson(_dwListTasks!, jsonEncode({'client_id': _clientId}));
+    final data = resp?['data'] as Map<String, dynamic>?;
+    final tasks = data?['tasks'] as List? ?? const [];
+    return tasks
+        .map((t) => DwFileRecordData.fromJson(t as Map<String, dynamic>))
+        .toList();
   }
 
-  /// 设置任务队列优先级（越大越优先）
+  /// 设置任务的优先下载文件
   ///
-  /// [key] 任务唯一键。
+  /// [key] 任务唯一键；[priorityFileIndexes] 优先下载的文件索引（空=取消优先）。
   /// 返回 0 表示成功。
-  static int setTaskPriority(TaskKey key, int priority) {
-    final nativeKey = _allocTaskKey(key);
-    try {
-      return _dwSetTaskPriority!(nativeKey, priority);
-    } finally {
-      _freeTaskKey(nativeKey);
-    }
+  static int setTaskPriority(TaskKey key, List<int> priorityFileIndexes) =>
+      _callAction(_dwSetTaskPriority, {
+        ..._identity(key),
+        'priority_file_indexes': priorityFileIndexes,
+      }).code;
+
+  // ========== BT 工具 ==========
+
+  /// 磁力链接解析（仅解析，不创建任务）
+  ///
+  /// 返回 info_hash；解析失败返回 null。
+  static String? parseMagnet(String magnet) {
+    if (_dwParseMagnet == null) return null;
+    final resp = _callJson(
+      _dwParseMagnet!,
+      jsonEncode({'magnet_link': magnet}),
+    );
+    if (resp?['code'] != 0) return null;
+    return (resp!['data'] as Map<String, dynamic>?)?['info_hash'] as String?;
   }
 
-  // ========== BT / Torrent 接口 ==========
-
-  /// 添加 BT 任务（磁力链接或 .torrent 文件）
-  static ({int count, DwReason code, String message, TaskKey? key})
-  addTorrentTask({
-    required String clientId,
-    String? infoHash,
-    String? magnetLink,
-    String? torrentFile,
-    required String savePath,
-    List<String>? trackers,
-    List<int>? fileIndexes,
-  }) => _submitTorrent(
-    clientId: clientId,
-    infoHash: infoHash,
-    magnetLink: magnetLink,
-    torrentFile: torrentFile,
-    savePath: savePath,
-    trackers: trackers,
-    fileIndexes: fileIndexes,
-  );
-
-  /// BT add 实现（续传改由 [resumeTask] 按 key 处理，无需重建参数）
-  static ({int count, DwReason code, String message, TaskKey? key})
-  _submitTorrent({
-    required String clientId,
-    String? infoHash,
-    String? magnetLink,
-    String? torrentFile,
-    required String savePath,
-    List<String>? trackers,
-    List<int>? fileIndexes,
-  }) {
-    final params = calloc<DwTaskParams>();
-    final idStr = infoHash ?? '';
-    params.ref.clientId = clientId.toNativeUtf8();
-    params.ref.infoHash = idStr.toNativeUtf8();
-    params.ref.savePath = savePath.toNativeUtf8();
-    params.ref.magnetLink = magnetLink != null
-        ? magnetLink.toNativeUtf8()
-        : nullptr;
-    params.ref.torrentFile = torrentFile != null
-        ? torrentFile.toNativeUtf8()
-        : nullptr;
-
-    // trackers 数组
-    Pointer<Pointer<Utf8>> trackersPtr = nullptr;
-    final trackerCount = trackers?.length ?? 0;
-    if (trackerCount > 0) {
-      trackersPtr = calloc<Pointer<Utf8>>(trackerCount);
-      for (int i = 0; i < trackerCount; i++) {
-        trackersPtr[i] = trackers![i].toNativeUtf8();
-      }
-    }
-    params.ref.trackers = trackersPtr;
-    params.ref.trackerCount = trackerCount;
-
-    // 文件选择：空列表表示下载全部，非空表示指定文件
-    Pointer<Int32> fileIndexesPtr = nullptr;
-    final fileIndexCount = fileIndexes?.length ?? 0;
-    if (fileIndexCount > 0) {
-      fileIndexesPtr = calloc<Int32>(fileIndexCount);
-      for (int i = 0; i < fileIndexCount; i++) {
-        fileIndexesPtr[i] = fileIndexes![i];
-      }
-    }
-    params.ref.fileIndexes = fileIndexesPtr;
-    params.ref.fileIndexSize = fileIndexCount;
-    params.ref.resumeData = nullptr;
-    params.ref.resumeDataSize = 0;
-
-    // urlSeeds 未使用
-    params.ref.urlSeeds = nullptr;
-    params.ref.urlSeedCount = 0;
-
-    final nativeClientId = clientId.toNativeUtf8();
-    final resultPtr = calloc<DwSubmitResult>();
-    try {
-      final rc = _dwAddTask!(
-        _kProtocolTorrent,
-        nativeClientId,
-        params,
-        resultPtr,
-        0,
-      );
-      return (
-        count: rc,
-        code: DwReason.fromValue(resultPtr.ref.code),
-        message: resultPtr.ref.message.address != 0
-            ? resultPtr.ref.message.toDartString()
-            : '',
-        key: null,
-      );
-    } finally {
-      _dwSubmitResultRelease!(resultPtr);
-      calloc.free(nativeClientId);
-      calloc.free(params.ref.clientId);
-      calloc.free(params.ref.infoHash);
-      calloc.free(params.ref.savePath);
-      if (params.ref.magnetLink.address != 0) {
-        calloc.free(params.ref.magnetLink);
-      }
-      if (params.ref.torrentFile.address != 0) {
-        calloc.free(params.ref.torrentFile);
-      }
-      if (trackersPtr.address != 0) {
-        for (int i = 0; i < trackerCount; i++) {
-          calloc.free(trackersPtr[i]);
-        }
-        calloc.free(trackersPtr);
-      }
-      if (fileIndexesPtr.address != 0) {
-        calloc.free(fileIndexesPtr);
-      }
-      calloc.free(params);
-      calloc.free(resultPtr);
-    }
+  /// .torrent 文件解析（仅解析，不创建任务）
+  ///
+  /// 返回 info_hash 与文件清单（FileInfo JSON 列表）；解析失败返回 null。
+  static ({String infoHash, List<DwFileInfoData> files})? parseTorrentFile(
+    String path,
+  ) {
+    if (_dwParseTorrentFile == null) return null;
+    final resp = _callJson(
+      _dwParseTorrentFile!,
+      jsonEncode({'torrent_file': path}),
+    );
+    if (resp?['code'] != 0) return null;
+    final data = resp!['data'] as Map<String, dynamic>? ?? const {};
+    final infoHash = data['info_hash'] as String? ?? '';
+    if (infoHash.isEmpty) return null;
+    final files = (data['files'] as List? ?? const [])
+        .map((f) => DwFileInfoData.fromJson(f as Map<String, dynamic>))
+        .toList();
+    return (infoHash: infoHash, files: files);
   }
-
-  /// 磁力链接 → info_hash（仅解析，不创建任务）
-  static String? magnetToInfoHash(String magnet) =>
-      _callStringReturn(_dwMagnetToInfoHash!, magnet);
-
-  /// .torrent 文件 → info_hash（仅解析）
-  static String? torrentFileToInfoHash(String path) =>
-      _callStringReturn(_dwTorrentFileToInfoHash!, path);
 
   /// 任务 key → 磁力链接（任务需已存在于 session；库内按 key 回读 info_hash）
   static String? infoHashToMagnet(TaskKey key) {
-    final nativeKey = _allocTaskKey(key);
-    try {
-      final r = _dwInfoHashToMagnet!(nativeKey);
-      if (r.address == 0) return null;
-      final s = r.toDartString();
-      _dwFree!(r.cast());
-      return s;
-    } finally {
-      _freeTaskKey(nativeKey);
-    }
+    if (_dwInfoHashToMagnet == null) return null;
+    final resp = _callJson(_dwInfoHashToMagnet!, jsonEncode(_identity(key)));
+    if (resp?['code'] != 0) return null;
+    return (resp!['data'] as Map<String, dynamic>?)?['magnet_link'] as String?;
   }
 
-  /// 调用返回堆分配 char* 的 dw_* 函数并转 Dart String（自动 dw_free）
-  static String? _callStringReturn(
-    Pointer<Utf8> Function(Pointer<Utf8>) fn,
-    String arg,
-  ) {
-    final p = arg.toNativeUtf8();
-    try {
-      final r = fn(p);
-      if (r.address == 0) return null;
-      final s = r.toDartString();
-      _dwFree!(r.cast());
-      return s;
-    } finally {
-      calloc.free(p);
-    }
-  }
-
-  /// 暂停 BT 任务（keyType = BT，naturalKey = info_hash）
-  static ({int count, DwReason code, String message, TaskKey? key})
-  pauseTorrentTask({required String clientId, required String infoHash}) =>
-      pauseTask(
-        protocol: _kProtocolTorrent,
-        clientId: clientId,
-        key: TaskKey.bt(infoHash),
-      );
-
-  /// 删除 BT 任务（keyType = BT，naturalKey = info_hash）
-  static ({int count, DwReason code, String message, TaskKey? key})
-  deleteTorrentTask({
-    required String clientId,
-    required String infoHash,
-    bool deleteFiles = false,
-  }) => deleteTask(
-    protocol: _kProtocolTorrent,
-    clientId: clientId,
-    key: TaskKey.bt(infoHash),
-    deleteFiles: deleteFiles,
-  );
-
-  /// 恢复 BT 任务（keyType = BT，naturalKey = info_hash）
-  ///
-  /// 续传由库内按 key 回读全字段还原，无需再传 magnetLink / savePath。
-  static ({int count, DwReason code, String message, TaskKey? key})
-  resumeTorrentTask({required String clientId, required String infoHash}) =>
-      resumeTask(
-        protocol: _kProtocolTorrent,
-        clientId: clientId,
-        key: TaskKey.bt(infoHash),
-      );
-
-  /// 获取已存在任务的文件列表（元数据就绪后可用）
-  ///
-  /// [key] 任务唯一键。
-  static List<DwFileInfoData> getFileList(TaskKey key) {
-    final outFiles = calloc<Pointer<DwFileInfo>>();
-    final outCount = calloc<Int32>();
-    final files = <DwFileInfoData>[];
-    final nativeKey = _allocTaskKey(key);
-    try {
-      final rc = _dwGetFileList!(nativeKey, outFiles, outCount);
-      if (rc == 0) {
-        _readFileList(outFiles.value, outCount.value, files);
-      }
-    } finally {
-      _freeTaskKey(nativeKey);
-      calloc.free(outFiles);
-      calloc.free(outCount);
-    }
-    return files;
-  }
-
-  /// 读取并深拷贝文件列表，随后 dw_file_list_free 释放 native 数组
-  static void _readFileList(
-    Pointer<DwFileInfo> arr,
-    int count,
-    List<DwFileInfoData> out,
-  ) {
-    if (arr.address == 0 || count <= 0) return;
-    for (int i = 0; i < count; i++) {
-      final f = arr[i];
-      out.add(
-        DwFileInfoData(
-          index: f.index,
-          name: f.name.address != 0 ? f.name.toDartString() : '',
-          size: f.size,
-          ext: f.ext.address != 0 ? f.ext.toDartString() : '',
-          status: f.status,
-          offset: f.offset,
-          downloadedBytes: f.downloadedBytes,
-          playPositionMs: f.playPositionMs,
-        ),
-      );
-    }
-    _dwFileListFree!(arr, count);
-  }
-
-  // ========== 任务文件持久化 ==========
-
-  /// 从数据库加载任务的文件信息（无需引擎运行）
-  ///
-  /// [key] 任务唯一键。
-  /// 返回文件信息列表；数据库无记录时返回空列表。
-  static List<DwFileInfoData> loadTaskFiles(TaskKey key) {
-    final outFiles = calloc<Pointer<DwFileInfo>>();
-    final outCount = calloc<Int32>();
-    final files = <DwFileInfoData>[];
-    final nativeKey = _allocTaskKey(key);
-    try {
-      final rc = _dwLoadTaskFiles!(nativeKey, outFiles, outCount);
-      if (rc == 0) {
-        _readFileList(outFiles.value, outCount.value, files);
-      }
-    } finally {
-      _freeTaskKey(nativeKey);
-      calloc.free(outFiles);
-      calloc.free(outCount);
-    }
-    return files;
-  }
-
-  // ========== 边下边播 ==========
+  // ========== 边下边播（无当前调用方，按 JSON ABI 预留） ==========
 
   /// 获取文件内已下载字节区间（已合并连续段）
   ///
   /// [key] 任务唯一键；[fileIndex] 任务内文件索引（HTTP 恒 0）。
-  /// 供代理判断目标偏移是否就绪。native 数组在本方法内拷贝并释放。
   static List<DwByteRangeData> getFileRanges(TaskKey key, int fileIndex) {
-    final outRanges = calloc<Pointer<DwByteRange>>();
-    final outCount = calloc<Int32>();
-    final ranges = <DwByteRangeData>[];
-    final nativeKey = _allocTaskKey(key);
-    try {
-      final rc = _dwGetFileRanges!(nativeKey, fileIndex, outRanges, outCount);
-      if (rc == 0) {
-        _readByteRanges(outRanges.value, outCount.value, ranges);
-      }
-    } finally {
-      _freeTaskKey(nativeKey);
-      calloc.free(outRanges);
-      calloc.free(outCount);
-    }
-    return ranges;
+    if (_dwGetFileRanges == null) return const [];
+    final resp = _callJson(
+      _dwGetFileRanges!,
+      jsonEncode({..._identity(key), 'file_index': fileIndex}),
+    );
+    if (resp?['code'] != 0) return const [];
+    final ranges =
+        (resp!['data'] as Map<String, dynamic>?)?['ranges'] as List? ??
+        const [];
+    return ranges.map((r) {
+      final pair = r as List;
+      return DwByteRangeData(
+        start: (pair[0] as num).toInt(),
+        end: (pair[1] as num).toInt(),
+      );
+    }).toList();
   }
 
-  /// 读取并深拷贝区间数组，随后 dw_byte_range_free 释放 native 数组
-  static void _readByteRanges(
-    Pointer<DwByteRange> arr,
-    int count,
-    List<DwByteRangeData> out,
-  ) {
-    if (arr.address == 0 || count <= 0) return;
-    for (int i = 0; i < count; i++) {
-      final r = arr[i];
-      out.add(DwByteRangeData(start: r.start, end: r.end));
-    }
-    _dwByteRangeFree!(arr, count);
-  }
-
-  /// 设置正在播放的文件与起播偏移（触发 piece 提优）
+  /// 查询任务指定文件的物理路径与总大小（边下边播代理用）
   ///
-  /// [key] 任务唯一键；[fileIndex] 文件索引，<0 表示停止提优；
-  /// [byteOffset] 文件内起播字节偏移。HTTP 为 no-op。
-  static ({int count, DwReason code, String message, TaskKey? key})
-  setPlayingFile(TaskKey key, int fileIndex, int byteOffset) {
-    final resultPtr = calloc<DwSubmitResult>();
-    final nativeKey = _allocTaskKey(key);
-    try {
-      final rc = _dwSetPlayingFile!(
-        nativeKey,
-        fileIndex,
-        byteOffset,
-        resultPtr,
-      );
-      return (
-        count: rc,
-        code: DwReason.fromValue(resultPtr.ref.code),
-        message: resultPtr.ref.message.address != 0
-            ? resultPtr.ref.message.toDartString()
-            : '',
-        key: key,
-      );
-    } finally {
-      _dwSubmitResultRelease!(resultPtr);
-      _freeTaskKey(nativeKey);
-      calloc.free(resultPtr);
-    }
+  /// HTTP 按任务记录推导（离线亦可返回）；BT 经引擎实时查询。
+  static ({String path, int size})? getTaskFileInfo(
+    TaskKey key,
+    int fileIndex,
+  ) {
+    if (_dwGetTaskFileInfo == null) return null;
+    final resp = _callJson(
+      _dwGetTaskFileInfo!,
+      jsonEncode({..._identity(key), 'file_index': fileIndex}),
+    );
+    if (resp?['code'] != 0) return null;
+    final data = resp!['data'] as Map<String, dynamic>?;
+    if (data == null) return null;
+    return (
+      path: data['path'] as String? ?? '',
+      size: (data['size'] as num?)?.toInt() ?? -1,
+    );
   }
 
   /// 保存播放进度（毫秒）到数据库
   ///
   /// [key] 任务唯一键；[fileIndex] 文件索引；[positionMs] 播放位置（毫秒）。
-  static ({int count, DwReason code, String message, TaskKey? key})
-  setPlayPosition(TaskKey key, int fileIndex, int positionMs) {
-    final resultPtr = calloc<DwSubmitResult>();
-    final nativeKey = _allocTaskKey(key);
-    try {
-      final rc = _dwSetPlayPosition!(
-        nativeKey,
-        fileIndex,
-        positionMs,
-        resultPtr,
-      );
-      return (
-        count: rc,
-        code: DwReason.fromValue(resultPtr.ref.code),
-        message: resultPtr.ref.message.address != 0
-            ? resultPtr.ref.message.toDartString()
-            : '',
-        key: key,
-      );
-    } finally {
-      _dwSubmitResultRelease!(resultPtr);
-      _freeTaskKey(nativeKey);
-      calloc.free(resultPtr);
-    }
-  }
+  /// 与下载协议无关，wrapper 只存不解释播放语义。
+  static int setPlayPosition(TaskKey key, int fileIndex, int positionMs) =>
+      _callAction(_dwSetPlayPosition, {
+        ..._identity(key),
+        'file_index': fileIndex,
+        'position_ms': positionMs,
+      }).code;
 
   /// 读取播放进度（毫秒），无记录返回 0
-  ///
-  /// [key] 任务唯一键；[fileIndex] 文件索引。
   static int getPlayPosition(TaskKey key, int fileIndex) {
-    final outPos = calloc<Int64>();
-    final nativeKey = _allocTaskKey(key);
-    try {
-      final rc = _dwGetPlayPosition!(nativeKey, fileIndex, outPos);
-      if (rc != 0) return 0;
-      return outPos.value;
-    } finally {
-      _freeTaskKey(nativeKey);
-      calloc.free(outPos);
-    }
+    if (_dwGetPlayPosition == null) return 0;
+    final resp = _callJson(
+      _dwGetPlayPosition!,
+      jsonEncode({..._identity(key), 'file_index': fileIndex}),
+    );
+    if (resp?['code'] != 0) return 0;
+    return ((resp!['data'] as Map<String, dynamic>?)?['position_ms'] as num?)
+            ?.toInt() ??
+        0;
   }
 
   // ========== 本地文件浏览与管理 ==========
 
-  /// 增量扫描本地文件任务
+  /// 扫描本地文件：校验既有记录存在性 + 增量发现新文件/目录。
   ///
-  /// 扫描目录，将非下载任务占用且尚未登记的条目注册为本地文件任务。
-  /// 已有任务不做任何处理（增量添加，不删除旧记录）。
-  /// 仅返回本次新增的任务快照。
-  /// [savePath] 下载目录路径。
-  static List<DwTaskSnapshotData> scanLocalTasks(String savePath) {
-    final savePathPtr = savePath.toNativeUtf8();
-    final outTasks = calloc<Pointer<DwTaskSnapshot>>();
-    final outCount = calloc<Int32>();
-    final result = <DwTaskSnapshotData>[];
-    try {
-      final rc = _dwScanLocalTasks!(savePathPtr, outTasks, outCount);
-      if (rc == 0) {
-        final arr = outTasks.value;
-        final count = outCount.value;
-        if (arr.address != 0 && count > 0) {
-          for (int i = 0; i < count; i++) {
-            final s = arr[i];
-            final key = TaskKey(
-              keyType: s.key.keyType,
-              naturalKey: s.key.naturalKey.address != 0
-                  ? s.key.naturalKey.toDartString()
-                  : '',
-            );
-            result.add(
-              DwTaskSnapshotData(
-                key: key,
-                url: s.url.address != 0 ? s.url.toDartString() : '',
-                infoHash: s.infoHash.address != 0
-                    ? s.infoHash.toDartString()
-                    : '',
-                protocol: s.protocol,
-                name: s.name.address != 0 ? s.name.toDartString() : '',
-                savePath: s.savePath.address != 0
-                    ? s.savePath.toDartString()
-                    : '',
-                filename: null, // 原生结构体无此字段
-                contentRoot: s.contentRoot.address != 0
-                    ? s.contentRoot.toDartString()
-                    : '',
-                status: TaskStatus.fromValue(s.status),
-                progress: s.progress,
-                totalSize: s.totalSize,
-                totalDone: s.totalDone,
-                priority: s.priority,
-                createdAtMs: s.createdAt,
-                source: s.source,
-              ),
-            );
-          }
-          _dwTaskListFree!(arr, count);
-        }
-      }
-    } finally {
-      calloc.free(savePathPtr);
-      calloc.free(outTasks);
-      calloc.free(outCount);
-    }
-    return result;
-  }
-
-  /// 校验本地文件任务的存在性
-  ///
-  /// 遍历 save_path 下所有 source=1 且未失效的任务，检查物理文件是否仍存在。
-  /// 不存在的任务状态迁移为 INVALIDATED。
-  /// 返回本次新标记为失效的任务数量。
-  static int validateLocalTasks(String savePath) {
-    final savePathPtr = savePath.toNativeUtf8();
-    final outCount = calloc<Int32>();
-    try {
-      final rc = _dwValidateLocalTasks!(savePathPtr, outCount);
-      return rc == 0 ? outCount.value : 0;
-    } finally {
-      calloc.free(savePathPtr);
-      calloc.free(outCount);
-    }
-  }
-
-  /// 全量清理指定 save_path 下的非下载任务（source IN (1,2)）
-  ///
-  /// 删除物理文件 + DB 记录，不涉及 engine 层。
-  /// [savePath] 下载目录路径。
-  static int clearLocalTasks(String savePath) {
-    final savePathPtr = savePath.toNativeUtf8();
-    try {
-      return _dwClearLocalTasks!(savePathPtr);
-    } finally {
-      calloc.free(savePathPtr);
-    }
-  }
-
-  /// 删除本地文件任务（source=1）
-  ///
-  /// 仅 DB + 磁盘清理，不涉及 engine 层。
-  /// [key] 任务唯一键（keyType = LOCAL，naturalKey = content_root）。
-  static int deleteLocalEntry(TaskKey key) {
-    final nativeKey = _allocTaskKey(key);
-    try {
-      return _dwDeleteLocalEntry!(nativeKey);
-    } finally {
-      _freeTaskKey(nativeKey);
-    }
+  /// 1. 校验既有本地文件条目：物理文件不存在则删除记录，经进度回调通知 App。
+  /// 2. 扫描 [catalogPaths] 目录集合，将未登记的条目注册为本地文件条目。
+  /// 返回本次新增的记录数量。
+  static int scanLocalFile(List<String> catalogPaths) {
+    if (_dwScanLocalFile == null || catalogPaths.isEmpty) return 0;
+    final resp = _callJson(
+      _dwScanLocalFile!,
+      jsonEncode({'client_id': _clientId, 'catalog_paths': catalogPaths}),
+    );
+    if (resp?['code'] != 0) return 0;
+    return ((resp!['data'] as Map<String, dynamic>?)?['affected_count'] as num?)
+            ?.toInt() ??
+        0;
   }
 }
