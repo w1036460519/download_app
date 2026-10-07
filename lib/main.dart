@@ -1,7 +1,7 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:download_app/download_manager_page.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     as flutter_localizations;
-import 'package:download_app/download_manager_page.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'components/common/colors.dart';
 import 'download_manager.dart';
@@ -29,24 +29,8 @@ class _MyAppState extends State<MyApp> {
 
   // ============================================================
   // Material 3 主题配置
-  // 原则：仅通过覆盖色槽（color role）把 Apple HIG 语义色贯通全局，
-  // 不逐组件配置主题；所有引用这些色槽的组件自动适配。
-  // M3 默认会按 HCT 色调表重定调种子色（亮色 primary 锁 tone 40 等），
-  // 派生结果偏灰暗且不等于给定值，故对有 HIG 对应值的语义色显式覆盖：
-  // 1. primary / error：直接取 HIG System Colors 规定值。
-  // 2. secondaryContainer：M3 默认派生 #DFE0FF（几乎无彩度）导致导航选中态
-  //    发灰。该色槽同时驱动 NavigationDrawer / NavigationBar / NavigationRail
-  //    的选中指示器与 FilterChip / SegmentedButton 等选中态。
-  // surface / outline / on* 等结构色继续由 M3 派生——HIG 无对应角色，
-  // 且 M3 会据此保证对比度。
-  // 色值来源：https://developer.apple.com/design/human-interface-guidelines/color
+  // 仅传递 brightness，颜色由组件层 AppleColors 直接控制
   // ============================================================
-
-  /// 错误色：HIG systemRed（亮色模式）
-  static const Color _errorLight = Color(0xFFFF383C);
-
-  /// 错误色：HIG systemRed（暗色模式）
-  static const Color _errorDark = Color(0xFFFF4245);
 
   @override
   void initState() {
@@ -94,30 +78,18 @@ class _MyAppState extends State<MyApp> {
   }
 
   /// 构建指定亮度的 Material 3 主题
+  /// 设置全局主色，颜色由 AppleColors.highlight 提供
   ThemeData _buildTheme(Brightness brightness) {
-    final isDark = brightness == Brightness.dark;
-    final accent = isDark ? AppleColors.accentDark : AppleColors.accentLight;
-    final bgColor = AppleColors.background(brightness);
     return ThemeData(
       useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: AppleColors.accentLight,
-        brightness: brightness,
-        dynamicSchemeVariant: DynamicSchemeVariant.vibrant,
-        primary: accent,
-        onPrimary: Colors.white,
-        secondaryContainer: accent,
-        onSecondaryContainer: Colors.white,
-        error: isDark ? _errorDark : _errorLight,
-        onError: Colors.white,
-      ),
-      // 全局背景色
-      scaffoldBackgroundColor: bgColor,
-      // 侧栏与顶部栏使用背景色
-      navigationRailTheme: NavigationRailThemeData(backgroundColor: bgColor),
-      appBarTheme: AppBarTheme(
-        backgroundColor: bgColor,
-        foregroundColor: AppleColors.label(brightness),
+      colorScheme:
+          (brightness == Brightness.dark
+                  ? ColorScheme.dark()
+                  : ColorScheme.light())
+              .copyWith(primary: AppleColors.highlight(brightness)),
+      // 全局滚动条颜色
+      scrollbarTheme: ScrollbarThemeData(
+        thumbColor: WidgetStateProperty.all(const Color(0xFF808080)),
       ),
     );
   }

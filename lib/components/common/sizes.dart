@@ -103,47 +103,88 @@ class AppleSizes {
   // 字体大小（Typography）
   //
   // 来源：Apple HIG Typography — SF Pro 字体规范
+  // desktop 端使用 macOS 字号，mobile 端使用 iOS 字号
   // ════════════════════════════════════════════════════════════════════
 
-  /// iOS 大标题字号（34 pt）— Large Title
-  static const double iosLargeTitle = 34.0;
+  /// mobile 端大标题字号（34 pt）— Large Title
+  static const double mobileLargeTitle = 34.0;
 
-  /// macOS 大标题字号（26 pt）
-  static const double macosLargeTitle = 26.0;
+  /// desktop 端大标题字号（26 pt）
+  static const double desktopLargeTitle = 26.0;
 
-  /// iOS 标题 1 字号（28 pt）
-  static const double iosTitle1 = 28.0;
+  /// mobile 端标题 1 字号（28 pt）
+  static const double mobileTitle1 = 28.0;
 
-  /// macOS 标题 1 字号（22 pt）
-  static const double macosTitle1 = 22.0;
+  /// desktop 端标题 1 字号（22 pt）
+  static const double desktopTitle1 = 22.0;
 
-  /// iOS 标题 2 字号（22 pt）
-  static const double iosTitle2 = 22.0;
+  /// mobile 端标题 2 字号（22 pt）
+  static const double mobileTitle2 = 22.0;
 
-  /// macOS 标题 2 字号（18 pt）
-  static const double macosTitle2 = 18.0;
+  /// desktop 端标题 2 字号（18 pt）
+  static const double desktopTitle2 = 18.0;
 
-  /// iOS 标题 3 字号（20 pt）
-  static const double iosTitle3 = 20.0;
+  /// mobile 端标题 3 字号（20 pt）
+  static const double mobileTitle3 = 20.0;
 
-  /// macOS 标题 3 字号（16 pt）
-  static const double macosTitle3 = 16.0;
+  /// desktop 端标题 3 字号（16 pt）
+  static const double desktopTitle3 = 16.0;
 
-  /// iOS 正文字号（17 pt）— Body
-  static const double iosBody = 17.0;
+  /// mobile 端正文字号（17 pt）— Body
+  static const double mobileBody = 17.0;
 
-  /// macOS 正文字号（13 pt）— Body
-  static const double macosBody = 13.0;
+  /// desktop 端正文字号（13 pt）— Body
+  static const double desktopBody = 13.0;
 
-  /// iOS 说明文字字号（12 pt）— Caption
-  static const double iosCaption = 12.0;
+  /// mobile 端说明文字字号（12 pt）— Caption
+  static const double mobileCaption = 12.0;
 
-  /// macOS 说明文字字号（10 pt）— Caption
-  static const double macosCaption = 10.0;
+  /// desktop 端说明文字字号（10 pt）— Caption
+  static const double desktopCaption = 10.0;
 
-  /// iOS 最小可读字号（11 pt）
-  static const double iosMinFont = 11.0;
+  /// mobile 端最小可读字号（11 pt）
+  static const double mobileMinFont = 11.0;
 
-  /// macOS 最小可读字号（9 pt）
-  static const double macosMinFont = 9.0;
+  /// desktop 端最小可读字号（9 pt）
+  static const double desktopMinFont = 9.0;
+
+  // ════════════════════════════════════════════════════════════════════
+  // 平台自适应字体大小（Typography - Platform Adaptive）
+  //
+  // desktop 端使用 desktop 字号，mobile 端使用 mobile 字号
+  // ════════════════════════════════════════════════════════════════════
+
+  /// 根据平台获取大标题字号
+  /// [isDesktop] true 时使用 desktop 尺寸（26 pt），false 时使用 mobile 尺寸（34 pt）
+  static double largeTitle(bool isDesktop) =>
+      isDesktop ? desktopLargeTitle : mobileLargeTitle;
+
+  /// 根据平台获取标题 1 字号
+  /// [isDesktop] true 时使用 desktop 尺寸（22 pt），false 时使用 mobile 尺寸（28 pt）
+  static double title1(bool isDesktop) =>
+      isDesktop ? desktopTitle1 : mobileTitle1;
+
+  /// 根据平台获取标题 2 字号
+  /// [isDesktop] true 时使用 desktop 尺寸（18 pt），false 时使用 mobile 尺寸（22 pt）
+  static double title2(bool isDesktop) =>
+      isDesktop ? desktopTitle2 : mobileTitle2;
+
+  /// 根据平台获取标题 3 字号
+  /// [isDesktop] true 时使用 desktop 尺寸（16 pt），false 时使用 mobile 尺寸（20 pt）
+  static double title3(bool isDesktop) =>
+      isDesktop ? desktopTitle3 : mobileTitle3;
+
+  /// 根据平台获取正文字号
+  /// [isDesktop] true 时使用 desktop 尺寸（13 pt），false 时使用 mobile 尺寸（17 pt）
+  static double body(bool isDesktop) => isDesktop ? desktopBody : mobileBody;
+
+  /// 根据平台获取说明文字字号
+  /// [isDesktop] true 时使用 desktop 尺寸（10 pt），false 时使用 mobile 尺寸（12 pt）
+  static double caption(bool isDesktop) =>
+      isDesktop ? desktopCaption : mobileCaption;
+
+  /// 根据平台获取最小可读字号
+  /// [isDesktop] true 时使用 desktop 尺寸（9 pt），false 时使用 mobile 尺寸（11 pt）
+  static double minFont(bool isDesktop) =>
+      isDesktop ? desktopMinFont : mobileMinFont;
 }

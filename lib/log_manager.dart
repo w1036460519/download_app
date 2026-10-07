@@ -195,8 +195,8 @@ class LogManager {
     final timestamp = time ?? DateTime.now();
     final today = _dateString(timestamp);
 
-    // 检测跨天，异步切换日志文件
-    if (_currentLogDate != today) {
+    // 检测跨天，异步切换日志文件（需确保 _logDir 已初始化）
+    if (_currentLogDate != today && _logDir != null) {
       _switchToNewDay(today);
     }
 

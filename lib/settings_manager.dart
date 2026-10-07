@@ -111,7 +111,9 @@ class SettingsManager extends ChangeNotifier {
   static const String _keyClientId = 'client_id';
   static const String _keyDownloadRateLimit = 'download_rate_limit_kbps';
   static const String _keyUploadRateLimit = 'upload_rate_limit_kbps';
+  static const String _keySpeedLimitEnabled = 'speed_limit_enabled';
   static const String _keySeedRatioLimit = 'seed_ratio_limit';
+  static const String _keySeedingEnabled = 'seeding_enabled';
   static const String _keyNotifyOnComplete = 'notify_on_complete';
   static const String _keySortMode = 'task_sort_mode';
   static const String _keySortAscending = 'task_sort_ascending';
@@ -245,6 +247,16 @@ class SettingsManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 限速开关
+  bool _speedLimitEnabled = false;
+  bool get speedLimitEnabled => _speedLimitEnabled;
+  set speedLimitEnabled(bool value) {
+    if (_speedLimitEnabled == value) return;
+    _speedLimitEnabled = value;
+    _prefs?.setBool(_keySpeedLimitEnabled, value);
+    notifyListeners();
+  }
+
   /// 全局下载限速（KB/s）；0 = 不限速
   int _downloadRateLimitKbps = 0;
   int get downloadRateLimitKbps => _downloadRateLimitKbps;
@@ -276,6 +288,16 @@ class SettingsManager extends ChangeNotifier {
     if (_seedRatioLimit == value) return;
     _seedRatioLimit = value;
     _prefs?.setDouble(_keySeedRatioLimit, value);
+    notifyListeners();
+  }
+
+  /// 是否启用做种（分享）
+  bool _seedingEnabled = true;
+  bool get seedingEnabled => _seedingEnabled;
+  set seedingEnabled(bool value) {
+    if (_seedingEnabled == value) return;
+    _seedingEnabled = value;
+    _prefs?.setBool(_keySeedingEnabled, value);
     notifyListeners();
   }
 
@@ -329,7 +351,9 @@ class SettingsManager extends ChangeNotifier {
     );
     _downloadRateLimitKbps = _prefs?.getInt(_keyDownloadRateLimit) ?? 0;
     _uploadRateLimitKbps = _prefs?.getInt(_keyUploadRateLimit) ?? 0;
+    _speedLimitEnabled = _prefs?.getBool(_keySpeedLimitEnabled) ?? false;
     _seedRatioLimit = _prefs?.getDouble(_keySeedRatioLimit) ?? 0;
+    _seedingEnabled = _prefs?.getBool(_keySeedingEnabled) ?? true;
     _notifyOnComplete = _prefs?.getBool(_keyNotifyOnComplete) ?? true;
     _sortMode = TaskSortMode.fromString(
       _prefs?.getString(_keySortMode) ?? TaskSortMode.addedTime.name,
@@ -387,12 +411,10 @@ class SettingsManager extends ChangeNotifier {
       ? _proxyPassword
       : null;
 
-  /// UI 展示用：用户配置路径优先，无配置时返回空字符串。
-  ///
-  /// 系统默认路径由 [resolveDownloadPath] 异步解析，同步 getter 无法直接返回。
-  /// 调用方如需展示默认路径，应异步调用 [resolveDownloadPath] 并在初始化流程中刷新。
+  /// UI 展示用：用户配置路径优先，无配置时返回系统默认路径。
   String get effectiveDownloadPath {
-    return _downloadPath;
+    if (_downloadPath.isNotEmpty) return _downloadPath;
+    return _resolvedDownloadPath ?? '';
   }
 
   /// 尝试确保目录可写，失败返回 false。
@@ -414,7 +436,7 @@ class SettingsManager extends ChangeNotifier {
   ///
   /// 按以下顺序尝试候选目录，第一个通过可写性验证的目录即被返回：
   /// 1. 系统下载目录（[getDownloadsDirectory]）
-  /// 2. 应用外部私有目录（[getExternalStorageDirectory]）
+  /// 2. 应用外部私有目录（[getExternalStorageDirectory]，仅 Android）
   /// 3. 应用 Documents 目录（[getApplicationDocumentsDirectory]）
   /// 4. 应用 Support 目录（[getApplicationSupportDirectory]）
   ///
@@ -426,7 +448,9 @@ class SettingsManager extends ChangeNotifier {
 
     final candidates = <Future<String?> Function()>[
       () async => (await getDownloadsDirectory())?.path,
-      () async => (await getExternalStorageDirectory())?.path,
+      // getExternalStorageDirectory 仅支持 Android，iOS 跳过
+      if (!Platform.isIOS)
+        () async => (await getExternalStorageDirectory())?.path,
       () async => (await getApplicationDocumentsDirectory()).path,
       () async => (await getApplicationSupportDirectory()).path,
     ];
@@ -436,10 +460,11 @@ class SettingsManager extends ChangeNotifier {
         final path = await candidate();
         if (path != null && path.isNotEmpty && await _ensureWritable(path)) {
           _resolvedDownloadPath = path;
+          notifyListeners(); // 通知 UI 刷新
           return path;
         }
       } catch (e) {
-        debugPrint('[DEBUG] 下载目录候选失败: $e');
+        debugPrint('[DEBUG] 下载目录候选失败：$e');
       }
     }
 
@@ -495,4 +520,7 @@ class SettingsManager extends ChangeNotifier {
 
   /// 是否为移动平台
   bool get isMobile => Platform.isAndroid || Platform.isIOS;
+
+  /// 是否为 iOS 平台
+  bool get isIOS => Platform.isIOS;
 }
