@@ -112,11 +112,13 @@ class AdaptDropdown<T> extends StatelessWidget {
   }
 
   static AdaptPlatform _resolvePlatform(BuildContext context) {
-    final screenType = ScreenBreakpoints.typeOf(
-      MediaQuery.sizeOf(context).width,
-    );
-    return screenType == ScreenType.compact
-        ? AdaptPlatform.mobile
-        : AdaptPlatform.desktop;
+    // TODO: 移动端组件未适配，临时统一使用桌面端组件
+    // final screenType = ScreenBreakpoints.typeOf(
+    //   MediaQuery.sizeOf(context).width,
+    // );
+    // return screenType == ScreenType.compact
+    //     ? AdaptPlatform.mobile
+    //     : AdaptPlatform.desktop;
+    return AdaptPlatform.desktop;
   }
 }

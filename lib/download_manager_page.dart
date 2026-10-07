@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'components/animations.dart';
+import 'components/common/colors.dart';
 import 'components/file_selection_dialog.dart';
 import 'components/task_status_style.dart';
 import 'download_manager.dart';
@@ -140,8 +141,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   }
 
   /// 按元数据构造带徽标的图标（badge<=0 时不显示徽标）。
-  Widget _navIcon(IconData icon, int badge) {
-    final w = Icon(icon);
+  Widget _navIcon(IconData icon, int badge, {Color? color}) {
+    final w = Icon(icon, color: color);
     return badge > 0 ? Badge(label: Text('$badge'), child: w) : w;
   }
 
@@ -722,40 +723,76 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   /// 整行胶囊高亮。
   Widget _buildSidebarScaffold(BuildContext context, {required bool extended}) {
     final items = _navItems();
+    final brightness = Theme.of(context).brightness;
+    final bgColor = AppleColors.groupedBackground(brightness);
+    final labelColor = AppleColors.label(brightness);
+    final labelStyle = TextStyle(
+      color: labelColor,
+      fontWeight: FontWeight.w500,
+    );
     return Scaffold(
+      backgroundColor: bgColor,
       body: SafeArea(
         child: Row(
           children: [
             if (extended)
               NavigationDrawer(
+                backgroundColor: bgColor,
                 selectedIndex: _selectedNavIndex,
                 onDestinationSelected: _onNavSelected,
+                indicatorColor: AppleColors.highlight(brightness),
                 children: [
                   _buildSidebarHeader(context, extended: true),
-                  for (final item in items)
+                  for (int i = 0; i < items.length; i++)
                     NavigationDrawerDestination(
-                      icon: Icon(item.icon),
-                      selectedIcon: Icon(item.selectedIcon),
+                      icon: Icon(
+                        items[i].icon,
+                        color: i == _selectedNavIndex
+                            ? Colors.white
+                            : labelColor,
+                      ),
+                      selectedIcon: Icon(
+                        items[i].selectedIcon,
+                        color: Colors.white,
+                      ),
                       label: Text(
-                        item.badge > 0
-                            ? '${item.label}  ${item.badge}'
-                            : item.label,
+                        items[i].badge > 0
+                            ? '${items[i].label}  ${items[i].badge}'
+                            : items[i].label,
+                        style: labelStyle.copyWith(
+                          color: i == _selectedNavIndex
+                              ? Colors.white
+                              : labelColor,
+                        ),
                       ),
                     ),
                 ],
               )
             else
               NavigationRail(
+                backgroundColor: bgColor,
                 labelType: NavigationRailLabelType.all,
                 selectedIndex: _selectedNavIndex,
                 onDestinationSelected: _onNavSelected,
+                indicatorColor: AppleColors.highlight(brightness),
+                selectedLabelTextStyle: labelStyle,
+                unselectedLabelTextStyle: labelStyle,
                 leading: _buildSidebarHeader(context, extended: false),
                 destinations: [
-                  for (final item in items)
+                  for (int i = 0; i < items.length; i++)
                     NavigationRailDestination(
-                      icon: _navIcon(item.icon, item.badge),
-                      selectedIcon: Icon(item.selectedIcon),
-                      label: Text(item.label),
+                      icon: _navIcon(
+                        items[i].icon,
+                        items[i].badge,
+                        color: i == _selectedNavIndex
+                            ? Colors.white
+                            : labelColor,
+                      ),
+                      selectedIcon: Icon(
+                        items[i].selectedIcon,
+                        color: Colors.white,
+                      ),
+                      label: Text(items[i].label),
                     ),
                 ],
               ),

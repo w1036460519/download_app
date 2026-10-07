@@ -1,89 +1,61 @@
-import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../utils/responsive_layout.dart';
-import '../common/control_size.dart';
-import '../dropdown/adapt_dropdown.dart' show AdaptPlatform;
-import 'desktop_switch.dart';
-import 'mobile_switch.dart';
+import '../common/colors.dart';
 
-/// 自适应开关代理
+/// 统一开关组件（基于 material_ui Switch）
 ///
-/// 根据平台自动选择桌面端（[DesktopSwitch]）或移动端（[MobileSwitch]）实现。
+/// desktop 和 mobile 共用同一实现，
+/// 拇指形状为椭圆形（与原生 Switch 一致）。
 ///
-/// - [forcePlatform] 非空时强制使用指定平台
-/// - [forcePlatform] 为空时从上下文判断：[ScreenType.compact] 为移动端，其余为桌面端
-///
-/// 桌面端参数对齐 macos_ui MacosSwitch，移动端仅使用 value / onChanged / semanticLabel。
+/// 参考截图选项 1：最简洁的原生 Switch 外观。
 class AdaptSwitch extends StatelessWidget {
   /// 当前开关状态
   final bool value;
 
-  /// 控件尺寸（桌面端生效，默认 [ControlSize.regular]）
-  final ControlSize size;
-
   /// 状态变更回调
   final ValueChanged<bool>? onChanged;
-
-  /// 拖拽起始行为（桌面端生效）
-  final DragStartBehavior dragStartBehavior;
-
-  /// 开启态轨道颜色（桌面端默认 primary，移动端由 Material Switch 自行处理）
-  final Color? activeColor;
-
-  /// 关闭态轨道颜色（桌面端生效）
-  final Color? trackColor;
-
-  /// 滑块颜色（桌面端生效）
-  final Color? knobColor;
 
   /// 语义标签
   final String? semanticLabel;
 
-  /// 强制指定平台（为空时自动判断）
-  final AdaptPlatform? forcePlatform;
+  /// 缩放比例（默认 0.8，使组件更紧凑）
+  final double scale;
 
   const AdaptSwitch({
     super.key,
     required this.value,
-    this.size = ControlSize.regular,
     this.onChanged,
-    this.dragStartBehavior = DragStartBehavior.start,
-    this.activeColor,
-    this.trackColor,
-    this.knobColor,
     this.semanticLabel,
-    this.forcePlatform,
+    this.scale = 0.8,
   });
 
   @override
   Widget build(BuildContext context) {
-    final platform = forcePlatform ?? _resolvePlatform(context);
-    return switch (platform) {
-      AdaptPlatform.desktop => DesktopSwitch(
-        value: value,
-        size: size,
-        onChanged: onChanged,
-        dragStartBehavior: dragStartBehavior,
-        activeColor: activeColor,
-        trackColor: trackColor,
-        knobColor: knobColor,
-        semanticLabel: semanticLabel,
-      ),
-      AdaptPlatform.mobile => MobileSwitch(
-        value: value,
-        onChanged: onChanged,
-        semanticLabel: semanticLabel,
-      ),
-    };
-  }
+    final brightness = Theme.of(context).brightness;
 
-  static AdaptPlatform _resolvePlatform(BuildContext context) {
-    final screenType = ScreenBreakpoints.typeOf(
-      MediaQuery.sizeOf(context).width,
+    return Transform.scale(
+      scale: scale,
+      child: Switch(
+        value: value,
+        onChanged: onChanged,
+        // 拇指颜色
+        thumbColor: WidgetStateProperty.all(
+          brightness == Brightness.dark
+              ? const Color(0xFFE2E2E2)
+              : const Color(0xFFFFFFFF),
+        ),
+        // 未激活轨道颜色：深色(58,58,58) 浅色(223,223,223)
+        inactiveTrackColor: brightness == Brightness.dark
+            ? const Color(0xFF3A3A3A)
+            : const Color(0xFFDFDFDF),
+        // 选中轨道颜色
+        activeTrackColor: AppleColors.systemBlue(brightness),
+        // 边框宽度/颜色
+        trackOutlineWidth: WidgetStateProperty.all(2.0),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          return Colors.transparent;
+        }),
+      ),
     );
-    return screenType == ScreenType.compact
-        ? AdaptPlatform.mobile
-        : AdaptPlatform.desktop;
   }
 }

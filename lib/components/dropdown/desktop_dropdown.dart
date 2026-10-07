@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../common/colors.dart';
 import '../common/control_size.dart';
@@ -69,14 +69,15 @@ class _DesktopDropdownState<T> extends State<DesktopDropdown<T>> {
     final textStyle =
         widget.style ??
         TextStyle(
-          fontSize: AppleSizes.macosBody,
+          fontSize: AppleSizes.desktopBody,
           color: AppleColors.label(brightness),
         );
 
-    // 触发按钮背景色：默认卡片色，hover 时高亮
+    // 触发按钮背景色：默认卡片色，hover 或弹层打开时高亮
+    final isMenuOpen = _controller.isOpen;
     final triggerBg = isDisabled
         ? AppleColors.secondarySystemFill(brightness)
-        : _isHovered
+        : _isHovered || isMenuOpen
         ? AppleColors.hoverBackground(brightness)
         : AppleColors.secondaryBackground(brightness);
 
@@ -90,9 +91,7 @@ class _DesktopDropdownState<T> extends State<DesktopDropdown<T>> {
           RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
         elevation: WidgetStateProperty.all(16),
-        shadowColor: WidgetStateProperty.all(
-          AppleColors.hoverShadowColor(brightness),
-        ),
+        shadowColor: WidgetStateProperty.all(AppleColors.gray6(brightness)),
         padding: WidgetStateProperty.all(
           const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         ),
@@ -119,7 +118,7 @@ class _DesktopDropdownState<T> extends State<DesktopDropdown<T>> {
               child: Container(
                 constraints: const BoxConstraints(minWidth: 80),
                 height: height,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                padding: const EdgeInsets.only(left: 10, right: 0),
                 decoration: BoxDecoration(
                   color: triggerBg,
                   borderRadius: BorderRadius.circular(
@@ -140,7 +139,7 @@ class _DesktopDropdownState<T> extends State<DesktopDropdown<T>> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 10),
                     Container(
                       width: 20,
                       height: 20,
@@ -194,6 +193,7 @@ class _DesktopDropdownState<T> extends State<DesktopDropdown<T>> {
               }
               return AppleColors.label(brightness);
             }),
+            surfaceTintColor: WidgetStateProperty.all(Colors.transparent),
             iconColor: WidgetStateProperty.resolveWith((states) {
               if (states.contains(WidgetState.hovered) ||
                   states.contains(WidgetState.focused)) {
@@ -202,7 +202,7 @@ class _DesktopDropdownState<T> extends State<DesktopDropdown<T>> {
               return AppleColors.label(brightness);
             }),
             textStyle: WidgetStateProperty.all(
-              TextStyle(fontSize: AppleSizes.macosBody),
+              TextStyle(fontSize: AppleSizes.desktopBody),
             ),
             minimumSize: WidgetStateProperty.all(const Size(80, 28)),
             maximumSize: WidgetStateProperty.all(Size.infinite),

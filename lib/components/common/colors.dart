@@ -56,32 +56,38 @@ class AppleColors {
   /// 分组列表背景色（用于 Settings 等分组页面的整体背景）
   /// 对应 Apple: `systemGroupedBackground` / `UIColor.systemGroupedBackground`
   /// - Light: #F2F2F7 (ARGB: 255, 242, 242, 247)
-  /// - Dark:  #000000 (ARGB: 255, 0, 0, 0)
+  /// - Dark:  #191A1C (ARGB: 255, 25, 26, 28)
   static Color groupedBackground(Brightness brightness) =>
-      _resolve(CupertinoColors.systemGroupedBackground, brightness);
+      brightness == Brightness.dark
+      ? const Color(0xFF191A1C)
+      : const Color(0xFFF2F2F7);
 
   /// 分组卡片背景色（用于 Settings 中每个分组卡片的背景）
   /// 对应 Apple: `secondarySystemGroupedBackground` / `UIColor.secondarySystemGroupedBackground`
   /// - Light: #FFFFFF (ARGB: 255, 255, 255, 255)
   /// - Dark:  #1C1C1E (ARGB: 255, 28, 28, 30)
-  static Color groupedCardBackground(Brightness brightness) =>
+  static Color secondarySystemGroupedBackground(Brightness brightness) =>
       _resolve(CupertinoColors.secondarySystemGroupedBackground, brightness);
 
-  /// 背景色
-  /// - Light: #FFFFFF (ARGB: 255, 255, 255, 255)
-  /// - Dark:  #222C32 (ARGB: 255, 34, 44, 50)
-  static Color background(Brightness brightness) =>
-      brightness == Brightness.dark
-      ? const Color(0xFF222C32)
-      : const Color(0xFFFFFFFF);
+  static Color tertiarySystemGroupedBackground(Brightness brightness) =>
+      _resolve(CupertinoColors.tertiarySystemGroupedBackground, brightness);
 
-  /// 二级背景色
-  /// - Light: #F7F7F7 (ARGB: 255, 247, 247, 247)
-  /// - Dark:  #293238 (ARGB: 255, 41, 50, 56)
+  /// 背景色（页面整体背景）
+  /// 对应 Apple: `systemGroupedBackground`
+  /// - Light: #F2F2F7 (ARGB: 255, 242, 242, 247)
+  /// - Dark:  #1C1C1E (ARGB: 255, 28, 28, 30)
+  static Color background(Brightness brightness) =>
+      _resolve(CupertinoColors.systemBackground, brightness);
+
+  /// 二级背景色（卡片背景）
+  /// 对应 Apple: `secondarySystemGroupedBackground`
+  /// - Light: #FFFFFF (ARGB: 255, 255, 255, 255)
+  /// - Dark:  #2C2C2E (ARGB: 255, 44, 44, 46)
   static Color secondaryBackground(Brightness brightness) =>
-      brightness == Brightness.dark
-      ? const Color(0xFF293238)
-      : const Color(0xFFF7F7F7);
+      _resolve(CupertinoColors.secondarySystemBackground, brightness);
+
+  static Color tertiarySystemBackground(Brightness brightness) =>
+      _resolve(CupertinoColors.tertiarySystemBackground, brightness);
 
   /// 控件悬停/激活背景色
   /// - Light: #E4E4E4 (ARGB: 255, 228, 228, 228)
@@ -91,13 +97,55 @@ class AppleColors {
       ? const Color(0xFF394246)
       : const Color(0xFFE4E4E4);
 
-  /// 弹出框阴影颜色（与悬停背景同色系，更深）
-  /// - Light: #B8B8B8 (ARGB: 255, 184, 184, 184)
-  /// - Dark:  #1A1F23 (ARGB: 255, 26, 31, 35)
-  static Color hoverShadowColor(Brightness brightness) =>
-      brightness == Brightness.dark
-      ? const Color(0xFF1A1F23)
-      : const Color(0xFFB8B8B8);
+  // ── Gray Scale ──
+
+  /// Gray 1（基础灰色）
+  /// 对应 Apple: `systemGray` / `UIColor.systemGray`
+  /// - Light: #8E8E93 (ARGB: 255, 142, 142, 147)
+  /// - Dark:  #8E8E93 (ARGB: 255, 142, 142, 147)
+  static Color gray1(Brightness brightness) => brightness == Brightness.dark
+      ? const Color(0xFF8E8E93)
+      : const Color(0xFF8E8E93);
+
+  /// Gray 2（二级灰色）
+  /// 对应 Apple: `systemGray2` / `UIColor.systemGray2`
+  /// - Light: #AEAEB2 (ARGB: 255, 174, 174, 178)
+  /// - Dark:  #636366 (ARGB: 255, 99, 99, 102)
+  static Color gray2(Brightness brightness) => brightness == Brightness.dark
+      ? const Color(0xFF636366)
+      : const Color(0xFFAEAEB2);
+
+  /// Gray 3（三级灰色）
+  /// 对应 Apple: `systemGray3` / `UIColor.systemGray3`
+  /// - Light: #C7C7CC (ARGB: 255, 199, 199, 204)
+  /// - Dark:  #48484A (ARGB: 255, 72, 72, 74)
+  static Color gray3(Brightness brightness) => brightness == Brightness.dark
+      ? const Color(0xFF48484A)
+      : const Color(0xFFC7C7CC);
+
+  /// Gray 4（四级灰色）
+  /// 对应 Apple: `systemGray4` / `UIColor.systemGray4`
+  /// - Light: #D1D1D6 (ARGB: 255, 209, 209, 214)
+  /// - Dark:  #3A3A3C (ARGB: 255, 58, 58, 60)
+  static Color gray4(Brightness brightness) => brightness == Brightness.dark
+      ? const Color(0xFF3A3A3C)
+      : const Color(0xFFD1D1D6);
+
+  /// Gray 5（五级灰色）
+  /// 对应 Apple: `systemGray5` / `UIColor.systemGray5`
+  /// - Light: #E5E5EA (ARGB: 255, 229, 229, 234)
+  /// - Dark:  #2C2C2E (ARGB: 255, 44, 44, 46)
+  static Color gray5(Brightness brightness) => brightness == Brightness.dark
+      ? const Color(0xFF2C2C2E)
+      : const Color(0xFFE5E5EA);
+
+  /// Gray 6（六级灰色，最浅/最深）
+  /// 对应 Apple: `systemGray6` / `UIColor.systemGray6`
+  /// - Light: #F2F2F7 (ARGB: 255, 242, 242, 247)
+  /// - Dark:  #1C1C1E (ARGB: 255, 28, 28, 30)
+  static Color gray6(Brightness brightness) => brightness == Brightness.dark
+      ? const Color(0xFF1C1C1E)
+      : const Color(0xFFF2F2F7);
 
   // ── Text ──
 
@@ -106,9 +154,8 @@ class AppleColors {
   /// macOS 实际渲染值（非纯黑/纯白，P3 色域适配）
   /// - Light: #1D1D1F (ARGB: 255, 29, 29, 31)
   /// - Dark:  #F5F5F7 (ARGB: 255, 245, 245, 247)
-  static Color label(Brightness brightness) => brightness == Brightness.dark
-      ? const Color(0xFFF5F5F7)
-      : const Color(0xFF1D1D1F);
+  static Color label(Brightness brightness) =>
+      _resolve(CupertinoColors.label, brightness);
 
   /// 次要文字颜色（用于 hint、placeholder、辅助说明）
   /// 对应 Apple: `secondaryLabel` / `UIColor.secondaryLabel`
@@ -173,6 +220,80 @@ class AppleColors {
   /// - Dark:  #0984FF
   static Color link(Brightness brightness) =>
       _resolve(CupertinoColors.link, brightness);
+
+  // ── System Colors（Apple 12 色板）──
+
+  /// 系统红色
+  /// 对应 Apple: `systemRed` / `UIColor.systemRed`
+  /// - Light: #FF3B30 / Dark: #FF453A
+  static Color systemRed(Brightness brightness) =>
+      _resolve(CupertinoColors.systemRed, brightness);
+
+  /// 系统橙色
+  /// 对应 Apple: `systemOrange` / `UIColor.systemOrange`
+  /// - Light: #FF9500 / Dark: #FF9F0A
+  static Color systemOrange(Brightness brightness) =>
+      _resolve(CupertinoColors.systemOrange, brightness);
+
+  /// 系统黄色
+  /// 对应 Apple: `systemYellow` / `UIColor.systemYellow`
+  /// - Light: #FFCC00 / Dark: #FFD60A
+  static Color systemYellow(Brightness brightness) =>
+      _resolve(CupertinoColors.systemYellow, brightness);
+
+  /// 系统绿色
+  /// 对应 Apple: `systemGreen` / `UIColor.systemGreen`
+  /// - Light: #34C759 / Dark: #30D158
+  static Color systemGreen(Brightness brightness) =>
+      _resolve(CupertinoColors.systemGreen, brightness);
+
+  /// 系统薄荷色
+  /// 对应 Apple: `systemMint` / `UIColor.systemMint`
+  /// - Light: #00C7BE / Dark: #63E6E2
+  static Color systemMint(Brightness brightness) =>
+      _resolve(CupertinoColors.systemMint, brightness);
+
+  /// 系统青绿色
+  /// 对应 Apple: `systemTeal` / `UIColor.systemTeal`
+  /// - Light: #5AC8FA / Dark: #64D2FF
+  static Color systemTeal(Brightness brightness) =>
+      _resolve(CupertinoColors.systemTeal, brightness);
+
+  /// 系统青色
+  /// 对应 Apple: `systemCyan` / `UIColor.systemCyan`
+  /// - Light: #32ADE6 / Dark: #64D2FF
+  static Color systemCyan(Brightness brightness) =>
+      _resolve(CupertinoColors.systemCyan, brightness);
+
+  /// 系统蓝色
+  /// 对应 Apple: `systemBlue` / `UIColor.systemBlue`
+  /// - Light: #007AFF / Dark: #0A84FF
+  static Color systemBlue(Brightness brightness) =>
+      _resolve(CupertinoColors.systemBlue, brightness);
+
+  /// 系统靛蓝色
+  /// 对应 Apple: `systemIndigo` / `UIColor.systemIndigo`
+  /// - Light: #5856D6 / Dark: #5E5CE6
+  static Color systemIndigo(Brightness brightness) =>
+      _resolve(CupertinoColors.systemIndigo, brightness);
+
+  /// 系统紫色
+  /// 对应 Apple: `systemPurple` / `UIColor.systemPurple`
+  /// - Light: #AF52DE / Dark: #BF5AF2
+  static Color systemPurple(Brightness brightness) =>
+      _resolve(CupertinoColors.systemPurple, brightness);
+
+  /// 系统粉色
+  /// 对应 Apple: `systemPink` / `UIColor.systemPink`
+  /// - Light: #FF2D55 / Dark: #FF375F
+  static Color systemPink(Brightness brightness) =>
+      _resolve(CupertinoColors.systemPink, brightness);
+
+  /// 系统棕色
+  /// 对应 Apple: `systemBrown` / `UIColor.systemBrown`
+  /// - Light: #A2845E / Dark: #AC8E68
+  static Color systemBrown(Brightness brightness) =>
+      _resolve(CupertinoColors.systemBrown, brightness);
 
   /// 将 [CupertinoDynamicColor] 根据亮度解析为 [Color]
   ///
