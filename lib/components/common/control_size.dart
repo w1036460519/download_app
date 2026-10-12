@@ -4,7 +4,7 @@
 /// - Default（默认）：28×28 pt
 /// - Minimum（最小）：20×20 pt
 ///
-/// 用于桌面端自适应组件（[DesktopSwitch]、[DesktopDropdown] 等）的尺寸控制。
+/// 用于桌面端自适应组件的尺寸控制。
 enum ControlSize {
   /// 最小尺寸（20×20 pt）
   /// 来源：Apple HIG — Minimum control size

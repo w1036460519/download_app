@@ -4,7 +4,7 @@ import 'package:chewie/chewie.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
-import 'engine/magnet/magnet_task_handler.dart';
+import 'engine/download_task_handler.dart';
 import 'playback/local_media_proxy.dart';
 import 'task_manager.dart';
 
@@ -60,7 +60,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       }
 
       // 2. 获取文件列表并定位目标文件
-      final files = await MagnetTaskHandler.instance.getFileListWithFallback(
+      final files = await DownloadTaskHandler.instance.getFileListWithFallback(
         task,
       );
       final matched = files.where((f) => f.index == widget.fileIndex).toList();

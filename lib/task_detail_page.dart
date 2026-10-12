@@ -4,10 +4,11 @@ import 'components/animations.dart';
 import 'components/hover_effect.dart';
 import 'components/task_status_style.dart';
 import 'download_task.dart';
-import 'engine/magnet/magnet_task_handler.dart';
-import 'engine/magnet/task_file_info.dart';
+import 'engine/download_task_handler.dart';
+import 'components/task_file_info.dart';
 import 'video_player_page.dart';
 import 'task_status.dart';
+import 'utils/format_util.dart';
 import 'utils/video_util.dart';
 
 /// 任务文件详情页
@@ -34,7 +35,7 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
   }
 
   Future<void> _loadFiles() async {
-    final handler = MagnetTaskHandler.instance;
+    final handler = DownloadTaskHandler.instance;
     final files = await handler.getFileListWithFallback(widget.task);
     if (mounted) {
       setState(() {
@@ -143,7 +144,7 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
               ),
               const SizedBox(width: 8),
               Text(
-                _formatSize(task.totalSize),
+                FormatUtil.size(task.totalSize),
                 style: TextStyle(
                   fontSize: 13,
                   color: colorScheme.onSurfaceVariant,
@@ -210,7 +211,7 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _formatSize(file.size),
+                      FormatUtil.size(file.size),
                       style: TextStyle(
                         fontSize: 12,
                         color: colorScheme.onSurfaceVariant,
@@ -278,7 +279,7 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
             style: TextStyle(fontSize: 13, color: colorScheme.onSurfaceVariant),
           ),
           Text(
-            '${_formatSize(downloadedSize)} / ${_formatSize(totalSize)}',
+            '${FormatUtil.size(downloadedSize)} / ${FormatUtil.size(totalSize)}',
             style: TextStyle(fontSize: 13, color: colorScheme.onSurfaceVariant),
           ),
         ],
@@ -324,16 +325,4 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
     TaskStatus.invalidated => Icons.block,
     TaskStatus.deleting => Icons.delete_outline,
   };
-
-  static String _formatSize(int bytes) {
-    if (bytes < 0) return '未知';
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    }
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
-  }
 }

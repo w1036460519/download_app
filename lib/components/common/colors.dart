@@ -1,4 +1,4 @@
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 /// Apple 系统颜色定义（来源：Apple HIG + Flutter CupertinoColors）
 ///
@@ -123,14 +123,6 @@ class AppleColors {
       ? const Color(0xFF48484A)
       : const Color(0xFFC7C7CC);
 
-  /// Gray 4（四级灰色）
-  /// 对应 Apple: `systemGray4` / `UIColor.systemGray4`
-  /// - Light: #D1D1D6 (ARGB: 255, 209, 209, 214)
-  /// - Dark:  #3A3A3C (ARGB: 255, 58, 58, 60)
-  static Color gray4(Brightness brightness) => brightness == Brightness.dark
-      ? const Color(0xFF3A3A3C)
-      : const Color(0xFFD1D1D6);
-
   /// Gray 5（五级灰色）
   /// 对应 Apple: `systemGray5` / `UIColor.systemGray5`
   /// - Light: #E5E5EA (ARGB: 255, 229, 229, 234)
@@ -157,14 +149,28 @@ class AppleColors {
   static Color label(Brightness brightness) =>
       _resolve(CupertinoColors.label, brightness);
 
-  /// 次要文字颜色（用于 hint、placeholder、辅助说明）
+  /// 次要文字颜色（用于辅助说明）
   /// 对应 Apple: `secondaryLabel` / `UIColor.secondaryLabel`
   /// - Light: RGBA(60, 60, 67, 0.60)
   /// - Dark:  RGBA(235, 235, 245, 0.60)
   static Color secondaryLabel(Brightness brightness) =>
       _resolve(CupertinoColors.secondaryLabel, brightness);
 
-  /// 占位符文字颜色（用于 disabled hint）
+  /// 三级文字颜色（用于更次要的说明文字）
+  /// 对应 Apple: `tertiaryLabel` / `UIColor.tertiaryLabel`
+  /// - Light: RGBA(60, 60, 67, 0.30)
+  /// - Dark:  RGBA(235, 235, 245, 0.30)
+  static Color tertiaryLabel(Brightness brightness) =>
+      _resolve(CupertinoColors.tertiaryLabel, brightness);
+
+  /// 四级文字颜色（用于最弱的提示文字）
+  /// 对应 Apple: `quaternaryLabel` / `UIColor.quaternaryLabel`
+  /// - Light: RGBA(60, 60, 67, 0.18)
+  /// - Dark:  RGBA(235, 235, 245, 0.18)
+  static Color quaternaryLabel(Brightness brightness) =>
+      _resolve(CupertinoColors.quaternaryLabel, brightness);
+
+  /// 占位符文字颜色（用于输入框 hint）
   /// 对应 Apple: `placeholderText` / `UIColor.placeholderText`
   /// - Light: RGBA(60, 60, 67, 0.30)
   /// - Dark:  RGBA(235, 235, 245, 0.30)
@@ -268,7 +274,7 @@ class AppleColors {
   /// 系统蓝色
   /// 对应 Apple: `systemBlue` / `UIColor.systemBlue`
   /// - Light: #007AFF / Dark: #0A84FF
-  static Color systemBlue(Brightness brightness) =>
+  static Color blue(Brightness brightness) =>
       _resolve(CupertinoColors.systemBlue, brightness);
 
   /// 系统靛蓝色

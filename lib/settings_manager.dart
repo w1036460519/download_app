@@ -83,8 +83,6 @@ enum TaskSortMode {
 ///
 /// 使用方式：
 /// ```dart
-/// await SettingsManager.instance.initialize();
-/// SettingsManager.instance.maxConcurrentDownloads = 3;
 /// ```
 class SettingsManager extends ChangeNotifier {
   SettingsManager._();
@@ -97,39 +95,16 @@ class SettingsManager extends ChangeNotifier {
 
   // ========== 配置键名 ==========
 
-  static const String _keyMaxConcurrent = 'max_concurrent_downloads';
   static const String _keyMobileNetwork = 'mobile_network_enabled';
   static const String _keyDownloadPath = 'download_path';
-  static const String _keyProxyEnabled = 'proxy_enabled';
-  static const String _keyProxyHost = 'proxy_host';
-  static const String _keyProxyPort = 'proxy_port';
-  static const String _keyProxyAuthEnabled = 'proxy_auth_enabled';
-  static const String _keyProxyUsername = 'proxy_username';
-  static const String _keyProxyPassword = 'proxy_password';
   static const String _keyThemeMode = 'theme_mode';
   static const String _keyNickname = 'nickname';
   static const String _keyClientId = 'client_id';
-  static const String _keyDownloadRateLimit = 'download_rate_limit_kbps';
-  static const String _keyUploadRateLimit = 'upload_rate_limit_kbps';
-  static const String _keySpeedLimitEnabled = 'speed_limit_enabled';
-  static const String _keySeedRatioLimit = 'seed_ratio_limit';
-  static const String _keySeedingEnabled = 'seeding_enabled';
   static const String _keyNotifyOnComplete = 'notify_on_complete';
   static const String _keySortMode = 'task_sort_mode';
   static const String _keySortAscending = 'task_sort_ascending';
 
   // ========== 配置项 ==========
-
-  /// 并发下载数（1-10，默认5）
-  int _maxConcurrentDownloads = 5;
-  int get maxConcurrentDownloads => _maxConcurrentDownloads;
-  set maxConcurrentDownloads(int value) {
-    final clamped = value.clamp(1, 10);
-    if (_maxConcurrentDownloads == clamped) return;
-    _maxConcurrentDownloads = clamped;
-    _prefs?.setInt(_keyMaxConcurrent, clamped);
-    notifyListeners();
-  }
 
   /// 移动网络策略（null = 未配置）
   bool? _mobileNetworkEnabled;
@@ -163,66 +138,6 @@ class SettingsManager extends ChangeNotifier {
   String? _resolvedDownloadPath;
   String? get resolvedDownloadPath => _resolvedDownloadPath;
 
-  /// 代理开关
-  bool _proxyEnabled = false;
-  bool get proxyEnabled => _proxyEnabled;
-  set proxyEnabled(bool value) {
-    if (_proxyEnabled == value) return;
-    _proxyEnabled = value;
-    _prefs?.setBool(_keyProxyEnabled, value);
-    notifyListeners();
-  }
-
-  /// 代理服务器地址
-  String _proxyHost = '';
-  String get proxyHost => _proxyHost;
-  set proxyHost(String value) {
-    if (_proxyHost == value) return;
-    _proxyHost = value;
-    _prefs?.setString(_keyProxyHost, value);
-    notifyListeners();
-  }
-
-  /// 代理端口（0 = 不使用）
-  int _proxyPort = 0;
-  int get proxyPort => _proxyPort;
-  set proxyPort(int value) {
-    if (_proxyPort == value) return;
-    _proxyPort = value;
-    _prefs?.setInt(_keyProxyPort, value);
-    notifyListeners();
-  }
-
-  /// 代理认证开关
-  bool _proxyAuthEnabled = false;
-  bool get proxyAuthEnabled => _proxyAuthEnabled;
-  set proxyAuthEnabled(bool value) {
-    if (_proxyAuthEnabled == value) return;
-    _proxyAuthEnabled = value;
-    _prefs?.setBool(_keyProxyAuthEnabled, value);
-    notifyListeners();
-  }
-
-  /// 代理认证用户名
-  String _proxyUsername = '';
-  String get proxyUsername => _proxyUsername;
-  set proxyUsername(String value) {
-    if (_proxyUsername == value) return;
-    _proxyUsername = value;
-    _prefs?.setString(_keyProxyUsername, value);
-    notifyListeners();
-  }
-
-  /// 代理认证密码
-  String _proxyPassword = '';
-  String get proxyPassword => _proxyPassword;
-  set proxyPassword(String value) {
-    if (_proxyPassword == value) return;
-    _proxyPassword = value;
-    _prefs?.setString(_keyProxyPassword, value);
-    notifyListeners();
-  }
-
   /// 终端唯一标识（UUID v4 去连字符，32 字符 hex；首次启动生成后持久化）
   String _clientId = '';
   String get clientId => _clientId;
@@ -244,60 +159,6 @@ class SettingsManager extends ChangeNotifier {
     if (_themeMode == value) return;
     _themeMode = value;
     _prefs?.setString(_keyThemeMode, value.name);
-    notifyListeners();
-  }
-
-  /// 限速开关
-  bool _speedLimitEnabled = false;
-  bool get speedLimitEnabled => _speedLimitEnabled;
-  set speedLimitEnabled(bool value) {
-    if (_speedLimitEnabled == value) return;
-    _speedLimitEnabled = value;
-    _prefs?.setBool(_keySpeedLimitEnabled, value);
-    notifyListeners();
-  }
-
-  /// 全局下载限速（KB/s）；0 = 不限速
-  int _downloadRateLimitKbps = 0;
-  int get downloadRateLimitKbps => _downloadRateLimitKbps;
-  set downloadRateLimitKbps(int value) {
-    final clamped = value < 0 ? 0 : value;
-    if (_downloadRateLimitKbps == clamped) return;
-    _downloadRateLimitKbps = clamped;
-    _prefs?.setInt(_keyDownloadRateLimit, clamped);
-    notifyListeners();
-  }
-
-  /// 全局上传限速（KB/s，仅 BT 做种生效）；0 = 不限速
-  int _uploadRateLimitKbps = 0;
-  int get uploadRateLimitKbps => _uploadRateLimitKbps;
-  set uploadRateLimitKbps(int value) {
-    final clamped = value < 0 ? 0 : value;
-    if (_uploadRateLimitKbps == clamped) return;
-    _uploadRateLimitKbps = clamped;
-    _prefs?.setInt(_keyUploadRateLimit, clamped);
-    notifyListeners();
-  }
-
-  /// BT 做种分享率上限（上传量 / 下载量）
-  ///
-  /// 达到该值后释放做种上下文；0 = 采用库内默认值 3.0，负值 = 永久做种。
-  double _seedRatioLimit = 0;
-  double get seedRatioLimit => _seedRatioLimit;
-  set seedRatioLimit(double value) {
-    if (_seedRatioLimit == value) return;
-    _seedRatioLimit = value;
-    _prefs?.setDouble(_keySeedRatioLimit, value);
-    notifyListeners();
-  }
-
-  /// 是否启用做种（分享）
-  bool _seedingEnabled = true;
-  bool get seedingEnabled => _seedingEnabled;
-  set seedingEnabled(bool value) {
-    if (_seedingEnabled == value) return;
-    _seedingEnabled = value;
-    _prefs?.setBool(_keySeedingEnabled, value);
     notifyListeners();
   }
 
@@ -337,23 +198,11 @@ class SettingsManager extends ChangeNotifier {
   Future<void> initialize() async {
     _prefs = await SharedPreferences.getInstance();
 
-    _maxConcurrentDownloads = _prefs?.getInt(_keyMaxConcurrent) ?? 5;
     _mobileNetworkEnabled = _prefs?.getBool(_keyMobileNetwork);
     _downloadPath = _prefs?.getString(_keyDownloadPath) ?? '';
-    _proxyEnabled = _prefs?.getBool(_keyProxyEnabled) ?? false;
-    _proxyHost = _prefs?.getString(_keyProxyHost) ?? '';
-    _proxyPort = _prefs?.getInt(_keyProxyPort) ?? 0;
-    _proxyAuthEnabled = _prefs?.getBool(_keyProxyAuthEnabled) ?? false;
-    _proxyUsername = _prefs?.getString(_keyProxyUsername) ?? '';
-    _proxyPassword = _prefs?.getString(_keyProxyPassword) ?? '';
     _themeMode = AppThemeMode.fromString(
       _prefs?.getString(_keyThemeMode) ?? 'system',
     );
-    _downloadRateLimitKbps = _prefs?.getInt(_keyDownloadRateLimit) ?? 0;
-    _uploadRateLimitKbps = _prefs?.getInt(_keyUploadRateLimit) ?? 0;
-    _speedLimitEnabled = _prefs?.getBool(_keySpeedLimitEnabled) ?? false;
-    _seedRatioLimit = _prefs?.getDouble(_keySeedRatioLimit) ?? 0;
-    _seedingEnabled = _prefs?.getBool(_keySeedingEnabled) ?? true;
     _notifyOnComplete = _prefs?.getBool(_keyNotifyOnComplete) ?? true;
     _sortMode = TaskSortMode.fromString(
       _prefs?.getString(_keySortMode) ?? TaskSortMode.addedTime.name,
@@ -388,28 +237,6 @@ class SettingsManager extends ChangeNotifier {
   }
 
   // ========== 计算属性 ==========
-
-  /// 代理地址：`host:port`，未启用或配置不完整时返回 null。
-  ///
-  /// libcurl 接受不带 scheme 的 `host:port` 形式，默认按 HTTP 代理处理。
-  String? get proxyUrl {
-    if (!_proxyEnabled) return null;
-    final host = _proxyHost.trim();
-    if (host.isEmpty || _proxyPort <= 0) return null;
-    return '$host:$_proxyPort';
-  }
-
-  /// 代理认证用户名：未启用认证时返回 null。
-  String? get effectiveProxyUsername =>
-      (_proxyEnabled && _proxyAuthEnabled && _proxyUsername.isNotEmpty)
-      ? _proxyUsername
-      : null;
-
-  /// 代理认证密码：未启用认证时返回 null。
-  String? get effectiveProxyPassword =>
-      (_proxyEnabled && _proxyAuthEnabled && _proxyPassword.isNotEmpty)
-      ? _proxyPassword
-      : null;
 
   /// UI 展示用：用户配置路径优先，无配置时返回系统默认路径。
   String get effectiveDownloadPath {
