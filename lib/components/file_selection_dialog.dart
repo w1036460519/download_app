@@ -1,9 +1,6 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
-import '../download_task.dart';
-import '../engine/magnet/magnet_task_handler.dart';
+import '../utils/format_util.dart';
 import '../utils/responsive_layout.dart';
 
 /// 树节点（文件或目录）
@@ -102,29 +99,25 @@ class _FlatNode {
 
 /// 文件选择对话框
 ///
-/// 用于 Torrent 文件和磁力链接的文件选择。
-/// 支持两种模式：
-/// 1. 预加载模式：传入 [files] 直接展示文件列表
-/// 2. 轮询模式：传入 [task]，对话框内部定时轮询文件列表（用于元数据未就绪的磁力链接）
+/// 传入 [files] 直接展示文件列表，以树状结构呈现（根目录为标题，第二级起展示）。
+/// 默认全部展开，支持折叠/展开目录。
 ///
 /// 行为：
-/// - loading 态显示加载指示器，每 2 秒轮询一次文件列表
-/// - 文件就绪后以树状列表展示（根目录为标题，第二级起展示）
-/// - 默认全部展开，支持折叠/展开目录
-/// - 取消返回 null，任务保持暂停
+/// - 取消返回 null
+/// - 确认返回选中的文件索引列表
 ///
-/// 返回值：`List<int>` 选中的文件索引列表（真实 torrent 文件索引）；null = 取消
 class FileSelectionDialog extends StatefulWidget {
-  /// 任务对象（轮询模式必需；预加载模式可空）
-  final DownloadTask? task;
+  /// 对话框标题
+  final String title;
 
-  /// 对话框标题（预加载模式下 [task] 为空时使用）
-  final String? title;
+  /// 文件列表
+  final List<Map<String, dynamic>> files;
 
-  /// 预加载的文件列表（可选，非空时跳过 loading 直接进入文件列表）
-  final List<Map<String, dynamic>>? files;
-
-  const FileSelectionDialog({super.key, this.task, this.title, this.files});
+  const FileSelectionDialog({
+    super.key,
+    required this.title,
+    required this.files,
+  });
 
   @override
   State<FileSelectionDialog> createState() => _FileSelectionDialogState();
@@ -140,8 +133,8 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
   /// 图片文件扩展名集合
   static const _imageExts = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg'};
 
-  /// 文件列表（null = 尚未加载）
-  List<Map<String, dynamic>>? _files;
+  /// 文件列表
+  late List<Map<String, dynamic>> _files;
 
   /// 树根节点（从第二级开始）
   _TreeNode? _treeRoot;
@@ -155,36 +148,22 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
   /// 展开的目录路径集合
   final Set<String> _expandedDirs = {};
 
-  /// 轮询定时器
-  Timer? _pollTimer;
-
-  /// 是否正在加载
-  bool get _isLoading => _files == null;
-
   @override
   void initState() {
     super.initState();
-    if (widget.files != null && widget.files!.isNotEmpty) {
-      _files = widget.files;
-      _buildTree();
-      _selectAll();
-    } else {
-      _pollForFiles();
-      _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-        _pollForFiles();
-      });
-    }
+    _files = widget.files;
+    _buildTree();
+    _selectAll();
   }
 
   @override
   void dispose() {
-    _pollTimer?.cancel();
     super.dispose();
   }
 
   /// 从文件路径构建树结构
   void _buildTree() {
-    final files = _files!;
+    final files = _files;
     if (files.isEmpty) return;
 
     // 提取根目录名称（所有文件路径的第一级目录）
@@ -277,23 +256,6 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
     }
   }
 
-  /// 轮询获取文件列表
-  Future<void> _pollForFiles() async {
-    if (!mounted) return;
-    final task = widget.task;
-    if (task == null) return;
-    final files = await MagnetTaskHandler.instance.getTorrentInfo(task);
-    if (!mounted) return;
-    if (files.isNotEmpty) {
-      _pollTimer?.cancel();
-      setState(() {
-        _files = files;
-        _buildTree();
-        _selectAll();
-      });
-    }
-  }
-
   /// 切换文件选中状态
   void _toggleFile(int index) {
     setState(() {
@@ -371,30 +333,16 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
 
   /// 确认下载
   void _confirm() {
-    _pollTimer?.cancel();
     final result = _selectedIndexes.toList()..sort();
     Navigator.of(context).pop(result);
   }
 
   /// 取消选择
   void _cancel() {
-    _pollTimer?.cancel();
     Navigator.of(context).pop(null);
   }
 
-  /// 格式化文件大小
-  String _formatSize(int bytes) {
-    const kb = 1024;
-    const mb = 1024 * 1024;
-    const gb = 1024 * 1024 * 1024;
-    if (bytes < 0) return '--';
-    if (bytes < kb) return '$bytes B';
-    if (bytes < mb) return '${(bytes / kb).toStringAsFixed(1)} KB';
-    if (bytes < gb) return '${(bytes / mb).toStringAsFixed(1)} MB';
-    return '${(bytes / gb).toStringAsFixed(1)} GB';
-  }
-
-  /// 根据文件扩展名获取对应图标
+  /// 根据文件扩展名获取对应的图标
   IconData _getFileIcon(String fileName) {
     final ext = fileName.contains('.')
         ? fileName.split('.').last.toLowerCase()
@@ -492,9 +440,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
         title: Column(
           children: [
             Text(
-              _rootDirName.isNotEmpty
-                  ? _rootDirName
-                  : widget.task?.name ?? widget.title ?? '选择下载文件',
+              _rootDirName.isNotEmpty ? _rootDirName : widget.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 16),
@@ -503,37 +449,16 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
         ),
         content: SizedBox(
           width: isDesktop ? 560 : double.maxFinite,
-          child: _isLoading
-              ? _buildLoading(colorScheme)
-              : _buildFileList(colorScheme),
+          child: _buildFileList(colorScheme),
         ),
         actions: [
           TextButton(onPressed: _cancel, child: const Text('取消')),
           FilledButton(
-            onPressed: _isLoading ? null : _confirm,
-            child: Text(
-              _isLoading ? '加载中...' : '下载 (${_selectedIndexes.length})',
-            ),
+            onPressed: _confirm,
+            child: Text('下载 (${_selectedIndexes.length})'),
           ),
         ],
       ),
-    );
-  }
-
-  /// 加载态视图
-  Widget _buildLoading(ColorScheme colorScheme) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const SizedBox(height: 24),
-        CircularProgressIndicator(color: colorScheme.primary),
-        const SizedBox(height: 16),
-        Text(
-          '正在获取文件列表...',
-          style: TextStyle(fontSize: 14, color: colorScheme.onSurfaceVariant),
-        ),
-        const SizedBox(height: 24),
-      ],
     );
   }
 
@@ -622,7 +547,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
       children: [
         // 已选统计（靠左）
         Text(
-          '已选: ${_selectedIndexes.length} | ${_formatSize(totalSelectedSize)}',
+          '已选: ${_selectedIndexes.length} | ${FormatUtil.size(totalSelectedSize)}',
           style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
         ),
         const Spacer(),
@@ -652,7 +577,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
       children: [
         // 第一行：已选统计（靠左）
         Text(
-          '已选: ${_selectedIndexes.length} | ${_formatSize(totalSelectedSize)}',
+          '已选: ${_selectedIndexes.length} | ${FormatUtil.size(totalSelectedSize)}',
           style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
         ),
         const SizedBox(height: 8),
@@ -847,7 +772,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '$fileCount | ${_formatSize(totalSz)}',
+                    '$fileCount | ${FormatUtil.size(totalSz)}',
                     style: TextStyle(
                       fontSize: 11,
                       color: colorScheme.onSurfaceVariant,
@@ -921,7 +846,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    _formatSize(node.fileSize ?? 0),
+                    FormatUtil.size(node.fileSize ?? 0),
                     style: TextStyle(
                       fontSize: 11,
                       color: colorScheme.onSurfaceVariant,

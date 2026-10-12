@@ -1,3 +1,4 @@
+import '../../utils/responsive_layout.dart';
 import 'control_size.dart';
 
 /// Apple 系统尺寸令牌（来源：Apple HIG）
@@ -103,88 +104,117 @@ class AppleSizes {
   // 字体大小（Typography）
   //
   // 来源：Apple HIG Typography — SF Pro 字体规范
-  // desktop 端使用 macOS 字号，mobile 端使用 iOS 字号
+  // https://developer.apple.com/design/human-interface-guidelines/typography
+  //
+  // 命名对齐 Apple 文本样式：largeTitle / title1-3 / headline / body /
+  // callout / subheadline / footnote / caption1-2
+  // desktop 端使用 macOS 字号，mobile 端使用 iOS 字号（大号默认档）
   // ════════════════════════════════════════════════════════════════════
 
-  /// mobile 端大标题字号（34 pt）— Large Title
+  /// 大标题字号 — Large Title
+  /// iOS 34pt / macOS 26pt
   static const double mobileLargeTitle = 34.0;
-
-  /// desktop 端大标题字号（26 pt）
   static const double desktopLargeTitle = 26.0;
 
-  /// mobile 端标题 1 字号（28 pt）
+  /// 标题 1 字号 — Title 1
+  /// iOS 28pt / macOS 22pt
   static const double mobileTitle1 = 28.0;
-
-  /// desktop 端标题 1 字号（22 pt）
   static const double desktopTitle1 = 22.0;
 
-  /// mobile 端标题 2 字号（22 pt）
+  /// 标题 2 字号 — Title 2
+  /// iOS 22pt / macOS 17pt
   static const double mobileTitle2 = 22.0;
+  static const double desktopTitle2 = 17.0;
 
-  /// desktop 端标题 2 字号（18 pt）
-  static const double desktopTitle2 = 18.0;
-
-  /// mobile 端标题 3 字号（20 pt）
+  /// 标题 3 字号 — Title 3
+  /// iOS 20pt / macOS 15pt
   static const double mobileTitle3 = 20.0;
+  static const double desktopTitle3 = 15.0;
 
-  /// desktop 端标题 3 字号（16 pt）
-  static const double desktopTitle3 = 16.0;
+  /// 提要字号 — Headline
+  /// iOS 17pt / macOS 13pt
+  static const double mobileHeadline = 17.0;
+  static const double desktopHeadline = 13.0;
 
-  /// mobile 端正文字号（17 pt）— Body
+  /// 正文字号 — Body
+  /// iOS 17pt / macOS 13pt
   static const double mobileBody = 17.0;
-
-  /// desktop 端正文字号（13 pt）— Body
   static const double desktopBody = 13.0;
 
-  /// mobile 端说明文字字号（12 pt）— Caption
-  static const double mobileCaption = 12.0;
+  /// 标注字号 — Callout
+  /// iOS 16pt / macOS 12pt
+  static const double mobileCallout = 16.0;
+  static const double desktopCallout = 12.0;
 
-  /// desktop 端说明文字字号（10 pt）— Caption
-  static const double desktopCaption = 10.0;
+  /// 副标题字号 — Subheadline
+  /// iOS 15pt / macOS 11pt
+  static const double mobileSubheadline = 15.0;
+  static const double desktopSubheadline = 11.0;
 
-  /// mobile 端最小可读字号（11 pt）
-  static const double mobileMinFont = 11.0;
+  /// 脚注字号 — Footnote
+  /// iOS 13pt / macOS 10pt
+  static const double mobileFootnote = 13.0;
+  static const double desktopFootnote = 10.0;
 
-  /// desktop 端最小可读字号（9 pt）
-  static const double desktopMinFont = 9.0;
+  /// 说明 1 字号 — Caption 1
+  /// iOS 12pt / macOS 10pt
+  static const double mobileCaption1 = 12.0;
+  static const double desktopCaption1 = 10.0;
+
+  /// 说明 2 字号 — Caption 2
+  /// iOS 11pt / macOS 10pt
+  static const double mobileCaption2 = 11.0;
+  static const double desktopCaption2 = 10.0;
 
   // ════════════════════════════════════════════════════════════════════
   // 平台自适应字体大小（Typography - Platform Adaptive）
   //
-  // desktop 端使用 desktop 字号，mobile 端使用 mobile 字号
+  // expanded 模式使用 macOS 字号，compact / medium 模式使用 iOS 字号
   // ════════════════════════════════════════════════════════════════════
 
-  /// 根据平台获取大标题字号
-  /// [isDesktop] true 时使用 desktop 尺寸（26 pt），false 时使用 mobile 尺寸（34 pt）
-  static double largeTitle(bool isDesktop) =>
-      isDesktop ? desktopLargeTitle : mobileLargeTitle;
+  /// 大标题 — Large Title（iOS 34pt / macOS 26pt）
+  static double largeTitle(ScreenType screenType) =>
+      screenType == ScreenType.expanded ? desktopLargeTitle : mobileLargeTitle;
 
-  /// 根据平台获取标题 1 字号
-  /// [isDesktop] true 时使用 desktop 尺寸（22 pt），false 时使用 mobile 尺寸（28 pt）
-  static double title1(bool isDesktop) =>
-      isDesktop ? desktopTitle1 : mobileTitle1;
+  /// 标题 1 — Title 1（iOS 28pt / macOS 22pt）
+  static double title1(ScreenType screenType) =>
+      screenType == ScreenType.expanded ? desktopTitle1 : mobileTitle1;
 
-  /// 根据平台获取标题 2 字号
-  /// [isDesktop] true 时使用 desktop 尺寸（18 pt），false 时使用 mobile 尺寸（22 pt）
-  static double title2(bool isDesktop) =>
-      isDesktop ? desktopTitle2 : mobileTitle2;
+  /// 标题 2 — Title 2（iOS 22pt / macOS 17pt）
+  static double title2(ScreenType screenType) =>
+      screenType == ScreenType.expanded ? desktopTitle2 : mobileTitle2;
 
-  /// 根据平台获取标题 3 字号
-  /// [isDesktop] true 时使用 desktop 尺寸（16 pt），false 时使用 mobile 尺寸（20 pt）
-  static double title3(bool isDesktop) =>
-      isDesktop ? desktopTitle3 : mobileTitle3;
+  /// 标题 3 — Title 3（iOS 20pt / macOS 15pt）
+  static double title3(ScreenType screenType) =>
+      screenType == ScreenType.expanded ? desktopTitle3 : mobileTitle3;
 
-  /// 根据平台获取正文字号
-  /// [isDesktop] true 时使用 desktop 尺寸（13 pt），false 时使用 mobile 尺寸（17 pt）
-  static double body(bool isDesktop) => isDesktop ? desktopBody : mobileBody;
+  /// 提要 — Headline（iOS 17pt / macOS 13pt）
+  static double headline(ScreenType screenType) =>
+      screenType == ScreenType.expanded ? desktopHeadline : mobileHeadline;
 
-  /// 根据平台获取说明文字字号
-  /// [isDesktop] true 时使用 desktop 尺寸（10 pt），false 时使用 mobile 尺寸（12 pt）
-  static double caption(bool isDesktop) =>
-      isDesktop ? desktopCaption : mobileCaption;
+  /// 正文 — Body（iOS 17pt / macOS 13pt）
+  static double body(ScreenType screenType) =>
+      screenType == ScreenType.expanded ? desktopBody : mobileBody;
 
-  /// 根据平台获取最小可读字号
-  /// [isDesktop] true 时使用 desktop 尺寸（9 pt），false 时使用 mobile 尺寸（11 pt）
-  static double minFont(bool isDesktop) =>
-      isDesktop ? desktopMinFont : mobileMinFont;
+  /// 标注 — Callout（iOS 16pt / macOS 12pt）
+  static double callout(ScreenType screenType) =>
+      screenType == ScreenType.expanded ? desktopCallout : mobileCallout;
+
+  /// 副标题 — Subheadline（iOS 15pt / macOS 11pt）
+  static double subheadline(ScreenType screenType) =>
+      screenType == ScreenType.expanded
+      ? desktopSubheadline
+      : mobileSubheadline;
+
+  /// 脚注 — Footnote（iOS 13pt / macOS 10pt）
+  static double footnote(ScreenType screenType) =>
+      screenType == ScreenType.expanded ? desktopFootnote : mobileFootnote;
+
+  /// 说明 1 — Caption 1（iOS 12pt / macOS 10pt）
+  static double caption1(ScreenType screenType) =>
+      screenType == ScreenType.expanded ? desktopCaption1 : mobileCaption1;
+
+  /// 说明 2 — Caption 2（iOS 11pt / macOS 10pt）
+  static double caption2(ScreenType screenType) =>
+      screenType == ScreenType.expanded ? desktopCaption2 : mobileCaption2;
 }

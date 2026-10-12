@@ -6,7 +6,7 @@
   # 自动检测当前宿主平台并同步（macOS/Linux/Windows）
   python3 scripts/fetch_native_libs.py
 
-  # 同步全平台（macOS + Android）
+  # 同步全平台（macOS + iOS + Android）
   python3 scripts/fetch_native_libs.py --platform all
 
 用法模型（每次执行都会真实执行一次同步动作）：
@@ -15,7 +15,7 @@
 - --local [DIR]   调试模式：从本地 wrapper dist 目录复制覆盖（默认取
                   ../download_wrapper/dist，可指定其他目录）。无网络依赖，
                   wrapper 重编译后执行一次即完成同步。
-- --platform P    选择目标平台（auto / all / macos / android），默认 auto。
+- --platform P    选择目标平台（auto / all / macos / ios / android），默认 auto。
 
 Token 解析链（闭源后需要）：--token > $GITHUB_TOKEN > $GH_TOKEN > `gh auth token` > 匿名。
 公开仓库匿名可用；闭源后配置仅授予 download_wrapper 只读（Contents: Read）的
@@ -54,6 +54,18 @@ INSTALL_TARGETS: dict[str, list[dict[str, str]]] = {
             "dest": "macos/Runner/download-macos-universal.dylib",
         },
     ],
+    "ios": [
+        {
+            "asset": "ios-arm64",
+            "lib": "download-ios-arm64.a",
+            "dest": "ios/native/download-ios-arm64.a",
+        },
+        {
+            "asset": "ios-simulator-universal",
+            "lib": "download-ios-simulator-universal.a",
+            "dest": "ios/native/download-ios-simulator-universal.a",
+        },
+    ],
     "android": [
         {
             "asset": "android-arm64",
@@ -64,6 +76,30 @@ INSTALL_TARGETS: dict[str, list[dict[str, str]]] = {
             "asset": "android-x64",
             "lib": "download-android-x64.so",
             "dest": "android/app/src/main/jniLibs/x86_64/download-android-x64.so",
+        },
+    ],
+    "linux": [
+        {
+            "asset": "linux-x64",
+            "lib": "download-linux-x64.so",
+            "dest": "linux/runner/download-linux-x64.so",
+        },
+        {
+            "asset": "linux-arm64",
+            "lib": "download-linux-arm64.so",
+            "dest": "linux/runner/download-linux-arm64.so",
+        },
+    ],
+    "windows": [
+        {
+            "asset": "windows-x64",
+            "lib": "download-windows-x64.dll",
+            "dest": "windows/runner/download-windows-x64.dll",
+        },
+        {
+            "asset": "windows-arm64",
+            "lib": "download-windows-arm64.dll",
+            "dest": "windows/runner/download-windows-arm64.dll",
         },
     ],
 }

@@ -4,7 +4,7 @@ import 'package:download_app/download_task.dart';
 import 'package:download_app/task_status.dart';
 import 'package:path/path.dart' as p;
 
-import '../http/download_wrapper_binding.dart';
+import '../engine/download_wrapper_binding.dart';
 
 /// 文件下载状态枚举
 enum FileStatus {
@@ -85,23 +85,20 @@ class TaskFileInfo {
   ///
   /// 下钻展示物理路径中的文件（产品语义）：[relPath] 为相对落盘根目录的路径，
   /// [fullPath] 为完整物理路径，[size] 为磁盘文件字节。
-  /// [meta] 为 parse_torrent_file 缓存中的元数据（可空），用于补齐 index/offset
-  /// 与已下载字节数；未提供时 index 置 -1（无 torrent 索引语义）。
   factory TaskFileInfo.fromDisk(
     DownloadTask task, {
     required String relPath,
     required String fullPath,
     required int size,
-    DwFileInfoData? meta,
   }) {
     return TaskFileInfo(
-      index: meta?.index ?? -1,
+      index: -1,
       name: relPath,
       fullPath: fullPath,
       size: size,
       status: _resolveStatus(task, fullPath),
-      offset: meta?.offset ?? 0,
-      downloadedBytes: meta?.downloadedBytes ?? 0,
+      offset: 0,
+      downloadedBytes: 0,
     );
   }
 

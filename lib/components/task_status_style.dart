@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../engine/magnet/task_file_info.dart';
+import 'task_file_info.dart';
 import '../task_status.dart';
 
 /// 任务状态视觉样式

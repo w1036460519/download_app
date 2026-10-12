@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 
-import 'engine/http/download_wrapper_binding.dart';
+import 'engine/download_wrapper_binding.dart';
 import 'log_manager.dart';
 import 'settings_manager.dart';
 
