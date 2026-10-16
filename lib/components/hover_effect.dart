@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+
 import '../utils/responsive_layout.dart';
 
 /// 悬停效果容器
@@ -62,10 +63,10 @@ class _HoverEffectState extends State<HoverEffect> {
 
   @override
   Widget build(BuildContext context) {
-    final isDesktop = ResponsiveValue.isDesktop(context);
+    final screenType = ScreenTypeProvider.of(context);
 
     // 移动端：直接使用 GestureDetector
-    if (!isDesktop) {
+    if (screenType == ScreenType.compact) {
       return GestureDetector(
         onTap: widget.onTap,
         onLongPress: widget.onLongPress,
@@ -129,13 +130,13 @@ class _HoverHighlightCardState extends State<HoverHighlightCard> {
 
   @override
   Widget build(BuildContext context) {
-    final isDesktop = ResponsiveValue.isDesktop(context);
-    final defaultHighlightColor = Theme.of(
-      context,
-    ).colorScheme.onSurface.withValues(alpha: 0.08);
+    final screenType = ScreenTypeProvider.of(context);
+    final defaultHighlightColor = CupertinoColors.label
+        .resolveFrom(context)
+        .withValues(alpha: 0.08);
     final highlightColor = widget.highlightColor ?? defaultHighlightColor;
 
-    if (!isDesktop) {
+    if (screenType == ScreenType.compact) {
       return GestureDetector(onTap: widget.onTap, child: widget.child);
     }
 
@@ -148,7 +149,7 @@ class _HoverHighlightCardState extends State<HoverHighlightCard> {
         onSecondaryTap: widget.onSecondaryTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
-          color: _isHovered ? highlightColor : Colors.transparent,
+          color: _isHovered ? highlightColor : const Color(0x00000000),
           child: widget.child,
         ),
       ),
@@ -191,9 +192,9 @@ class _HoverScaleState extends State<HoverScale> {
 
   @override
   Widget build(BuildContext context) {
-    final isDesktop = ResponsiveValue.isDesktop(context);
+    final screenType = ScreenTypeProvider.of(context);
 
-    if (!isDesktop) {
+    if (screenType == ScreenType.compact) {
       return GestureDetector(onTap: widget.onTap, child: widget.child);
     }
 

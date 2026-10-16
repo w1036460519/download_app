@@ -31,9 +31,6 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # The following adds the Material Icons font to your application.
-  # Use with the Icons class for Material Design icons.
-  material_ui: 1.6.0
   cupertino_ui:
   flutter_localizations:
     sdk: flutter

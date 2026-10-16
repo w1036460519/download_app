@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 /// 屏幕断点定义（Material 三段式）
 ///
@@ -76,19 +76,23 @@ class ResponsiveBuilder extends StatelessWidget {
 ///
 /// 根据屏幕宽度（是否有侧边栏）返回不同属性值
 class ResponsiveValue {
+  /// 当前屏幕类型（三档），统一入口
+  static ScreenType screenType(BuildContext context) {
+    return ScreenBreakpoints.typeOf(MediaQuery.sizeOf(context).width);
+  }
+
   /// 根据屏幕类型选择属性值
   static T select<T>(
     BuildContext context, {
     required T mobile,
     required T desktop,
   }) {
-    return hasSidebar(context) ? desktop : mobile;
+    return screenType(context) == ScreenType.compact ? mobile : desktop;
   }
 
   /// 当前屏幕是否展示侧边栏（>= 600px）
   static bool hasSidebar(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
-    return ScreenBreakpoints.hasSidebar(width);
+    return screenType(context) != ScreenType.compact;
   }
 
   /// 当前是否为桌面端（hasSidebar 别名，兼容旧用法）
@@ -96,6 +100,63 @@ class ResponsiveValue {
 
   /// 当前是否为移动端
   static bool isMobile(BuildContext context) => !hasSidebar(context);
+}
+
+/// 屏幕类型提供者（InheritedWidget）
+///
+/// 在应用顶层使用 [ScreenTypeProvider] 包裹，内部通过 [LayoutBuilder] 监听窗口变化，
+/// 子组件通过 [ScreenTypeProvider.of] 获取当前 screenType，无需重复计算。
+///
+/// 使用示例：
+/// ```dart
+/// // 顶层包裹
+/// ScreenTypeProvider(
+///   child: MyApp(),
+/// )
+///
+/// // 子组件获取
+/// final screenType = ScreenTypeProvider.of(context);
+/// ```
+class ScreenTypeProvider extends StatefulWidget {
+  final Widget child;
+
+  const ScreenTypeProvider({required this.child, super.key});
+
+  /// 获取当前屏幕类型（自动响应窗口变化）
+  static ScreenType of(BuildContext context) {
+    return context
+        .dependOnInheritedWidgetOfExactType<_ScreenTypeInherited>()!
+        .screenType;
+  }
+
+  @override
+  State<ScreenTypeProvider> createState() => _ScreenTypeProviderState();
+}
+
+class _ScreenTypeProviderState extends State<ScreenTypeProvider> {
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final screenType = ScreenBreakpoints.typeOf(constraints.maxWidth);
+        return _ScreenTypeInherited(
+          screenType: screenType,
+          child: widget.child,
+        );
+      },
+    );
+  }
+}
+
+class _ScreenTypeInherited extends InheritedWidget {
+  final ScreenType screenType;
+
+  const _ScreenTypeInherited({required this.screenType, required super.child});
+
+  @override
+  bool updateShouldNotify(_ScreenTypeInherited oldWidget) {
+    return screenType != oldWidget.screenType;
+  }
 }
 
 /// 自适应间距常量

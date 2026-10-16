@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 /// iOS 风格动画组件封装
 ///
@@ -343,8 +343,7 @@ class _ShimmerState extends State<Shimmer> with SingleTickerProviderStateMixin {
     if (!widget.isActive) return widget.child;
 
     final baseColor =
-        widget.shimmerColor ??
-        Theme.of(context).colorScheme.surfaceContainerHighest;
+        widget.shimmerColor ?? CupertinoColors.systemGrey5.resolveFrom(context);
 
     return AnimatedBuilder(
       animation: _animation,

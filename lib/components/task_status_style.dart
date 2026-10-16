@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'task_file_info.dart';
 import '../task_status.dart';
@@ -35,13 +35,15 @@ class TaskStatusStyle {
 
   /// 任务状态对应色
   ///
-  /// [scheme] 同时提供色槽取值与当前亮度，调用方传入所在页面的 ColorScheme 即可。
-  static Color of(TaskStatus status, ColorScheme scheme) {
-    final isDark = scheme.brightness == Brightness.dark;
+  /// [context] 用于解析 Cupertino 动态颜色。
+  static Color of(TaskStatus status, BuildContext context) {
+    final isDark = CupertinoTheme.of(context).brightness == Brightness.dark;
+    final primaryColor = CupertinoTheme.of(context).primaryColor;
+    final systemRedColor = CupertinoColors.systemRed.resolveFrom(context);
     return switch (status) {
-      TaskStatus.downloading => scheme.primary,
-      TaskStatus.error => scheme.error,
-      TaskStatus.fail => scheme.error,
+      TaskStatus.downloading => primaryColor,
+      TaskStatus.error => systemRedColor,
+      TaskStatus.fail => systemRedColor,
       TaskStatus.queued => _gray,
       TaskStatus.completed => isDark ? _greenDark : _green,
       TaskStatus.paused => isDark ? _orangeDark : _orange,
@@ -53,12 +55,15 @@ class TaskStatusStyle {
   }
 
   /// 任务内单个文件的状态对应色
-  static Color ofFile(FileStatus status, ColorScheme scheme) {
-    final isDark = scheme.brightness == Brightness.dark;
+  static Color ofFile(FileStatus status, BuildContext context) {
+    final isDark = CupertinoTheme.of(context).brightness == Brightness.dark;
+    final systemRedColor = CupertinoColors.systemRed.resolveFrom(context);
     return switch (status) {
       FileStatus.downloaded => isDark ? _greenDark : _green,
-      FileStatus.invalid => scheme.error,
-      FileStatus.notDownloaded => scheme.onSurfaceVariant,
+      FileStatus.invalid => systemRedColor,
+      FileStatus.notDownloaded => CupertinoColors.secondaryLabel.resolveFrom(
+        context,
+      ),
     };
   }
 }
