@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'components/animations.dart';
 import 'components/hover_effect.dart';
@@ -50,7 +50,7 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
     final task = widget.task;
     if (task.taskId == null) return;
     Navigator.of(context).push(
-      MaterialPageRoute(
+      CupertinoPageRoute(
         builder: (_) => VideoPlayerPage(
           taskId: task.taskId!,
           fileIndex: file.index,
@@ -62,38 +62,39 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
+      context,
+    );
     final task = widget.task;
     final rawProgress = task.progress > 1.0
         ? task.progress / 100.0
         : task.progress;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        middle: Text(
           task.displayName,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
       ),
-      body: Column(
+      child: Column(
         children: [
           // 头部任务概要
-          FadeSlideIn(
-            delayMs: 0,
-            offset: 8,
-            child: _buildHeader(colorScheme, rawProgress),
+          FadeSlideIn(delayMs: 0, offset: 8, child: _buildHeader(rawProgress)),
+          Container(
+            height: 0.5,
+            color: CupertinoColors.separator.resolveFrom(context),
           ),
-          const Divider(height: 1),
           // 文件列表
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(child: CupertinoActivityIndicator())
                 : _files == null || _files!.isEmpty
                 ? Center(
                     child: Text(
                       '暂无文件信息',
-                      style: TextStyle(color: colorScheme.onSurfaceVariant),
+                      style: TextStyle(color: secondaryLabelColor),
                     ),
                   )
                 : ListView.separated(
@@ -103,25 +104,25 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
                     itemBuilder: (_, i) => FadeSlideIn(
                       delayMs: (i * 30).clamp(0, 300),
                       offset: 6,
-                      child: _buildFileItem(_files![i], colorScheme),
+                      child: _buildFileItem(_files![i]),
                     ),
                   ),
           ),
           // 底部统计栏
           if (_files != null && _files!.isNotEmpty)
-            FadeSlideIn(
-              delayMs: 200,
-              offset: 8,
-              child: _buildBottomBar(colorScheme),
-            ),
+            FadeSlideIn(delayMs: 200, offset: 8, child: _buildBottomBar()),
         ],
       ),
     );
   }
 
   /// 头部任务概要区域
-  Widget _buildHeader(ColorScheme colorScheme, double rawProgress) {
+  Widget _buildHeader(double rawProgress) {
     final task = widget.task;
+    final primaryColor = CupertinoTheme.of(context).primaryColor;
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
+      context,
+    );
     return Container(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -137,25 +138,21 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
           Row(
             children: [
               _buildChip(
-                colorScheme,
                 icon: _statusIcon(task.taskStatus),
                 label: task.taskStatus.description,
-                color: TaskStatusStyle.of(task.taskStatus, colorScheme),
+                color: TaskStatusStyle.of(task.taskStatus, context),
               ),
               const SizedBox(width: 8),
               Text(
                 FormatUtil.size(task.totalSize),
-                style: TextStyle(
-                  fontSize: 13,
-                  color: colorScheme.onSurfaceVariant,
-                ),
+                style: TextStyle(fontSize: 13, color: secondaryLabelColor),
               ),
               const Spacer(),
               Text(
                 task.progressPercent,
                 style: TextStyle(
                   fontSize: 13,
-                  color: colorScheme.primary,
+                  color: primaryColor,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -165,8 +162,8 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
             const SizedBox(height: 8),
             AnimatedProgress(
               value: rawProgress,
-              backgroundColor: colorScheme.surfaceContainerHighest,
-              valueColor: colorScheme.primary,
+              backgroundColor: CupertinoColors.systemGrey4.resolveFrom(context),
+              valueColor: primaryColor,
             ),
           ],
         ],
@@ -175,14 +172,18 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
   }
 
   /// 单个文件条目
-  Widget _buildFileItem(TaskFileInfo file, ColorScheme colorScheme) {
+  Widget _buildFileItem(TaskFileInfo file) {
     final displayName = file.displayName;
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
+      context,
+    );
+    final primaryColor = CupertinoTheme.of(context).primaryColor;
 
-    final statusColor = TaskStatusStyle.ofFile(file.status, colorScheme);
+    final statusColor = TaskStatusStyle.ofFile(file.status, context);
     final statusIcon = switch (file.status) {
-      FileStatus.downloaded => Icons.check_circle,
-      FileStatus.invalid => Icons.warning,
-      FileStatus.notDownloaded => Icons.cloud_download,
+      FileStatus.downloaded => CupertinoIcons.check_mark_circled,
+      FileStatus.invalid => CupertinoIcons.exclamationmark_triangle,
+      FileStatus.notDownloaded => CupertinoIcons.cloud_download,
     };
     final showPlayBtn = VideoUtil.isVideo(file.name);
 
@@ -191,34 +192,24 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Row(
           children: [
-            Icon(
-              Icons.insert_drive_file_outlined,
-              size: 20,
-              color: colorScheme.onSurfaceVariant,
-            ),
+            Icon(CupertinoIcons.doc, size: 20, color: secondaryLabelColor),
             const SizedBox(width: 10),
             Expanded(
-              child: Tooltip(
-                message: file.name,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      displayName,
-                      style: const TextStyle(fontSize: 14),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      FormatUtil.size(file.size),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    displayName,
+                    style: const TextStyle(fontSize: 14),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    FormatUtil.size(file.size),
+                    style: TextStyle(fontSize: 12, color: secondaryLabelColor),
+                  ),
+                ],
               ),
             ),
             const SizedBox(width: 8),
@@ -239,9 +230,9 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
               SpringScale(
                 onTap: () => _openPlayer(file),
                 child: Icon(
-                  Icons.play_circle_outline,
+                  CupertinoIcons.play_circle,
                   size: 20,
-                  color: colorScheme.primary,
+                  color: primaryColor,
                 ),
               ),
             ],
@@ -252,7 +243,12 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
   }
 
   /// 底部统计栏
-  Widget _buildBottomBar(ColorScheme colorScheme) {
+  Widget _buildBottomBar() {
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
+      context,
+    );
+    final systemGrey5Color = CupertinoColors.systemGrey5.resolveFrom(context);
+    final separatorColor = CupertinoColors.separator.resolveFrom(context);
     final files = _files!;
     final totalFiles = files.length;
     final downloadedFiles = files
@@ -266,21 +262,19 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest,
-        border: Border(
-          top: BorderSide(color: colorScheme.outlineVariant, width: 0.5),
-        ),
+        color: systemGrey5Color,
+        border: Border(top: BorderSide(color: separatorColor, width: 0.5)),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
             '已下载 $downloadedFiles / $totalFiles 个文件',
-            style: TextStyle(fontSize: 13, color: colorScheme.onSurfaceVariant),
+            style: TextStyle(fontSize: 13, color: secondaryLabelColor),
           ),
           Text(
             '${FormatUtil.size(downloadedSize)} / ${FormatUtil.size(totalSize)}',
-            style: TextStyle(fontSize: 13, color: colorScheme.onSurfaceVariant),
+            style: TextStyle(fontSize: 13, color: secondaryLabelColor),
           ),
         ],
       ),
@@ -288,8 +282,7 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
   }
 
   /// 标签组件
-  Widget _buildChip(
-    ColorScheme colorScheme, {
+  Widget _buildChip({
     required IconData icon,
     required String label,
     required Color color,
@@ -314,15 +307,15 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
   // ========== 辅助方法 ==========
 
   static IconData _statusIcon(TaskStatus status) => switch (status) {
-    TaskStatus.downloading => Icons.download,
-    TaskStatus.paused => Icons.pause,
-    TaskStatus.completed => Icons.check_circle,
-    TaskStatus.error => Icons.error,
-    TaskStatus.fail => Icons.error_outline,
-    TaskStatus.queued => Icons.schedule,
-    TaskStatus.resolving => Icons.travel_explore,
-    TaskStatus.parsed => Icons.playlist_add_check,
-    TaskStatus.invalidated => Icons.block,
-    TaskStatus.deleting => Icons.delete_outline,
+    TaskStatus.downloading => CupertinoIcons.cloud_download,
+    TaskStatus.paused => CupertinoIcons.pause,
+    TaskStatus.completed => CupertinoIcons.check_mark_circled,
+    TaskStatus.error => CupertinoIcons.exclamationmark_circle,
+    TaskStatus.fail => CupertinoIcons.exclamationmark_circle,
+    TaskStatus.queued => CupertinoIcons.clock,
+    TaskStatus.resolving => CupertinoIcons.search,
+    TaskStatus.parsed => CupertinoIcons.check_mark,
+    TaskStatus.invalidated => CupertinoIcons.xmark_circle,
+    TaskStatus.deleting => CupertinoIcons.trash,
   };
 }

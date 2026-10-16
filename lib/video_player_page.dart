@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:chewie/chewie.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import 'engine/download_task_handler.dart';
@@ -132,31 +132,32 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-      ),
-      backgroundColor: Colors.black,
-      body: _buildBody(colorScheme),
+    return CupertinoPageScaffold(
+      backgroundColor: CupertinoColors.black,
+      child: _buildBody(context),
     );
   }
 
-  Widget _buildBody(ColorScheme colorScheme) {
+  Widget _buildBody(BuildContext context) {
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
+      context,
+    );
+    final systemRedColor = CupertinoColors.systemRed.resolveFrom(context);
     // 错误状态
     if (_errorMessage != null) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.error_outline, size: 64, color: colorScheme.error),
+            Icon(
+              CupertinoIcons.exclamationmark_circle,
+              size: 64,
+              color: systemRedColor,
+            ),
             const SizedBox(height: 16),
             Text(
               _errorMessage!,
-              style: TextStyle(color: colorScheme.onSurfaceVariant),
+              style: TextStyle(color: secondaryLabelColor),
               textAlign: TextAlign.center,
             ),
           ],
@@ -167,7 +168,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     // 播放器未就绪
     if (_loading || _chewieController == null) {
       return const Center(
-        child: CircularProgressIndicator(color: Colors.white),
+        child: CupertinoActivityIndicator(color: CupertinoColors.white),
       );
     }
 

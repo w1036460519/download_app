@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 /// 数字步进器组件
 ///
@@ -27,7 +27,7 @@ class NumberStepper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final primaryColor = CupertinoTheme.of(context).primaryColor;
     final canDecrement = value > min;
     final canIncrement = value < max;
 
@@ -35,10 +35,10 @@ class NumberStepper extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         // 减少按钮
-        IconButton(
+        CupertinoButton(
+          padding: EdgeInsets.zero,
           onPressed: canDecrement ? () => onChanged(value - 1) : null,
-          icon: const Icon(Icons.remove, size: 20),
-          color: colorScheme.primary,
+          child: Icon(CupertinoIcons.minus, size: 20, color: primaryColor),
         ),
         // 当前值
         SizedBox(
@@ -49,15 +49,15 @@ class NumberStepper extends StatelessWidget {
             style: TextStyle(
               fontSize: 17,
               fontWeight: FontWeight.w600,
-              color: colorScheme.primary,
+              color: primaryColor,
             ),
           ),
         ),
         // 增加按钮
-        IconButton(
+        CupertinoButton(
+          padding: EdgeInsets.zero,
           onPressed: canIncrement ? () => onChanged(value + 1) : null,
-          icon: const Icon(Icons.add, size: 20),
-          color: colorScheme.primary,
+          child: Icon(CupertinoIcons.add, size: 20, color: primaryColor),
         ),
       ],
     );

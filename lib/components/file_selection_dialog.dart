@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../utils/format_util.dart';
 import '../utils/responsive_layout.dart';
@@ -77,13 +77,8 @@ class _TreeNode {
     }
   }
 
-  _TreeNode({
-    required this.name,
-    this.fullPath,
-    this.fileIndex,
-    this.fileSize,
-    List<_TreeNode>? children,
-  }) : children = children ?? <_TreeNode>[];
+  _TreeNode({required this.name, this.fullPath, this.fileIndex, this.fileSize, List<_TreeNode>? children})
+    : children = children ?? <_TreeNode>[];
 }
 
 /// 扁平化树节点（用于 ListView 展示）
@@ -113,11 +108,7 @@ class FileSelectionDialog extends StatefulWidget {
   /// 文件列表
   final List<Map<String, dynamic>> files;
 
-  const FileSelectionDialog({
-    super.key,
-    required this.title,
-    required this.files,
-  });
+  const FileSelectionDialog({super.key, required this.title, required this.files});
 
   @override
   State<FileSelectionDialog> createState() => _FileSelectionDialogState();
@@ -168,9 +159,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
 
     // 提取根目录名称（所有文件路径的第一级目录）
     final firstPath = files.first['path'] as String? ?? '';
-    final rootName = firstPath.contains('/')
-        ? firstPath.split('/').first
-        : firstPath;
+    final rootName = firstPath.contains('/') ? firstPath.split('/').first : firstPath;
     _rootDirName = rootName;
 
     // 构建从第二级开始的树
@@ -204,11 +193,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
   }
 
   /// 将文件插入树中
-  void _insertIntoTree(
-    _TreeNode root,
-    List<String> pathParts,
-    Map<String, dynamic> file,
-  ) {
+  void _insertIntoTree(_TreeNode root, List<String> pathParts, Map<String, dynamic> file) {
     _TreeNode current = root;
     String currentPath = '';
 
@@ -289,9 +274,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
 
   bool _checkFileType(_TreeNode node, Set<String> extensions) {
     if (!node.isDirectory) {
-      final ext = node.name.contains('.')
-          ? node.name.split('.').last.toLowerCase()
-          : '';
+      final ext = node.name.contains('.') ? node.name.split('.').last.toLowerCase() : '';
       return extensions.contains(ext);
     }
     return node.children.any((c) => _checkFileType(c, extensions));
@@ -307,9 +290,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
 
   void _collectByType(_TreeNode node, Set<String> extensions) {
     if (!node.isDirectory) {
-      final ext = node.name.contains('.')
-          ? node.name.split('.').last.toLowerCase()
-          : '';
+      final ext = node.name.contains('.') ? node.name.split('.').last.toLowerCase() : '';
       if (extensions.contains(ext) && node.fileIndex != null) {
         _selectedIndexes.add(node.fileIndex!);
       }
@@ -344,58 +325,30 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
 
   /// 根据文件扩展名获取对应的图标
   IconData _getFileIcon(String fileName) {
-    final ext = fileName.contains('.')
-        ? fileName.split('.').last.toLowerCase()
-        : '';
+    final ext = fileName.contains('.') ? fileName.split('.').last.toLowerCase() : '';
     return switch (ext) {
-      'jpg' ||
-      'jpeg' ||
-      'png' ||
-      'gif' ||
-      'webp' ||
-      'bmp' ||
-      'svg' => Icons.photo,
-      'mp4' ||
-      'avi' ||
-      'mkv' ||
-      'mov' ||
-      'wmv' ||
-      'flv' ||
-      'webm' => Icons.smart_display,
-      'mp3' || 'wav' || 'flac' || 'aac' || 'ogg' || 'm4a' => Icons.audio_file,
-      'pdf' => Icons.picture_as_pdf,
-      'txt' || 'md' || 'log' || 'nfo' => Icons.description,
-      'zip' || 'rar' || '7z' || 'tar' || 'gz' || 'bz2' => Icons.folder_zip,
-      'doc' || 'docx' => Icons.description,
-      'xls' || 'xlsx' || 'csv' => Icons.table_chart,
-      'torrent' => Icons.download,
-      _ => Icons.insert_drive_file,
+      'jpg' || 'jpeg' || 'png' || 'gif' || 'webp' || 'bmp' || 'svg' => CupertinoIcons.photo,
+      'mp4' || 'avi' || 'mkv' || 'mov' || 'wmv' || 'flv' || 'webm' => CupertinoIcons.video_camera,
+      'mp3' || 'wav' || 'flac' || 'aac' || 'ogg' || 'm4a' => CupertinoIcons.music_note,
+      'pdf' => CupertinoIcons.doc_richtext,
+      'txt' || 'md' || 'log' || 'nfo' => CupertinoIcons.doc_text,
+      'zip' || 'rar' || '7z' || 'tar' || 'gz' || 'bz2' => CupertinoIcons.archivebox,
+      'doc' || 'docx' => CupertinoIcons.doc_text,
+      'xls' || 'xlsx' || 'csv' => CupertinoIcons.table,
+      'torrent' => CupertinoIcons.cloud_download,
+      _ => CupertinoIcons.doc,
     };
   }
 
   /// 根据文件扩展名获取图标着色（按类型区分，默认色返回 null）
   Color? _getFileIconColor(String fileName) {
-    final ext = fileName.contains('.')
-        ? fileName.split('.').last.toLowerCase()
-        : '';
+    final ext = fileName.contains('.') ? fileName.split('.').last.toLowerCase() : '';
     return switch (ext) {
-      'jpg' ||
-      'jpeg' ||
-      'png' ||
-      'gif' ||
-      'webp' ||
-      'bmp' ||
-      'svg' => Colors.green,
-      'mp4' ||
-      'avi' ||
-      'mkv' ||
-      'mov' ||
-      'wmv' ||
-      'flv' ||
-      'webm' => Colors.redAccent,
-      'mp3' || 'wav' || 'flac' || 'aac' || 'ogg' || 'm4a' => Colors.purple,
-      'pdf' => Colors.red,
-      'zip' || 'rar' || '7z' || 'tar' || 'gz' || 'bz2' => Colors.orange,
+      'jpg' || 'jpeg' || 'png' || 'gif' || 'webp' || 'bmp' || 'svg' => CupertinoColors.systemGreen,
+      'mp4' || 'avi' || 'mkv' || 'mov' || 'wmv' || 'flv' || 'webm' => CupertinoColors.systemRed,
+      'mp3' || 'wav' || 'flac' || 'aac' || 'ogg' || 'm4a' => CupertinoColors.systemPurple,
+      'pdf' => CupertinoColors.systemRed,
+      'zip' || 'rar' || '7z' || 'tar' || 'gz' || 'bz2' => CupertinoColors.systemOrange,
       _ => null,
     };
   }
@@ -411,15 +364,8 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
     return result;
   }
 
-  void _flattenNode(
-    _TreeNode node,
-    int depth,
-    String parentPath,
-    List<_FlatNode> result,
-  ) {
-    final currentPath = parentPath.isEmpty
-        ? node.name
-        : '$parentPath/${node.name}';
+  void _flattenNode(_TreeNode node, int depth, String parentPath, List<_FlatNode> result) {
+    final currentPath = parentPath.isEmpty ? node.name : '$parentPath/${node.name}';
     result.add(_FlatNode(node, depth, currentPath));
 
     if (node.isDirectory && _expandedDirs.contains(currentPath)) {
@@ -431,12 +377,12 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final isDesktop = ResponsiveValue.isDesktop(context);
+    final screenType = ScreenTypeProvider.of(context);
+    final isDesktop = screenType != ScreenType.compact;
 
     return PopScope(
       canPop: false,
-      child: AlertDialog(
+      child: CupertinoAlertDialog(
         title: Column(
           children: [
             Text(
@@ -447,13 +393,11 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
             ),
           ],
         ),
-        content: SizedBox(
-          width: isDesktop ? 560 : double.maxFinite,
-          child: _buildFileList(colorScheme),
-        ),
+        content: SizedBox(width: isDesktop ? 560 : double.maxFinite, child: _buildFileList()),
         actions: [
-          TextButton(onPressed: _cancel, child: const Text('取消')),
-          FilledButton(
+          CupertinoDialogAction(onPressed: _cancel, child: const Text('取消')),
+          CupertinoDialogAction(
+            isDefaultAction: true,
             onPressed: _confirm,
             child: Text('下载 (${_selectedIndexes.length})'),
           ),
@@ -463,17 +407,15 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
   }
 
   /// 文件列表视图（树状）
-  Widget _buildFileList(ColorScheme colorScheme) {
+  Widget _buildFileList() {
     final root = _treeRoot;
     if (root == null) return const SizedBox.shrink();
 
-    final totalSelectedSize = root.children.fold(
-      0,
-      (sum, c) => sum + c.selectedSize(_selectedIndexes),
-    );
+    final totalSelectedSize = root.children.fold(0, (sum, c) => sum + c.selectedSize(_selectedIndexes));
 
     final flatNodes = _flattenTree();
-    final isDesktop = ResponsiveValue.isDesktop(context);
+    final screenType = ScreenTypeProvider.of(context);
+    final isDesktop = screenType != ScreenType.compact;
 
     final hasVideo = _hasFileType(_videoExts);
     final hasAudio = _hasFileType(_audioExts);
@@ -487,9 +429,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
         // 文件树列表
         ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: isDesktop
-                ? MediaQuery.of(context).size.height * 0.5
-                : MediaQuery.of(context).size.height * 0.4,
+            maxHeight: isDesktop ? MediaQuery.of(context).size.height * 0.5 : MediaQuery.of(context).size.height * 0.4,
           ),
           child: ListView.builder(
             shrinkWrap: true,
@@ -498,16 +438,16 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
             itemBuilder: (context, index) {
               final flat = flatNodes[index];
               if (flat.node.isDirectory) {
-                return _buildDirItem(flat, colorScheme);
+                return _buildDirItem(flat);
               } else {
-                return _buildFileItem(flat, colorScheme);
+                return _buildFileItem(flat);
               }
             },
           ),
         ),
         const SizedBox(height: 8),
         // 分割线
-        const Divider(height: 1),
+        Container(height: 0.5, color: CupertinoColors.separator.resolveFrom(context)),
         const SizedBox(height: 8),
         // 底部操作栏：根据宽度自适应单行/双行
         Padding(
@@ -516,20 +456,11 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
             builder: (context, constraints) {
               // 估算右侧内容宽度：快捷选项 + 全选 ≈ 200px
               const rightContentWidth = 200.0;
-              final isWideEnough =
-                  constraints.maxWidth > rightContentWidth + 100;
+              final isWideEnough = constraints.maxWidth > rightContentWidth + 100;
 
               return isWideEnough
-                  ? _buildSingleRow(
-                      colorScheme,
-                      totalSelectedSize,
-                      hasQuickOptions,
-                    )
-                  : _buildTwoRows(
-                      colorScheme,
-                      totalSelectedSize,
-                      hasQuickOptions,
-                    );
+                  ? _buildSingleRow(totalSelectedSize, hasQuickOptions)
+                  : _buildTwoRows(totalSelectedSize, hasQuickOptions);
             },
           ),
         ),
@@ -538,28 +469,22 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
   }
 
   /// 单行布局：已选（左）| 快捷选项 + 全选（右）
-  Widget _buildSingleRow(
-    ColorScheme colorScheme,
-    int totalSelectedSize,
-    bool hasQuickOptions,
-  ) {
+  Widget _buildSingleRow(int totalSelectedSize, bool hasQuickOptions) {
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
     return Row(
       children: [
         // 已选统计（靠左）
         Text(
           '已选: ${_selectedIndexes.length} | ${FormatUtil.size(totalSelectedSize)}',
-          style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
+          style: TextStyle(fontSize: 12, color: secondaryLabelColor),
         ),
         const Spacer(),
         // 快捷选项 + 全选（靠右）
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (hasQuickOptions) ...[
-              _buildQuickOptions(colorScheme),
-              const SizedBox(width: 12),
-            ],
-            _buildSelectAll(colorScheme),
+            if (hasQuickOptions) ...[_buildQuickOptions(), const SizedBox(width: 12)],
+            _buildSelectAll(),
           ],
         ),
       ],
@@ -567,29 +492,23 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
   }
 
   /// 双行布局：第一行已选（左），第二行快捷选项 + 全选（右）
-  Widget _buildTwoRows(
-    ColorScheme colorScheme,
-    int totalSelectedSize,
-    bool hasQuickOptions,
-  ) {
+  Widget _buildTwoRows(int totalSelectedSize, bool hasQuickOptions) {
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // 第一行：已选统计（靠左）
         Text(
           '已选: ${_selectedIndexes.length} | ${FormatUtil.size(totalSelectedSize)}',
-          style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
+          style: TextStyle(fontSize: 12, color: secondaryLabelColor),
         ),
         const SizedBox(height: 8),
         // 第二行：快捷选项 + 全选（靠右）
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            if (hasQuickOptions) ...[
-              _buildQuickOptions(colorScheme),
-              const SizedBox(width: 12),
-            ],
-            _buildSelectAll(colorScheme),
+            if (hasQuickOptions) ...[_buildQuickOptions(), const SizedBox(width: 12)],
+            _buildSelectAll(),
           ],
         ),
       ],
@@ -597,56 +516,51 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
   }
 
   /// 快捷选项组
-  Widget _buildQuickOptions(ColorScheme colorScheme) {
+  Widget _buildQuickOptions() {
+    final primaryColor = CupertinoTheme.of(context).primaryColor;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (_hasFileType(_videoExts))
           _buildQuickOption(
-            icon: Icons.smart_display,
+            icon: CupertinoIcons.video_camera,
             label: '视频',
-            color: colorScheme.primary,
+            color: primaryColor,
             onTap: () => _selectByType(_videoExts),
-            colorScheme: colorScheme,
           ),
-        if (_hasFileType(_videoExts) &&
-            (_hasFileType(_audioExts) || _hasFileType(_imageExts)))
+        if (_hasFileType(_videoExts) && (_hasFileType(_audioExts) || _hasFileType(_imageExts)))
           const SizedBox(width: 6),
         if (_hasFileType(_audioExts))
           _buildQuickOption(
-            icon: Icons.audio_file,
+            icon: CupertinoIcons.music_note,
             label: '音乐',
-            color: Colors.purple,
+            color: CupertinoColors.systemPurple,
             onTap: () => _selectByType(_audioExts),
-            colorScheme: colorScheme,
           ),
-        if (_hasFileType(_audioExts) && _hasFileType(_imageExts))
-          const SizedBox(width: 6),
+        if (_hasFileType(_audioExts) && _hasFileType(_imageExts)) const SizedBox(width: 6),
         if (_hasFileType(_imageExts))
           _buildQuickOption(
-            icon: Icons.photo,
+            icon: CupertinoIcons.photo,
             label: '图片',
-            color: Colors.green,
+            color: CupertinoColors.systemGreen,
             onTap: () => _selectByType(_imageExts),
-            colorScheme: colorScheme,
           ),
       ],
     );
   }
 
   /// 全选按钮
-  Widget _buildSelectAll(ColorScheme colorScheme) {
-    final totalFiles = _treeRoot!.children.fold(
-      0,
-      (sum, c) => sum + c.fileCount,
-    );
+  Widget _buildSelectAll() {
+    final labelColor = CupertinoColors.label.resolveFrom(context);
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
+    final primaryColor = CupertinoTheme.of(context).primaryColor;
+    final totalFiles = _treeRoot!.children.fold(0, (sum, c) => sum + c.fileCount);
     final allSelected = _selectedIndexes.length == totalFiles;
-    final someSelected =
-        _selectedIndexes.isNotEmpty && _selectedIndexes.length < totalFiles;
+    final someSelected = _selectedIndexes.isNotEmpty && _selectedIndexes.length < totalFiles;
 
-    return InkWell(
+    return GestureDetector(
       onTap: _toggleAll,
-      borderRadius: BorderRadius.circular(4),
+
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
@@ -654,23 +568,17 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
           children: [
             Text(
               '全选',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: colorScheme.onSurface,
-              ),
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: labelColor),
             ),
             const SizedBox(width: 6),
             Icon(
               allSelected
-                  ? Icons.check_circle
+                  ? CupertinoIcons.check_mark_circled
                   : someSelected
-                  ? Icons.indeterminate_check_box
-                  : Icons.radio_button_unchecked,
+                  ? CupertinoIcons.minus_circle
+                  : CupertinoIcons.circle,
               size: 20,
-              color: allSelected || someSelected
-                  ? colorScheme.primary
-                  : colorScheme.onSurfaceVariant,
+              color: allSelected || someSelected ? primaryColor : secondaryLabelColor,
             ),
           ],
         ),
@@ -684,17 +592,13 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
     required String label,
     required Color color,
     required VoidCallback onTap,
-    required ColorScheme colorScheme,
   }) {
-    return InkWell(
+    return GestureDetector(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
+
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(16),
-        ),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.1)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -702,11 +606,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
             const SizedBox(width: 4),
             Text(
               label,
-              style: TextStyle(
-                fontSize: 12,
-                color: color,
-                fontWeight: FontWeight.w500,
-              ),
+              style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w500),
             ),
           ],
         ),
@@ -717,7 +617,10 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
   /// 目录项（始终两行：名称行 + 统计行）
   ///
   /// 选项框独立点击切换全选/全不选，其余区域点击展开/折叠
-  Widget _buildDirItem(_FlatNode flat, ColorScheme colorScheme) {
+  Widget _buildDirItem(_FlatNode flat) {
+    final primaryColor = CupertinoTheme.of(context).primaryColor;
+    final labelColor = CupertinoColors.label.resolveFrom(context);
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
     final node = flat.node;
     final currentPath = flat.path;
     final depth = flat.depth;
@@ -737,24 +640,15 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
       });
     }
 
-    return InkWell(
+    return GestureDetector(
       onTap: () => _toggleDir(currentPath),
       child: Container(
-        padding: EdgeInsets.only(
-          left: baseIndent,
-          right: 12,
-          top: 6,
-          bottom: 6,
-        ),
+        padding: EdgeInsets.only(left: baseIndent, right: 12, top: 6, bottom: 6),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             // 目录图标（与文件图标同样大小，垂直居中）
-            Icon(
-              isExpanded ? Icons.folder_open : Icons.folder,
-              size: 24,
-              color: colorScheme.primary,
-            ),
+            Icon(isExpanded ? CupertinoIcons.folder_open : CupertinoIcons.folder, size: 24, color: primaryColor),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
@@ -764,19 +658,12 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
                     node.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: colorScheme.onSurface,
-                    ),
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: labelColor),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     '$fileCount | ${FormatUtil.size(totalSz)}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
+                    style: TextStyle(fontSize: 11, color: secondaryLabelColor),
                   ),
                 ],
               ),
@@ -786,14 +673,12 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
               onTap: toggleDirSelection,
               child: Icon(
                 allSelected
-                    ? Icons.check_circle
+                    ? CupertinoIcons.check_mark_circled
                     : someSelected
-                    ? Icons.indeterminate_check_box
-                    : Icons.radio_button_unchecked,
+                    ? CupertinoIcons.minus_circle
+                    : CupertinoIcons.circle,
                 size: 20,
-                color: allSelected || someSelected
-                    ? colorScheme.primary
-                    : colorScheme.onSurfaceVariant,
+                color: allSelected || someSelected ? primaryColor : secondaryLabelColor,
               ),
             ),
           ],
@@ -803,12 +688,15 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
   }
 
   /// 文件项
-  Widget _buildFileItem(_FlatNode flat, ColorScheme colorScheme) {
+  Widget _buildFileItem(_FlatNode flat) {
+    final primaryColor = CupertinoTheme.of(context).primaryColor;
+    final labelColor = CupertinoColors.label.resolveFrom(context);
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
     final node = flat.node;
     final depth = flat.depth;
     final isSelected = _selectedIndexes.contains(node.fileIndex);
 
-    return InkWell(
+    return GestureDetector(
       onTap: () {
         if (node.fileIndex != null) {
           _toggleFile(node.fileIndex!);
@@ -824,12 +712,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
         child: Row(
           children: [
             // 文件类型图标（按类型着色，略大于目录图标）
-            Icon(
-              _getFileIcon(node.name),
-              size: 24,
-              color:
-                  _getFileIconColor(node.name) ?? colorScheme.onSurfaceVariant,
-            ),
+            Icon(_getFileIcon(node.name), size: 24, color: _getFileIconColor(node.name) ?? secondaryLabelColor),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
@@ -839,33 +722,20 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
                     node.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: colorScheme.onSurface,
-                    ),
+                    style: TextStyle(fontSize: 13, color: labelColor),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    FormatUtil.size(node.fileSize ?? 0),
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
+                  Text(FormatUtil.size(node.fileSize ?? 0), style: TextStyle(fontSize: 11, color: secondaryLabelColor)),
                 ],
               ),
             ),
             // 选中状态（独立点击区域，置于行尾）
             GestureDetector(
-              onTap: node.fileIndex != null
-                  ? () => _toggleFile(node.fileIndex!)
-                  : null,
+              onTap: node.fileIndex != null ? () => _toggleFile(node.fileIndex!) : null,
               child: Icon(
-                isSelected ? Icons.check_circle : Icons.radio_button_unchecked,
+                isSelected ? CupertinoIcons.check_mark_circled : CupertinoIcons.circle,
                 size: 20,
-                color: isSelected
-                    ? colorScheme.primary
-                    : colorScheme.onSurfaceVariant,
+                color: isSelected ? primaryColor : secondaryLabelColor,
               ),
             ),
           ],
