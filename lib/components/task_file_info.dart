@@ -28,7 +28,7 @@ extension FileStatusX on FileStatus {
 
 /// 任务文件信息（含物理状态）
 ///
-/// 在 [DwFileInfoData] 基础上附加物理磁盘状态判定，
+/// 在 [DwFileInfo] 基础上附加物理磁盘状态判定，
 /// 用于任务详情页展示。
 class TaskFileInfo {
   /// 文件在 torrent 中的索引
@@ -66,7 +66,7 @@ class TaskFileInfo {
   ///
   /// [task] 所属任务，仅用于判断完成态；物理路径直接取 wrapper 侧的 fullPath。
   /// [file] FFI 返回的文件信息。
-  factory TaskFileInfo.fromDwFile(DownloadTask task, DwFileInfoData file) {
+  factory TaskFileInfo.fromDwFile(DownloadTask task, DwFileInfo file) {
     final fullPath = file.fullPath.isNotEmpty
         ? file.fullPath
         : p.join(task.effectiveDir, file.relPath);

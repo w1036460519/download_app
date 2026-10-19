@@ -6,7 +6,6 @@ import 'package:download_app/log_manager.dart';
 import 'package:download_app/settings_manager.dart';
 import 'package:download_app/task_manager.dart';
 import 'package:download_app/task_status.dart';
-import 'package:download_app/utils/format_util.dart';
 import 'package:path/path.dart' as p;
 
 import '../components/task_file_info.dart';
@@ -160,7 +159,7 @@ class DownloadTaskHandler {
   /// 预解析种子文件（不添加任务）：存在校验 → dw_parse_torrent_file
   ///
   /// 返回 info_hash 与文件清单，调用方直接传给文件选择对话框。
-  Future<({String infoHash, List<DwFileInfoData> files})?> prepareTorrentFile(
+  Future<({String infoHash, List<DwFileInfo> files})?> prepareTorrentFile(
     String path,
   ) async {
     final file = File(path);
@@ -174,22 +173,6 @@ class DownloadTaskHandler {
       return null;
     }
     return parsed;
-  }
-
-  /// DwFileInfoData 列表 → 文件选择对话框所需的 Map 列表
-  static List<Map<String, dynamic>> filesToDialogMaps(
-    List<DwFileInfoData> files,
-  ) {
-    return files
-        .map(
-          (f) => {
-            'index': f.index,
-            'path': f.name,
-            'size': f.size,
-            'sizeFormatted': FormatUtil.size(f.size),
-          },
-        )
-        .toList();
   }
 
   /// 获取任务下钻文件列表（磁盘扫描）
