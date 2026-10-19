@@ -1,7 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:download_app/download_manager_page.dart';
-import 'package:flutter_localizations/flutter_localizations.dart'
-    as flutter_localizations;
+import 'package:flutter_localizations/flutter_localizations.dart' as flutter_localizations;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'components/common/colors.dart';
 import 'components/common/sizes.dart';
@@ -12,9 +12,18 @@ import 'network_manager.dart';
 import 'settings_manager.dart';
 import 'utils/responsive_layout.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MyApp());
+  await LiquidGlassWidgets.initialize();
+  runApp(
+    LiquidGlassWidgets.wrap(
+      theme: GlassThemeData(
+        light: GlassThemeVariant(glowColors: GlassGlowColors(primary: CupertinoColors.activeBlue)),
+        dark: GlassThemeVariant(glowColors: GlassGlowColors(primary: CupertinoColors.activeBlue)),
+      ),
+      child: const MyApp(),
+    ),
+  );
 }
 
 class MyApp extends StatefulWidget {
@@ -73,9 +82,7 @@ class _MyAppState extends State<MyApp> {
 
   /// 构建指定亮度的 Cupertino 主题
   CupertinoThemeData _buildCupertinoTheme(Brightness brightness) {
-    final screenType = ScreenBreakpoints.typeOf(
-      MediaQuery.of(context).size.width,
-    );
+    final screenType = ScreenBreakpoints.typeOf(MediaQuery.of(context).size.width);
     final baseTheme = CupertinoThemeData(
       brightness: brightness,
       primaryColor: AppleColors.blue(brightness),
@@ -84,18 +91,12 @@ class _MyAppState extends State<MyApp> {
     final defaultTextTheme = baseTheme.textTheme;
     final textTheme = defaultTextTheme.copyWith(
       // 字体配置
-      textStyle: defaultTextTheme.textStyle.copyWith(
-        fontSize: AppleSizes.body(screenType),
-      ),
-      actionTextStyle: defaultTextTheme.actionTextStyle.copyWith(
-        fontSize: AppleSizes.body(screenType),
-      ),
+      textStyle: defaultTextTheme.textStyle.copyWith(fontSize: AppleSizes.body(screenType)),
+      actionTextStyle: defaultTextTheme.actionTextStyle.copyWith(fontSize: AppleSizes.body(screenType)),
       actionSmallTextStyle: defaultTextTheme.actionSmallTextStyle.copyWith(
         fontSize: AppleSizes.subheadline(screenType),
       ),
-      navTitleTextStyle: defaultTextTheme.navTitleTextStyle.copyWith(
-        fontSize: AppleSizes.body(screenType),
-      ),
+      navTitleTextStyle: defaultTextTheme.navTitleTextStyle.copyWith(fontSize: AppleSizes.body(screenType)),
       navLargeTitleTextStyle: defaultTextTheme.navLargeTitleTextStyle.copyWith(
         fontSize: AppleSizes.largeTitle(screenType),
       ),
@@ -131,9 +132,7 @@ class _MyAppState extends State<MyApp> {
                 if (!_initialized)
                   Positioned.fill(
                     child: Container(
-                      color: CupertinoColors.systemBackground.resolveFrom(
-                        context,
-                      ),
+                      color: CupertinoColors.systemBackground.resolveFrom(context),
                       child: Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -143,8 +142,7 @@ class _MyAppState extends State<MyApp> {
                             Text(
                               '初始化中...',
                               style: TextStyle(
-                                color: CupertinoColors.secondaryLabel
-                                    .resolveFrom(context),
+                                color: CupertinoColors.secondaryLabel.resolveFrom(context),
                                 fontSize: 14,
                               ),
                             ),

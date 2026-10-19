@@ -273,11 +273,14 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     }
     if (!mounted) return false;
 
-    final selected = await showCupertinoDialog<List<int>>(
+    final selected = await showGeneralDialog<List<int>>(
       context: context,
-      builder: (_) => FileSelectionDialog(
+      barrierDismissible: false,
+      barrierLabel: '文件选择',
+      barrierColor: const Color(0x51000000),
+      pageBuilder: (context, _, __) => FileSelectionDialog(
         title: p.basename(torrentPath),
-        files: DownloadTaskHandler.filesToDialogMaps(parsed.files),
+        files: parsed.files,
       ),
     );
     if (selected == null) {

@@ -51,3 +51,5 @@ ios/native/*.a
 
 # 本地测试数据库（引擎层验证脚本产物）
 leopard_tasks.db*
+# Widget Preview related
+.widget_preview/
