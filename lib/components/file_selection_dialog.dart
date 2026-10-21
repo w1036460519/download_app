@@ -1,10 +1,11 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../engine/download_wrapper_binding.dart';
 import '../utils/format_util.dart';
 import '../utils/responsive_layout.dart';
+import 'common/colors.dart';
 import 'file_tree_list.dart';
 
 /// 文件选择对话框
@@ -84,44 +85,113 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
   @override
   Widget build(BuildContext context) {
     final screenType = ScreenTypeProvider.of(context);
-    final isDesktop = screenType != ScreenType.compact;
+    final brightness = Theme.of(context).brightness;
     final hasQuickOptions = _hasFileType(_videoExts) || _hasFileType(_audioExts) || _hasFileType(_imageExts);
+    final labelColor = CupertinoColors.label.resolveFrom(context);
+    final separatorColor = AppleColors.separator(brightness);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final fileListHeight = constraints.maxHeight * 0.6; // 文件列表占 60% 高度，留出空间给标题、操作栏、按钮
-        final maxWidth = isDesktop ? 600.0 : 340.0; // 最大宽度
-        final dialogWidth = (constraints.maxWidth * 0.8).clamp(0.0, maxWidth); // 60% 屏幕宽度，不超过 maxWidth
-        return GlassDialog(
-          maxWidth: dialogWidth, // 直接控制 GlassDialog 内部宽度约束
-          settings: const LiquidGlassSettings(glassColor: Color.fromARGB(180, 245, 245, 247)),
-          title: (_fileListKey.currentState?.rootDirName ?? '').isNotEmpty
-              ? _fileListKey.currentState!.rootDirName
-              : widget.title,
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 文件列表（固定高度）
-              SizedBox(
-                height: fileListHeight,
-                child: FileTreeList(
-                  key: _fileListKey,
-                  files: widget.files,
-                  selectionEnabled: true,
-                  onSelectionChanged: (files) => setState(() => _selectedFiles = files),
+        double fileListHeight = constraints.maxHeight * 0.6;
+        double dialogWidth = (constraints.maxWidth * 0.8).clamp(0.0, 600.0);
+        if (screenType == ScreenType.compact) {
+          dialogWidth = constraints.maxWidth;
+        }
+        return Center(
+          child: Container(
+            width: dialogWidth,
+            constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.85),
+            decoration: BoxDecoration(
+              color: AppleColors.secondarySystemGroupedBackground(brightness),
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: brightness == Brightness.dark ? 0.5 : 0.15),
+                  blurRadius: 20,
+                  offset: const Offset(0, 4),
                 ),
-              ),
-              const SizedBox(height: 8),
-              // 底部操作栏
-              isDesktop ? _buildSingleRow(hasQuickOptions) : _buildTwoRows(hasQuickOptions),
-            ],
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // 标题
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    _fileListKey.currentState?.rootDirName ?? '选择文件',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: labelColor),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                // 文件列表 + 快捷选项
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        height: fileListHeight,
+                        child: FileTreeList(
+                          key: _fileListKey,
+                          files: widget.files,
+                          selectionEnabled: true,
+                          onSelectionChanged: (files) => setState(() => _selectedFiles = files),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSingleRow(hasQuickOptions),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: separatorColor),
+                // 操作按钮
+                _buildDialogActions(),
+              ],
+            ),
           ),
-          actions: [
-            GlassDialogAction(label: '取消', onPressed: () => Navigator.of(context).pop(null)),
-            GlassDialogAction(label: '确定', isPrimary: true, onPressed: () => _confirm()),
-          ],
         );
       },
+    );
+  }
+
+  /// 对话框底部操作按钮（取消 / 确定）
+  Widget _buildDialogActions() {
+    final brightness = Theme.of(context).brightness;
+    final primaryColor = CupertinoTheme.of(context).primaryColor;
+    final labelColor = CupertinoColors.label.resolveFrom(context);
+    return Row(
+      children: [
+        Expanded(
+          child: GestureDetector(
+            onTap: () => Navigator.of(context).pop(null),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(borderRadius: const BorderRadius.only(bottomLeft: Radius.circular(14))),
+              child: Text(
+                '取消',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: labelColor),
+              ),
+            ),
+          ),
+        ),
+        Container(width: 0.5, color: AppleColors.separator(brightness)),
+        Expanded(
+          child: GestureDetector(
+            onTap: () => _confirm(),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(borderRadius: const BorderRadius.only(bottomRight: Radius.circular(14))),
+              child: Text(
+                '确定',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: primaryColor),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -132,7 +202,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
       children: [
         // 已选统计（靠左）
         Text(
-          '已选：${_selectedFiles.length} | ${FormatUtil.size(_selectedTotalSize)}',
+          '已选：${_selectedFiles.length}个文件 | ${FormatUtil.size(_selectedTotalSize)}',
           style: TextStyle(fontSize: 12, color: secondaryLabelColor),
         ),
         const Spacer(),
@@ -145,36 +215,6 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
               if (hasQuickOptions) ...[_buildQuickOptions(), const SizedBox(width: 12)],
               _buildSelectAll(),
             ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// 双行布局：第一行已选（左），第二行快捷选项 + 全选（右）
-  Widget _buildTwoRows(bool hasQuickOptions) {
-    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // 第一行：已选统计（靠左）
-        Text(
-          '已选：${_selectedFiles.length}  |  ${FormatUtil.size(_selectedTotalSize)}',
-          style: TextStyle(fontSize: 12, color: secondaryLabelColor),
-        ),
-        const SizedBox(height: 8),
-        // 第二行：快捷选项 + 全选（靠右，空间不足时缩放）
-        Align(
-          alignment: Alignment.centerRight,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (hasQuickOptions) ...[_buildQuickOptions(), const SizedBox(width: 12)],
-                _buildSelectAll(),
-              ],
-            ),
           ),
         ),
       ],
