@@ -45,8 +45,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   final LogManager _logManager = LogManager.instance;
 
   // Compact 档标签控制器
-  late final CupertinoTabController _tabController = CupertinoTabController()
-    ..addListener(_onTabChanged);
+  late final CupertinoTabController _tabController = CupertinoTabController()..addListener(_onTabChanged);
 
   // 批量删除模式
   bool _isBatchMode = false;
@@ -102,16 +101,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   /// 导航目的地元数据：下载（带下载中徽标）/ 播放 / 设置。
   /// 供 CupertinoTabBar / 自绘侧栏共享，消除重复。
-  List<({IconData icon, IconData selectedIcon, String label, int badge})>
-  _navItems() {
+  List<({IconData icon, IconData selectedIcon, String label, int badge})> _navItems() {
     return [
       (
         icon: CupertinoIcons.cloud_download,
         selectedIcon: CupertinoIcons.cloud_download_fill,
         label: _sectionLabel(_NavSection.download),
-        badge: _taskManager.tasks
-            .where((t) => t.taskStatus == TaskStatus.downloading)
-            .length,
+        badge: _taskManager.tasks.where((t) => t.taskStatus == TaskStatus.downloading).length,
       ),
       (
         icon: CupertinoIcons.play_circle,
@@ -146,12 +142,10 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   String get _remainingTime {
     final rate = _totalDownloadRate;
     if (rate <= 0) return FormatUtil.unknownText;
-    final totalRemaining = _taskManager.tasks
-        .where((t) => t.isDownloading)
-        .fold(0, (sum, t) {
-          if (t.totalSize < 0 || t.totalDone < 0) return sum;
-          return sum + (t.totalSize - t.totalDone).clamp(0, t.totalSize);
-        });
+    final totalRemaining = _taskManager.tasks.where((t) => t.isDownloading).fold(0, (sum, t) {
+      if (t.totalSize < 0 || t.totalDone < 0) return sum;
+      return sum + (t.totalSize - t.totalDone).clamp(0, t.totalSize);
+    });
     if (totalRemaining <= 0) return FormatUtil.unknownText;
     return FormatUtil.duration(totalRemaining ~/ rate);
   }
@@ -183,8 +177,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   // ========== 任务操作 ==========
 
   Future<void> _addFromTorrentFile() async {
-    final (canProceed, downloadPath) = await SettingsManager.instance
-        .checkAndResolveDownloadPath(context);
+    final (canProceed, downloadPath) = await SettingsManager.instance.checkAndResolveDownloadPath(context);
     if (!canProceed || downloadPath == null || downloadPath.isEmpty) {
       _log('下载路径未就绪，取消添加');
       return;
@@ -229,11 +222,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         final handler = DownloadTaskHandler.instance;
         if (torrentPaths.length == 1) {
           // 单文件：解析 → 文件选择弹框 → 携带勾选提交
-          final ok = await _addSingleTorrent(
-            handler,
-            torrentPaths.single,
-            downloadPath,
-          );
+          final ok = await _addSingleTorrent(handler, torrentPaths.single, downloadPath);
           _log(ok ? '添加成功: 1个任务' : '添加失败');
         } else {
           // 多文件（批量）：逐个解析，默认全选下载
@@ -241,10 +230,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
           for (final path in torrentPaths) {
             final parsed = await handler.prepareTorrentFile(path);
             if (parsed == null) continue;
-            final hash = await handler.addTorrentFiles(
-              infoHash: parsed.infoHash,
-              torrentFile: path,
-            );
+            final hash = await handler.addTorrentFiles(infoHash: parsed.infoHash, torrentFile: path);
             if (hash != null) added++;
           }
           _log('添加成功: $added个任务（${torrentPaths.length}个文件）');
@@ -261,11 +247,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   /// 单个种子文件添加流程：解析 → 勾选文件 → 提交
   ///
   /// 返回是否添加成功；用户取消弹框视为未添加。
-  Future<bool> _addSingleTorrent(
-    DownloadTaskHandler handler,
-    String torrentPath,
-    String downloadPath,
-  ) async {
+  Future<bool> _addSingleTorrent(DownloadTaskHandler handler, String torrentPath, String downloadPath) async {
     final parsed = await handler.prepareTorrentFile(torrentPath);
     if (parsed == null) {
       _showError('解析种子文件失败');
@@ -278,10 +260,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       barrierDismissible: false,
       barrierLabel: '文件选择',
       barrierColor: const Color(0x51000000),
-      pageBuilder: (context, _, __) => FileSelectionDialog(
-        title: p.basename(torrentPath),
-        files: parsed.files,
-      ),
+      pageBuilder: (context, _, __) => FileSelectionDialog(title: p.basename(torrentPath), files: parsed.files),
     );
     if (selected == null) {
       _log('用户取消文件选择');
@@ -304,10 +283,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         canPop: false,
         child: Center(
           child: CupertinoPopupSurface(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: CupertinoActivityIndicator(radius: 14),
-            ),
+            child: Padding(padding: EdgeInsets.all(24), child: CupertinoActivityIndicator(radius: 14)),
           ),
         ),
       ),
@@ -333,10 +309,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   Future<void> _addFromMagnet({String? uri}) async {
     final raw = uri ?? _magnetController.text;
     // 逐行处理：裸 info hash 自动构造 magnet 链接
-    final lines = raw
-        .split('\n')
-        .map((l) => l.trim())
-        .where((l) => l.isNotEmpty);
+    final lines = raw.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty);
     final links = <String>[];
     for (final line in lines) {
       if (_infoHashPattern.hasMatch(line)) {
@@ -417,11 +390,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     showCupertinoDialog<void>(
       context: context,
       builder: (dialogCtx) {
-        final brightness =
-            CupertinoTheme.of(dialogCtx).brightness ?? Brightness.light;
-        final screenType = ScreenBreakpoints.typeOf(
-          MediaQuery.of(dialogCtx).size.width,
-        );
+        final brightness = CupertinoTheme.of(dialogCtx).brightness ?? Brightness.light;
+        final screenType = ScreenBreakpoints.typeOf(MediaQuery.of(dialogCtx).size.width);
         final bodyStyle = AppleTextStyles.body(brightness, screenType);
         return StatefulBuilder(
           builder: (dialogCtx, setDialogState) => CupertinoAlertDialog(
@@ -429,11 +399,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                CupertinoCheckbox(
-                  value: deleteFiles,
-                  onChanged: (v) =>
-                      setDialogState(() => deleteFiles = v ?? false),
-                ),
+                CupertinoCheckbox(value: deleteFiles, onChanged: (v) => setDialogState(() => deleteFiles = v ?? false)),
                 const SizedBox(height: 4),
                 Text('删除本地文件', style: bodyStyle),
               ],
@@ -493,9 +459,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   }
 
   void _showBatchDeleteDialog() {
-    final selectedTasks = _taskManager.tasks
-        .where((t) => _selectedTaskIds.contains(t.taskId))
-        .toList();
+    final selectedTasks = _taskManager.tasks.where((t) => _selectedTaskIds.contains(t.taskId)).toList();
     _showDeleteDialog(selectedTasks);
   }
 
@@ -507,8 +471,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       builder: (context, screenType) {
         return switch (screenType) {
           ScreenType.compact => _buildCompactScaffold(context),
-          ScreenType.medium ||
-          ScreenType.expanded => _buildSidebarScaffold(context),
+          ScreenType.medium || ScreenType.expanded => _buildSidebarScaffold(context),
         };
       },
     );
@@ -522,11 +485,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
         child: IndexedStack(
           index: _section.index,
-          children: [
-            _buildMainContent(context),
-            _buildPlaybackPlaceholder(context),
-            const SettingsBody(),
-          ],
+          children: [_buildMainContent(context), _buildPlaybackPlaceholder(context), const SettingsBody()],
         ),
       ),
     );
@@ -548,23 +507,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     final items = _navItems();
     return CupertinoTabScaffold(
       controller: _tabController,
-      backgroundColor: CupertinoColors.systemGroupedBackground.resolveFrom(
-        context,
-      ),
+      backgroundColor: CupertinoColors.systemGroupedBackground.resolveFrom(context),
       tabBar: CupertinoTabBar(
         items: [
           for (final item in items)
             BottomNavigationBarItem(
-              icon: _navIcon(
-                item.icon,
-                item.badge,
-                color: CupertinoColors.inactiveGray.resolveFrom(context),
-              ),
-              activeIcon: _navIcon(
-                item.selectedIcon,
-                0,
-                color: CupertinoColors.activeBlue.resolveFrom(context),
-              ),
+              icon: _navIcon(item.icon, item.badge, color: CupertinoColors.inactiveGray.resolveFrom(context)),
+              activeIcon: _navIcon(item.selectedIcon, 0, color: CupertinoColors.activeBlue.resolveFrom(context)),
               label: item.label,
             ),
         ],
@@ -572,10 +521,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       tabBuilder: (context, index) {
         return CupertinoTabView(
           builder: (context) {
-            return Stack(
-              children: [
-                Column(children: [Expanded(child: _buildTabContent(index))]),
-              ],
+            return SafeArea(
+              child: Column(children: [Expanded(child: _buildTabContent(index))]),
             );
           },
         );
@@ -592,26 +539,15 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   Widget _buildSidebarScaffold(BuildContext context) {
     return CupertinoPageScaffold(
       // 设置与内容区相同的背景色，避免 Container 未填满时透出默认白色
-      backgroundColor: CupertinoColors.systemGroupedBackground.resolveFrom(
-        context,
-      ),
+      backgroundColor: CupertinoColors.systemGroupedBackground.resolveFrom(context),
       child: Row(
         children: [
           // 自绘侧栏
-          AppSidebar(
-            currentIndex: _selectedNavIndex,
-            onTap: _onNavSelected,
-            items: _navItems(),
-          ),
+          AppSidebar(currentIndex: _selectedNavIndex, onTap: _onNavSelected, items: _navItems()),
           // 分割线
-          Container(
-            width: 1,
-            color: CupertinoColors.separator.resolveFrom(context),
-          ),
+          Container(width: 1, color: CupertinoColors.separator.resolveFrom(context)),
           Expanded(
-            child: Column(
-              children: [Expanded(child: _buildSectionBody(context))],
-            ),
+            child: Column(children: [Expanded(child: _buildSectionBody(context))]),
           ),
         ],
       ),
@@ -622,25 +558,14 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   /// 播放占位页（功能开发中）
   Widget _buildPlaybackPlaceholder(BuildContext context) {
-    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
-      context,
-    );
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          BounceIn(
-            child: Icon(
-              CupertinoIcons.play_circle,
-              size: 64,
-              color: secondaryLabelColor,
-            ),
-          ),
+          BounceIn(child: Icon(CupertinoIcons.play_circle, size: 64, color: secondaryLabelColor)),
           const SizedBox(height: 16),
-          Text(
-            '播放功能开发中',
-            style: TextStyle(color: secondaryLabelColor, fontSize: 16),
-          ),
+          Text('播放功能开发中', style: TextStyle(color: secondaryLabelColor, fontSize: 16)),
         ],
       ),
     );
@@ -650,8 +575,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   /// 底部状态栏组件
   Widget _buildStatusBar(BuildContext context) {
-    final brightness =
-        CupertinoTheme.of(context).brightness ?? Brightness.light;
+    final brightness = CupertinoTheme.of(context).brightness ?? Brightness.light;
     final screenType = ScreenTypeProvider.of(context);
     final calloutTextStyle = AppleTextStyles.callout(brightness, screenType);
 
@@ -664,21 +588,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       child: Row(
         children: [
           // 下载速度
-          Icon(
-            CupertinoIcons.arrow_down,
-            size: calloutTextStyle.fontSize,
-            color: calloutTextStyle.color,
-          ),
+          Icon(CupertinoIcons.arrow_down, size: calloutTextStyle.fontSize, color: calloutTextStyle.color),
           const SizedBox(width: 2),
           Text(FormatUtil.speed(_totalDownloadRate), style: calloutTextStyle),
           // 分隔符
           const SizedBox(width: 16),
           // 剩余时间
-          Icon(
-            CupertinoIcons.clock,
-            size: calloutTextStyle.fontSize,
-            color: calloutTextStyle.color,
-          ),
+          Icon(CupertinoIcons.clock, size: calloutTextStyle.fontSize, color: calloutTextStyle.color),
           const SizedBox(width: 2),
           Text(_remainingTime, style: calloutTextStyle),
         ],
@@ -690,15 +606,11 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   /// 主内容区
   Widget _buildMainContent(BuildContext context) {
-    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
-      context,
-    );
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
     final cupertinoTextTheme = CupertinoTheme.of(context).textTheme;
     final textStyle = cupertinoTextTheme.textStyle;
     final tasks = _taskManager.tasks;
-    final downloadingCount = _taskManager.tasks
-        .where((t) => t.isDownloading)
-        .length;
+    final downloadingCount = _taskManager.tasks.where((t) => t.isDownloading).length;
     final totalCount = _taskManager.tasks.length;
     final selectedCount = _selectedTaskIds.length;
 
@@ -720,9 +632,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                       });
                     },
                     preIcon: Icon(
-                      _isBatchMode
-                          ? CupertinoIcons.xmark
-                          : CupertinoIcons.checkmark,
+                      _isBatchMode ? CupertinoIcons.xmark : CupertinoIcons.checkmark,
                       color: textStyle.color,
                       size: textStyle.fontSize,
                     ),
@@ -731,20 +641,11 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                   // 删除
                   if (_isBatchMode) ...[
                     _buildTaskOperationBtn(
-                      onPressed: selectedCount > 0
-                          ? _showBatchDeleteDialog
-                          : null,
+                      onPressed: selectedCount > 0 ? _showBatchDeleteDialog : null,
                       preIcon: selectedCount > 0
-                          ? Icon(
-                              CupertinoIcons.trash,
-                              color: textStyle.color,
-                              size: textStyle.fontSize,
-                            )
+                          ? Icon(CupertinoIcons.trash, color: textStyle.color, size: textStyle.fontSize)
                           : null,
-                      child: Text(
-                        '删除',
-                        style: selectedCount > 0 ? textStyle : null,
-                      ),
+                      child: Text('删除', style: selectedCount > 0 ? textStyle : null),
                     ),
                   ] else ...[
                     // 全部开始
@@ -758,11 +659,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                               }
                             }
                           : null,
-                      preIcon: Icon(
-                        CupertinoIcons.play_arrow,
-                        color: textStyle.color,
-                        size: textStyle.fontSize,
-                      ),
+                      preIcon: Icon(CupertinoIcons.play_arrow, color: textStyle.color, size: textStyle.fontSize),
                       child: Text('全部开始', style: textStyle),
                     ),
                     // 全部暂停
@@ -776,11 +673,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                               }
                             }
                           : null,
-                      preIcon: Icon(
-                        CupertinoIcons.pause,
-                        color: textStyle.color,
-                        size: textStyle.fontSize,
-                      ),
+                      preIcon: Icon(CupertinoIcons.pause, color: textStyle.color, size: textStyle.fontSize),
                       child: Text('全部暂停', style: textStyle),
                     ),
                   ],
@@ -788,20 +681,12 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                   CupertinoMenuAnchor(
                     menuChildren: [
                       CupertinoMenuItem(
-                        leading: Icon(
-                          CupertinoIcons.link,
-                          color: textStyle.color,
-                          size: textStyle.fontSize,
-                        ),
+                        leading: Icon(CupertinoIcons.link, color: textStyle.color, size: textStyle.fontSize),
                         onPressed: () => _showMagnetInputDialog(),
                         child: Text('添加链接', style: textStyle),
                       ),
                       CupertinoMenuItem(
-                        leading: Icon(
-                          CupertinoIcons.bluetooth,
-                          color: textStyle.color,
-                          size: textStyle.fontSize,
-                        ),
+                        leading: Icon(CupertinoIcons.bluetooth, color: textStyle.color, size: textStyle.fontSize),
                         onPressed: () => _addFromTorrentFile(),
                         child: Text('添加 BT', style: textStyle),
                       ),
@@ -810,11 +695,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                       return _buildTaskOperationBtn(
                         onPressed: () => controller.open(),
                         child: Text('添加任务', style: textStyle),
-                        preIcon: Icon(
-                          CupertinoIcons.plus,
-                          color: textStyle.color,
-                          size: textStyle.fontSize,
-                        ),
+                        preIcon: Icon(CupertinoIcons.plus, color: textStyle.color, size: textStyle.fontSize),
                       );
                     },
                   ),
@@ -830,37 +711,18 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      BounceIn(
-                        child: Icon(
-                          CupertinoIcons.cloud_download,
-                          size: 64,
-                          color: secondaryLabelColor,
-                        ),
-                      ),
+                      BounceIn(child: Icon(CupertinoIcons.cloud_download, size: 64, color: secondaryLabelColor)),
                       const SizedBox(height: 16),
-                      Text(
-                        '暂无下载任务',
-                        style: TextStyle(
-                          color: secondaryLabelColor,
-                          fontSize: 16,
-                        ),
-                      ),
+                      Text('暂无下载任务', style: TextStyle(color: secondaryLabelColor, fontSize: 16)),
                     ],
                   ),
                 )
               : ListView.separated(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   itemCount: tasks.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
-                    return FadeSlideIn(
-                      delayMs: index * 60,
-                      offset: 16,
-                      child: _buildTaskItem(tasks[index]),
-                    );
+                    return FadeSlideIn(delayMs: index * 60, offset: 16, child: _buildTaskItem(tasks[index]));
                   },
                 ),
         ),
@@ -891,8 +753,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     Navigator.push(
       context,
       CupertinoPageRoute(
-        builder: (_) =>
-            VideoPlayerPage(taskId: taskId, fileIndex: fileIndex, title: title),
+        builder: (_) => VideoPlayerPage(taskId: taskId, fileIndex: fileIndex, title: title),
       ),
     );
   }
@@ -907,26 +768,17 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       builder: (context, child) {
         final primaryColor = CupertinoTheme.of(context).primaryColor;
         final systemRedColor = CupertinoColors.systemRed.resolveFrom(context);
-        final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
-          context,
-        );
-        final systemGrey5Color = CupertinoColors.systemGrey5.resolveFrom(
-          context,
-        );
-        final rawProgress = task.progress > 1.0
-            ? task.progress / 100.0
-            : task.progress;
-        final isFinished =
-            task.isCompleted || task.taskStatus == TaskStatus.completed;
+        final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
+        final systemGrey5Color = CupertinoColors.systemGrey5.resolveFrom(context);
+        final rawProgress = task.progress > 1.0 ? task.progress / 100.0 : task.progress;
+        final isFinished = task.isCompleted || task.taskStatus == TaskStatus.completed;
         final isDownloading = task.isDownloading;
         final isPaused = task.isPaused;
         final isSelected = _selectedTaskIds.contains(task.taskId);
         final isInvalidated = task.taskStatus == TaskStatus.invalidated;
         // 单文件 HTTP 视频任务：支持直接进入播放页（边下边播）
         final isHttpVideo =
-            task.key?.keyType == kKeyTypeHttp &&
-            task.taskId != null &&
-            VideoUtil.isVideo(task.filename ?? task.name);
+            task.key?.keyType == kKeyTypeHttp && task.taskId != null && VideoUtil.isVideo(task.filename ?? task.name);
 
         return GestureDetector(
           onLongPress: !_isBatchMode && !isInvalidated && task.taskId != null
@@ -934,15 +786,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               : null,
           onTap: _isBatchMode && task.taskId != null
               ? () => _toggleTaskSelection(task.taskId!)
-              : !_isBatchMode &&
-                    !isInvalidated &&
-                    task.key?.keyType == kKeyTypeBt
-              ? () => Navigator.push(
-                  context,
-                  CupertinoPageRoute(
-                    builder: (_) => TaskDetailPage(task: task),
-                  ),
-                )
+              : !_isBatchMode && !isInvalidated && task.key?.keyType == kKeyTypeBt
+              ? () => Navigator.push(context, CupertinoPageRoute(builder: (_) => TaskDetailPage(task: task)))
               : !_isBatchMode && !isInvalidated && isHttpVideo
               ? () => _openPlayer(task.taskId!, 0, task.filename ?? task.name)
               : null,
@@ -952,23 +797,14 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               decoration: BoxDecoration(
                 color: systemGrey5Color,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: CupertinoColors.separator.resolveFrom(context),
-                  width: 0.5,
-                ),
+                border: Border.all(color: CupertinoColors.separator.resolveFrom(context), width: 0.5),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 child: Row(
                   children: [
                     if (_isBatchMode)
-                      CupertinoCheckbox(
-                        value: isSelected,
-                        onChanged: (_) => _toggleTaskSelection(task.taskId!),
-                      ),
+                      CupertinoCheckbox(value: isSelected, onChanged: (_) => _toggleTaskSelection(task.taskId!)),
                     Container(
                       width: 44,
                       height: 44,
@@ -996,10 +832,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                         children: [
                           Text(
                             task.displayName,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14,
-                            ),
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -1008,8 +841,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                             const SizedBox(height: 6),
                             AnimatedProgress(
                               value: rawProgress.clamp(0.0, 1.0),
-                              backgroundColor: CupertinoColors.systemGrey4
-                                  .resolveFrom(context),
+                              backgroundColor: CupertinoColors.systemGrey4.resolveFrom(context),
                               valueColor: primaryColor,
                             ),
                           ],
@@ -1021,14 +853,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                                   // 已下载/总量：除完成外始终显示
                                   isFinished
                                       ? task.taskStatus.description
-                                      : _formatProgress(
-                                          task.totalDone,
-                                          task.totalSize,
-                                        ),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: secondaryLabelColor,
-                                  ),
+                                      : _formatProgress(task.totalDone, task.totalSize),
+                                  style: TextStyle(fontSize: 12, color: secondaryLabelColor),
                                 ),
                               ),
                               // 右侧信息：下载中显示进度+速率，暂停/其他状态显示状态文字
@@ -1038,21 +864,14 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                                     task.progressPercent,
                                     FormatUtil.speed(task.downloadRate),
                                   ].where((s) => s.isNotEmpty).join('  '),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: primaryColor,
-                                    fontWeight: FontWeight.w500,
-                                  ),
+                                  style: TextStyle(fontSize: 12, color: primaryColor, fontWeight: FontWeight.w500),
                                 )
                               else if (!isFinished)
                                 Text(
                                   task.taskStatus.description,
                                   style: TextStyle(
                                     fontSize: 12,
-                                    color: TaskStatusStyle.of(
-                                      task.taskStatus,
-                                      context,
-                                    ),
+                                    color: TaskStatusStyle.of(task.taskStatus, context),
                                     fontWeight: FontWeight.w500,
                                   ),
                                 ),
@@ -1065,50 +884,27 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (isInvalidated)
-                            Text(
-                              '已失效',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: secondaryLabelColor,
-                              ),
-                            ),
+                          if (isInvalidated) Text('已失效', style: TextStyle(fontSize: 11, color: secondaryLabelColor)),
                           if (isInvalidated) const SizedBox(width: 8),
                           if (!isInvalidated && isHttpVideo)
                             SpringScale(
-                              onTap: () => _openPlayer(
-                                task.taskId!,
-                                0,
-                                task.filename ?? task.name,
-                              ),
-                              child: Icon(
-                                CupertinoIcons.play_circle,
-                                color: primaryColor,
-                                size: 22,
-                              ),
+                              onTap: () => _openPlayer(task.taskId!, 0, task.filename ?? task.name),
+                              child: Icon(CupertinoIcons.play_circle, color: primaryColor, size: 22),
                             ),
-                          if (!isInvalidated && isHttpVideo)
-                            const SizedBox(width: 12),
+                          if (!isInvalidated && isHttpVideo) const SizedBox(width: 12),
                           if (!isInvalidated && !isFinished)
                             SpringScale(
                               onTap: () => _togglePause(task),
                               child: Icon(
-                                isPaused
-                                    ? CupertinoIcons.play_arrow
-                                    : CupertinoIcons.pause,
+                                isPaused ? CupertinoIcons.play_arrow : CupertinoIcons.pause,
                                 color: primaryColor,
                                 size: 22,
                               ),
                             ),
-                          if (!isInvalidated && !isFinished)
-                            const SizedBox(width: 12),
+                          if (!isInvalidated && !isFinished) const SizedBox(width: 12),
                           SpringScale(
                             onTap: () => _showDeleteDialog([task]),
-                            child: Icon(
-                              CupertinoIcons.trash,
-                              color: systemRedColor,
-                              size: 22,
-                            ),
+                            child: Icon(CupertinoIcons.trash, color: systemRedColor, size: 22),
                           ),
                         ],
                       ),
