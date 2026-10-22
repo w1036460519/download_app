@@ -82,11 +82,7 @@ class ResponsiveValue {
   }
 
   /// 根据屏幕类型选择属性值
-  static T select<T>(
-    BuildContext context, {
-    required T mobile,
-    required T desktop,
-  }) {
+  static T select<T>(BuildContext context, {required T mobile, required T desktop}) {
     return screenType(context) == ScreenType.compact ? mobile : desktop;
   }
 
@@ -99,7 +95,7 @@ class ResponsiveValue {
   static bool isDesktop(BuildContext context) => hasSidebar(context);
 
   /// 当前是否为移动端
-  static bool isMobile(BuildContext context) => !hasSidebar(context);
+  static bool isMobile(BuildContext context) => screenType(context) == ScreenType.compact;
 }
 
 /// 屏幕类型提供者（InheritedWidget）
@@ -124,9 +120,7 @@ class ScreenTypeProvider extends StatefulWidget {
 
   /// 获取当前屏幕类型（自动响应窗口变化）
   static ScreenType of(BuildContext context) {
-    return context
-        .dependOnInheritedWidgetOfExactType<_ScreenTypeInherited>()!
-        .screenType;
+    return context.dependOnInheritedWidgetOfExactType<_ScreenTypeInherited>()!.screenType;
   }
 
   @override
@@ -139,10 +133,7 @@ class _ScreenTypeProviderState extends State<ScreenTypeProvider> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final screenType = ScreenBreakpoints.typeOf(constraints.maxWidth);
-        return _ScreenTypeInherited(
-          screenType: screenType,
-          child: widget.child,
-        );
+        return _ScreenTypeInherited(screenType: screenType, child: widget.child);
       },
     );
   }
@@ -163,26 +154,17 @@ class _ScreenTypeInherited extends InheritedWidget {
 ///
 /// 根据是否有侧边栏返回不同间距値
 class AdaptiveSpacing {
-  static double xs(BuildContext context) =>
-      ResponsiveValue.select(context, mobile: 4.0, desktop: 3.0);
-  static double sm(BuildContext context) =>
-      ResponsiveValue.select(context, mobile: 8.0, desktop: 6.0);
-  static double md(BuildContext context) =>
-      ResponsiveValue.select(context, mobile: 16.0, desktop: 12.0);
-  static double lg(BuildContext context) =>
-      ResponsiveValue.select(context, mobile: 24.0, desktop: 16.0);
-  static double xl(BuildContext context) =>
-      ResponsiveValue.select(context, mobile: 32.0, desktop: 24.0);
+  static double xs(BuildContext context) => ResponsiveValue.select(context, mobile: 4.0, desktop: 3.0);
+  static double sm(BuildContext context) => ResponsiveValue.select(context, mobile: 8.0, desktop: 6.0);
+  static double md(BuildContext context) => ResponsiveValue.select(context, mobile: 16.0, desktop: 12.0);
+  static double lg(BuildContext context) => ResponsiveValue.select(context, mobile: 24.0, desktop: 16.0);
+  static double xl(BuildContext context) => ResponsiveValue.select(context, mobile: 32.0, desktop: 24.0);
 }
 
 /// 自适应字体大小
 class AdaptiveFontSize {
-  static double small(BuildContext context) =>
-      ResponsiveValue.select(context, mobile: 13.0, desktop: 12.0);
-  static double medium(BuildContext context) =>
-      ResponsiveValue.select(context, mobile: 16.0, desktop: 14.0);
-  static double large(BuildContext context) =>
-      ResponsiveValue.select(context, mobile: 20.0, desktop: 17.0);
-  static double xLarge(BuildContext context) =>
-      ResponsiveValue.select(context, mobile: 24.0, desktop: 20.0);
+  static double small(BuildContext context) => ResponsiveValue.select(context, mobile: 13.0, desktop: 12.0);
+  static double medium(BuildContext context) => ResponsiveValue.select(context, mobile: 16.0, desktop: 14.0);
+  static double large(BuildContext context) => ResponsiveValue.select(context, mobile: 20.0, desktop: 17.0);
+  static double xLarge(BuildContext context) => ResponsiveValue.select(context, mobile: 24.0, desktop: 20.0);
 }

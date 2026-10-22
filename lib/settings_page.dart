@@ -1,11 +1,12 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:download_app/components/common/text_styles.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'components/common/colors.dart';
 import 'components/common/sizes.dart';
-import 'components/dropdown/adapt_dropdown.dart';
 import 'components/switch/adapt_switch.dart';
 import 'engine/engine_config.dart';
 import 'settings_manager.dart';
@@ -32,6 +33,7 @@ class _SettingsBodyState extends State<SettingsBody> {
   late TextEditingController _proxyPasswordController;
   late TextEditingController _downloadLimitController;
   late TextEditingController _uploadLimitController;
+  late TextEditingController _maxConcurrentController;
 
   @override
   void initState() {
@@ -51,6 +53,7 @@ class _SettingsBodyState extends State<SettingsBody> {
     _uploadLimitController = TextEditingController(
       text: _engine.uploadRateLimitKbps > 0 ? _engine.uploadRateLimitKbps.toString() : '',
     );
+    _maxConcurrentController = TextEditingController(text: _engine.maxConcurrentDownloads.toString());
   }
 
   @override
@@ -61,29 +64,28 @@ class _SettingsBodyState extends State<SettingsBody> {
     _proxyPasswordController.dispose();
     _downloadLimitController.dispose();
     _uploadLimitController.dispose();
+    _maxConcurrentController.dispose();
     super.dispose();
+  }
+
+  /// 根据平台类型返回统一的行高
+  ///
+  /// - Desktop (PC): 32 pt
+  /// - Tablet/Mobile (iPad/Mobile): 36 pt
+  double _platformRowHeight(BuildContext context) {
+    final screenType = ScreenTypeProvider.of(context);
+    return screenType == ScreenType.expanded ? 32.0 : 40.0;
   }
 
   @override
   Widget build(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    final isCompact = !ResponsiveValue.hasSidebar(context);
     return ListenableBuilder(
       listenable: _engine,
       builder: (context, _) {
         return ListenableBuilder(
           listenable: _settings,
           builder: (context, child) {
-            return Container(
-              color: AppleColors.groupedBackground(brightness),
-              // 紧凑模式隐藏滚动条，其他模式显示滚动条
-              child: isCompact
-                  ? ScrollConfiguration(
-                      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-                      child: _buildScrollContent(),
-                    )
-                  : _buildScrollContent(),
-            );
+            return Container(child: _buildScrollContent());
           },
         );
       },
@@ -106,56 +108,64 @@ class _SettingsBodyState extends State<SettingsBody> {
 
   // ========== 外观 ==========
 
-  Widget _buildAppearanceSection() {
+  Widget _buildFormSection({Widget? header, required List<Widget> children}) {
     return CupertinoFormSection.insetGrouped(
-      header: const Text('外观'),
-      children: [CupertinoFormRow(prefix: const Text('主题风格'), child: _buildThemeTrailing())],
+      backgroundColor: CupertinoColors.transparent,
+      decoration: BoxDecoration(
+        color: CupertinoColors.tertiarySystemBackground.resolveFrom(context),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      header: header,
+      children: children,
     );
   }
 
-  Widget _buildThemeTrailing() {
+  Widget _buildFormRow({Widget? prefix, required Widget child}) {
+    return CupertinoFormRow(prefix: prefix, child: child);
+  }
+
+  Widget _buildAppearanceSection() {
     final brightness = Theme.of(context).brightness;
     final screenType = ScreenBreakpoints.typeOf(MediaQuery.sizeOf(context).width);
-    final unselectedColor = AppleColors.label(brightness);
-    return SegmentedButton<AppThemeMode>(
-      showSelectedIcon: false,
-      style: ButtonStyle(
-        alignment: Alignment.center,
-        shape: WidgetStateProperty.all(const StadiumBorder()),
-        side: WidgetStateProperty.all(BorderSide.none),
-        padding: WidgetStateProperty.all(const EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
-        textStyle: WidgetStateProperty.all(
-          TextStyle(
-            fontSize: AppleSizes.body(screenType),
-            fontWeight: screenType == ScreenType.expanded ? FontWeight.w600 : FontWeight.w400,
+    TextStyle textStyle = AppTextStyles.body(brightness, screenType);
+    return _buildFormSection(
+      header: const Text('外观'),
+      children: [
+        _buildFormRow(
+          prefix: const Text('主题风格'),
+          child: SizedBox(
+            height: _platformRowHeight(context),
+            width: 220,
+            child: GlassSegmentedControl(
+              segments: const [
+                GlassSegment(label: '系统'),
+                GlassSegment(label: '浅色'),
+                GlassSegment(label: '深色'),
+              ],
+              selectedIndex: _settings.themeMode.index,
+              onSegmentSelected: (index) {
+                setState(() => _settings.themeMode = AppThemeMode.values[index]);
+              },
+
+              // 选中背景
+              indicatorColor: CupertinoTheme.of(context).primaryColor,
+              // 未选中轨道色
+              backgroundColor: AppColors.unActive(brightness),
+              // 选文字样式
+              selectedTextStyle: TextStyle(
+                fontSize: textStyle.fontSize,
+                fontWeight: textStyle.fontWeight,
+                color: CupertinoTheme.of(context).primaryContrastingColor,
+              ),
+              // 未选中文字样式
+              unselectedTextStyle: textStyle,
+              height: _platformRowHeight(context),
+              useOwnLayer: true,
+              padding: const EdgeInsets.all(0),
+            ),
           ),
         ),
-        foregroundColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return Colors.white;
-          }
-          return unselectedColor;
-        }),
-        iconColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return Colors.white;
-          }
-          return unselectedColor;
-        }),
-        backgroundColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return AppleColors.highlight(brightness);
-          }
-          return brightness == Brightness.dark ? const Color(0xFF353535) : const Color(0xFFE4E4E4);
-        }),
-      ),
-      segments: const [
-        ButtonSegment(value: AppThemeMode.system, icon: Icon(Icons.contrast), label: Text('系统')),
-        ButtonSegment(value: AppThemeMode.light, icon: Icon(Icons.light_mode), label: Text('浅色')),
-        ButtonSegment(value: AppThemeMode.dark, icon: Icon(Icons.dark_mode), label: Text('深色')),
       ],
-      selected: {_settings.themeMode},
-      onSelectionChanged: (values) => setState(() => _settings.themeMode = values.first),
     );
   }
 
@@ -168,32 +178,58 @@ class _SettingsBodyState extends State<SettingsBody> {
 
     final children = <Widget>[
       // 同时下载数
-      CupertinoFormRow(
+      _buildFormRow(
         prefix: const Text('同时下载数'),
-        child: AdaptDropdown<int>(
-          value: _engine.maxConcurrentDownloads,
-          items: List.generate(10, (i) => i + 1),
-          labelBuilder: (v) => '$v 个任务',
-          onChanged: (v) {
-            if (v != null) {
-              setState(() => _engine.maxConcurrentDownloads = v);
-            }
-          },
+        child: SizedBox(
+          height: _platformRowHeight(context),
+          width: 200,
+          child: CupertinoTextField(
+            controller: _maxConcurrentController,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            textAlign: TextAlign.right,
+            placeholder: '1-10',
+            cursorColor: CupertinoTheme.of(context).primaryColor,
+            decoration: null,
+            onChanged: (value) {
+              final num = int.tryParse(value);
+              if (num == null) return;
+
+              final clamped = num.clamp(1, 10);
+
+              // 同时更新内部值和显示
+              setState(() {
+                _engine.maxConcurrentDownloads = clamped;
+                // 如果输入值超出范围，自动修正显示
+                if (num != clamped) {
+                  _maxConcurrentController.text = clamped.toString();
+                  _maxConcurrentController.selection = TextSelection.collapsed(offset: clamped.toString().length);
+                }
+              });
+            },
+          ),
         ),
       ),
       // 下载/上传限速
-      CupertinoFormRow(
+      _buildFormRow(
         prefix: const Text('下载/上传限速'),
-        child: AdaptSwitch(
-          value: _engine.speedLimitEnabled,
-          onChanged: (v) => setState(() => _engine.speedLimitEnabled = v),
+        child: SizedBox(
+          height: _platformRowHeight(context),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: AdaptSwitch(
+              value: _engine.speedLimitEnabled,
+              onChanged: (v) => setState(() => _engine.speedLimitEnabled = v),
+            ),
+          ),
         ),
       ),
       // 限速开启时显示输入框
       if (_engine.speedLimitEnabled) ...[
-        CupertinoFormRow(
+        _buildFormRow(
           prefix: const Text('下载限速'),
           child: SizedBox(
+            height: _platformRowHeight(context),
             width: 200,
             child: CupertinoTextField(
               controller: _downloadLimitController,
@@ -201,13 +237,16 @@ class _SettingsBodyState extends State<SettingsBody> {
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               textAlign: TextAlign.right,
               placeholder: 'KB/s',
+              cursorColor: CupertinoTheme.of(context).primaryColor,
+              decoration: null,
               onChanged: (value) => setState(() => _engine.downloadRateLimitKbps = int.tryParse(value) ?? 0),
             ),
           ),
         ),
-        CupertinoFormRow(
+        _buildFormRow(
           prefix: const Text('上传限速'),
           child: SizedBox(
+            height: _platformRowHeight(context),
             width: 200,
             child: CupertinoTextField(
               controller: _uploadLimitController,
@@ -215,6 +254,8 @@ class _SettingsBodyState extends State<SettingsBody> {
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               textAlign: TextAlign.right,
               placeholder: 'KB/s',
+              cursorColor: CupertinoTheme.of(context).primaryColor,
+              decoration: null,
               onChanged: (value) => setState(() => _engine.uploadRateLimitKbps = int.tryParse(value) ?? 0),
             ),
           ),
@@ -222,11 +263,17 @@ class _SettingsBodyState extends State<SettingsBody> {
       ],
       // 移动网络下载开关（仅移动端）
       if (_settings.isMobile)
-        CupertinoFormRow(
+        _buildFormRow(
           prefix: const Text('移动网络下载'),
-          child: AdaptSwitch(
-            value: _settings.mobileNetworkEnabled ?? false,
-            onChanged: (v) => setState(() => _settings.mobileNetworkEnabled = v),
+          child: SizedBox(
+            height: _platformRowHeight(context),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: AdaptSwitch(
+                value: _settings.mobileNetworkEnabled ?? false,
+                onChanged: (v) => setState(() => _settings.mobileNetworkEnabled = v),
+              ),
+            ),
           ),
         ),
       // 下载路径（仅桌面端宽屏显示）
@@ -234,40 +281,46 @@ class _SettingsBodyState extends State<SettingsBody> {
         GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: _pickFolder,
-          child: CupertinoFormRow(
+          child: _buildFormRow(
             prefix: const Text('下载路径'),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Tooltip(
-                    message: displayPath,
-                    child: Text(
-                      displayPath,
-                      style: TextStyle(color: CupertinoColors.secondaryLabel.resolveFrom(context)),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textDirection: TextDirection.rtl,
-                      textAlign: TextAlign.right,
+            child: SizedBox(
+              height: _platformRowHeight(context),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Tooltip(
+                        message: displayPath,
+                        child: Text(
+                          displayPath,
+                          style: TextStyle(color: CupertinoColors.secondaryLabel.resolveFrom(context)),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textDirection: TextDirection.rtl,
+                          textAlign: TextAlign.right,
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.chevron_right,
+                        size: AppSizes.title3(screenType),
+                        color: AppColors.label(brightness),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: Icon(
-                    Icons.chevron_right,
-                    size: AppleSizes.title3(screenType),
-                    color: AppleColors.label(brightness),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
     ];
 
-    return CupertinoFormSection.insetGrouped(header: const Text('传输设置'), children: children);
+    return _buildFormSection(header: const Text('传输设置'), children: children);
   }
 
   /// 文件夹选择（桌面端 + Android 统一入口）
@@ -286,20 +339,32 @@ class _SettingsBodyState extends State<SettingsBody> {
   // ========== BT 做种 ==========
 
   Widget _buildSeedingSection() {
-    return CupertinoFormSection.insetGrouped(
+    return _buildFormSection(
       header: const Text('BT 做种'),
       children: [
-        CupertinoFormRow(
+        _buildFormRow(
           prefix: const Text('分享'),
-          child: AdaptSwitch(
-            value: _engine.seedingEnabled,
-            onChanged: (v) => setState(() => _engine.seedingEnabled = v),
+          child: SizedBox(
+            height: _platformRowHeight(context),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: AdaptSwitch(
+                value: _engine.seedingEnabled,
+                onChanged: (v) => setState(() => _engine.seedingEnabled = v),
+              ),
+            ),
           ),
         ),
         if (_engine.seedingEnabled)
-          CupertinoFormRow(
+          _buildFormRow(
             prefix: const Text('分享上限'),
-            child: Text('3 倍', style: TextStyle(color: CupertinoColors.secondaryLabel.resolveFrom(context))),
+            child: SizedBox(
+              height: _platformRowHeight(context),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Text('3 倍', style: TextStyle(color: CupertinoColors.secondaryLabel.resolveFrom(context))),
+              ),
+            ),
           ),
       ],
     );
@@ -308,14 +373,20 @@ class _SettingsBodyState extends State<SettingsBody> {
   // ========== 通知 ==========
 
   Widget _buildNotificationSection() {
-    return CupertinoFormSection.insetGrouped(
+    return _buildFormSection(
       header: const Text('通知'),
       children: [
-        CupertinoFormRow(
+        _buildFormRow(
           prefix: const Text('任务完成提示'),
-          child: AdaptSwitch(
-            value: _settings.notifyOnComplete,
-            onChanged: (v) => setState(() => _settings.notifyOnComplete = v),
+          child: SizedBox(
+            height: _platformRowHeight(context),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: AdaptSwitch(
+                value: _settings.notifyOnComplete,
+                onChanged: (v) => setState(() => _settings.notifyOnComplete = v),
+              ),
+            ),
           ),
         ),
       ],
@@ -325,31 +396,44 @@ class _SettingsBodyState extends State<SettingsBody> {
   // ========== 代理 ==========
 
   Widget _buildProxySection() {
-    return CupertinoFormSection.insetGrouped(
+    return _buildFormSection(
       header: const Text('代理设置'),
       children: [
         // 代理开关
-        CupertinoFormRow(
+        _buildFormRow(
           prefix: const Text('代理'),
-          child: AdaptSwitch(value: _engine.proxyEnabled, onChanged: (v) => setState(() => _engine.proxyEnabled = v)),
+          child: SizedBox(
+            height: _platformRowHeight(context),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: AdaptSwitch(
+                value: _engine.proxyEnabled,
+                onChanged: (v) => setState(() => _engine.proxyEnabled = v),
+              ),
+            ),
+          ),
         ),
         // 代理开启后显示配置行
         if (_engine.proxyEnabled) ...[
-          CupertinoFormRow(
+          _buildFormRow(
             prefix: const Text('服务器'),
             child: SizedBox(
+              height: _platformRowHeight(context),
               width: 200,
               child: CupertinoTextField(
                 controller: _proxyHostController,
                 textAlign: TextAlign.right,
                 placeholder: '代理服务器地址',
+                cursorColor: CupertinoTheme.of(context).primaryColor,
+                decoration: null,
                 onChanged: (value) => _engine.proxyHost = value,
               ),
             ),
           ),
-          CupertinoFormRow(
+          _buildFormRow(
             prefix: const Text('端口'),
             child: SizedBox(
+              height: _platformRowHeight(context),
               width: 200,
               child: CupertinoTextField(
                 controller: _proxyPortController,
@@ -357,6 +441,8 @@ class _SettingsBodyState extends State<SettingsBody> {
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 textAlign: TextAlign.right,
                 placeholder: '1-65535',
+                cursorColor: CupertinoTheme.of(context).primaryColor,
+                decoration: null,
                 onChanged: (value) {
                   final port = int.tryParse(value) ?? 0;
                   _engine.proxyPort = port.clamp(0, 65535);
@@ -365,36 +451,48 @@ class _SettingsBodyState extends State<SettingsBody> {
             ),
           ),
           // 认证开关
-          CupertinoFormRow(
+          _buildFormRow(
             prefix: const Text('认证'),
-            child: AdaptSwitch(
-              value: _engine.proxyAuthEnabled,
-              onChanged: (v) => setState(() => _engine.proxyAuthEnabled = v),
+            child: SizedBox(
+              height: _platformRowHeight(context),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: AdaptSwitch(
+                  value: _engine.proxyAuthEnabled,
+                  onChanged: (v) => setState(() => _engine.proxyAuthEnabled = v),
+                ),
+              ),
             ),
           ),
           // 认证开启后显示用户名/密码
           if (_engine.proxyAuthEnabled) ...[
-            CupertinoFormRow(
+            _buildFormRow(
               prefix: const Text('用户名'),
               child: SizedBox(
+                height: _platformRowHeight(context),
                 width: 200,
                 child: CupertinoTextField(
                   controller: _proxyUsernameController,
                   textAlign: TextAlign.right,
                   placeholder: '代理认证用户名',
+                  cursorColor: CupertinoTheme.of(context).primaryColor,
+                  decoration: null,
                   onChanged: (value) => _engine.proxyUsername = value,
                 ),
               ),
             ),
-            CupertinoFormRow(
+            _buildFormRow(
               prefix: const Text('密码'),
               child: SizedBox(
+                height: _platformRowHeight(context),
                 width: 200,
                 child: CupertinoTextField(
                   controller: _proxyPasswordController,
                   obscureText: true,
                   textAlign: TextAlign.right,
                   placeholder: '代理认证密码',
+                  cursorColor: CupertinoTheme.of(context).primaryColor,
+                  decoration: null,
                   onChanged: (value) => _engine.proxyPassword = value,
                 ),
               ),
@@ -412,9 +510,26 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
-      body: const SafeArea(child: SettingsBody()),
+    final brightness = CupertinoTheme.of(context).brightness ?? Brightness.light;
+    final screenType = ScreenBreakpoints.typeOf(MediaQuery.of(context).size.width);
+    final headlineTS = AppTextStyles.headline(brightness, screenType);
+    final isMobile = ResponsiveValue.isMobile(context);
+    return GlassScaffold(
+      backgroundColor: CupertinoColors.secondarySystemBackground.resolveFrom(context),
+      appBar: isMobile
+          ? GlassAppBar(
+              title: Text('设置', style: headlineTS),
+              leading: GlassButton(
+                icon: Icon(CupertinoIcons.back, color: headlineTS.color),
+                style: GlassButtonStyle.prominent,
+                width: 44,
+                height: 44,
+                onTap: () => Navigator.pop(context),
+              ),
+            )
+          : null,
+      extendBody: false,
+      body: const SettingsBody(),
     );
   }
 }
