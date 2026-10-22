@@ -9,7 +9,15 @@ import '../utils/responsive_layout.dart';
 import 'animations.dart';
 
 /// 侧栏导航项元数据
-typedef SidebarNavItem = ({IconData icon, IconData selectedIcon, String label, int badge});
+typedef SidebarNavItem = ({
+  dynamic section, // _NavSection 枚举，使用 dynamic 避免循环依赖
+  IconData icon,
+  IconData selectedIcon,
+  String label,
+  int badge,
+  Widget content,
+  bool visible,
+});
 
 /// 自适应侧栏组件
 ///

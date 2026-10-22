@@ -38,7 +38,7 @@ class _MyAppState extends State<MyApp> {
 
   // ============================================================
   // Material 3 主题配置
-  // 仅传递 brightness，颜色由组件层 AppleColors 直接控制
+  // 仅传递 brightness，颜色由组件层 AppColors 直接控制
   // ============================================================
 
   @override
@@ -85,20 +85,22 @@ class _MyAppState extends State<MyApp> {
     final screenType = ScreenBreakpoints.typeOf(MediaQuery.of(context).size.width);
     final baseTheme = CupertinoThemeData(
       brightness: brightness,
-      primaryColor: AppleColors.blue(brightness),
+      primaryColor: AppColors.blue(brightness),
+      barBackgroundColor: CupertinoColors.systemGroupedBackground.resolveFrom(context),
       applyThemeToAll: true,
     );
     final defaultTextTheme = baseTheme.textTheme;
     final textTheme = defaultTextTheme.copyWith(
       // 字体配置
-      textStyle: defaultTextTheme.textStyle.copyWith(fontSize: AppleSizes.body(screenType)),
-      actionTextStyle: defaultTextTheme.actionTextStyle.copyWith(fontSize: AppleSizes.body(screenType)),
-      actionSmallTextStyle: defaultTextTheme.actionSmallTextStyle.copyWith(
-        fontSize: AppleSizes.subheadline(screenType),
+      textStyle: defaultTextTheme.textStyle.copyWith(
+        fontSize: AppSizes.body(screenType),
+        color: AppColors.label(brightness),
       ),
-      navTitleTextStyle: defaultTextTheme.navTitleTextStyle.copyWith(fontSize: AppleSizes.body(screenType)),
+      actionTextStyle: defaultTextTheme.actionTextStyle.copyWith(fontSize: AppSizes.body(screenType)),
+      actionSmallTextStyle: defaultTextTheme.actionSmallTextStyle.copyWith(fontSize: AppSizes.subheadline(screenType)),
+      navTitleTextStyle: defaultTextTheme.navTitleTextStyle.copyWith(fontSize: AppSizes.body(screenType)),
       navLargeTitleTextStyle: defaultTextTheme.navLargeTitleTextStyle.copyWith(
-        fontSize: AppleSizes.largeTitle(screenType),
+        fontSize: AppSizes.largeTitle(screenType),
       ),
     );
     return baseTheme.copyWith(textTheme: textTheme);

@@ -88,7 +88,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
     final brightness = Theme.of(context).brightness;
     final hasQuickOptions = _hasFileType(_videoExts) || _hasFileType(_audioExts) || _hasFileType(_imageExts);
     final labelColor = CupertinoColors.label.resolveFrom(context);
-    final separatorColor = AppleColors.separator(brightness);
+    final separatorColor = AppColors.separator(brightness);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -102,7 +102,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
             width: dialogWidth,
             constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.85),
             decoration: BoxDecoration(
-              color: AppleColors.secondarySystemGroupedBackground(brightness),
+              color: AppColors.secondarySystemGroupedBackground(brightness),
               borderRadius: BorderRadius.circular(14),
               boxShadow: [
                 BoxShadow(
@@ -176,7 +176,7 @@ class _FileSelectionDialogState extends State<FileSelectionDialog> {
             ),
           ),
         ),
-        Container(width: 0.5, color: AppleColors.separator(brightness)),
+        Container(width: 0.5, color: AppColors.separator(brightness)),
         Expanded(
           child: GestureDetector(
             onTap: () => _confirm(),

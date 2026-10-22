@@ -12,8 +12,8 @@ import 'control_size.dart';
 /// - https://developer.apple.com/design/human-interface-guidelines/accessibility
 /// - https://developer.apple.com/design/human-interface-guidelines/typography
 /// - https://developer.apple.com/design/human-interface-guidelines/layout
-class AppleSizes {
-  AppleSizes._();
+class AppSizes {
+  AppSizes._();
 
   // ════════════════════════════════════════════════════════════════════
   // 尺寸令牌（Size Tokens）
@@ -177,44 +177,33 @@ class AppleSizes {
       screenType == ScreenType.expanded ? desktopLargeTitle : mobileLargeTitle;
 
   /// 标题 1 — Title 1（iOS 28pt / macOS 22pt）
-  static double title1(ScreenType screenType) =>
-      screenType == ScreenType.expanded ? desktopTitle1 : mobileTitle1;
+  static double title1(ScreenType screenType) => screenType == ScreenType.expanded ? desktopTitle1 : mobileTitle1;
 
   /// 标题 2 — Title 2（iOS 22pt / macOS 17pt）
-  static double title2(ScreenType screenType) =>
-      screenType == ScreenType.expanded ? desktopTitle2 : mobileTitle2;
+  static double title2(ScreenType screenType) => screenType == ScreenType.expanded ? desktopTitle2 : mobileTitle2;
 
   /// 标题 3 — Title 3（iOS 20pt / macOS 15pt）
-  static double title3(ScreenType screenType) =>
-      screenType == ScreenType.expanded ? desktopTitle3 : mobileTitle3;
+  static double title3(ScreenType screenType) => screenType == ScreenType.expanded ? desktopTitle3 : mobileTitle3;
 
   /// 提要 — Headline（iOS 17pt / macOS 13pt）
-  static double headline(ScreenType screenType) =>
-      screenType == ScreenType.expanded ? desktopHeadline : mobileHeadline;
+  static double headline(ScreenType screenType) => screenType == ScreenType.expanded ? desktopHeadline : mobileHeadline;
 
   /// 正文 — Body（iOS 17pt / macOS 13pt）
-  static double body(ScreenType screenType) =>
-      screenType == ScreenType.expanded ? desktopBody : mobileBody;
+  static double body(ScreenType screenType) => screenType == ScreenType.expanded ? desktopBody : mobileBody;
 
   /// 标注 — Callout（iOS 16pt / macOS 12pt）
-  static double callout(ScreenType screenType) =>
-      screenType == ScreenType.expanded ? desktopCallout : mobileCallout;
+  static double callout(ScreenType screenType) => screenType == ScreenType.expanded ? desktopCallout : mobileCallout;
 
   /// 副标题 — Subheadline（iOS 15pt / macOS 11pt）
   static double subheadline(ScreenType screenType) =>
-      screenType == ScreenType.expanded
-      ? desktopSubheadline
-      : mobileSubheadline;
+      screenType == ScreenType.expanded ? desktopSubheadline : mobileSubheadline;
 
   /// 脚注 — Footnote（iOS 13pt / macOS 10pt）
-  static double footnote(ScreenType screenType) =>
-      screenType == ScreenType.expanded ? desktopFootnote : mobileFootnote;
+  static double footnote(ScreenType screenType) => screenType == ScreenType.expanded ? desktopFootnote : mobileFootnote;
 
   /// 说明 1 — Caption 1（iOS 12pt / macOS 10pt）
-  static double caption1(ScreenType screenType) =>
-      screenType == ScreenType.expanded ? desktopCaption1 : mobileCaption1;
+  static double caption1(ScreenType screenType) => screenType == ScreenType.expanded ? desktopCaption1 : mobileCaption1;
 
   /// 说明 2 — Caption 2（iOS 11pt / macOS 10pt）
-  static double caption2(ScreenType screenType) =>
-      screenType == ScreenType.expanded ? desktopCaption2 : mobileCaption2;
+  static double caption2(ScreenType screenType) => screenType == ScreenType.expanded ? desktopCaption2 : mobileCaption2;
 }
