@@ -1,5 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:download_app/download_manager_page.dart';
+import 'package:download_app/download_compact_page.dart';
 import 'package:flutter_localizations/flutter_localizations.dart' as flutter_localizations;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
@@ -35,6 +35,7 @@ class MyApp extends StatefulWidget {
 
 class _MyAppState extends State<MyApp> {
   bool _initialized = false;
+  late final AppLifecycleListener _lifecycleListener;
 
   // ============================================================
   // Material 3 主题配置
@@ -44,10 +45,23 @@ class _MyAppState extends State<MyApp> {
   @override
   void initState() {
     super.initState();
+    // 监听应用生命周期，detached 时销毁 C++ 引擎避免退出崩溃
+    _lifecycleListener = AppLifecycleListener(
+      onDetach: () {
+        DownloadTaskHandler.instance.destroy();
+        LogManager.instance.i('[EXIT] 应用退出，引擎已销毁');
+      },
+    );
     // 首帧渲染完成后再初始化，避免阻塞 UI 显示
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _bootstrap();
     });
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener.dispose();
+    super.dispose();
   }
 
   Future<void> _bootstrap() async {
@@ -95,6 +109,7 @@ class _MyAppState extends State<MyApp> {
       textStyle: defaultTextTheme.textStyle.copyWith(
         fontSize: AppSizes.body(screenType),
         color: AppColors.label(brightness),
+        fontWeight: FontWeight.w500,
       ),
       actionTextStyle: defaultTextTheme.actionTextStyle.copyWith(fontSize: AppSizes.body(screenType)),
       actionSmallTextStyle: defaultTextTheme.actionSmallTextStyle.copyWith(fontSize: AppSizes.subheadline(screenType)),
@@ -112,11 +127,12 @@ class _MyAppState extends State<MyApp> {
       listenable: SettingsManager.instance,
       builder: (context, child) {
         // 根据设置解析当前亮度
-        final brightness = switch (SettingsManager.instance.themeMode) {
+        /*final brightness = switch (SettingsManager.instance.themeMode) {
           AppThemeMode.light => Brightness.light,
           AppThemeMode.dark => Brightness.dark,
           AppThemeMode.system => MediaQuery.platformBrightnessOf(context),
-        };
+        };*/
+        final brightness = MediaQuery.platformBrightnessOf(context);
         final cupertinoTheme = _buildCupertinoTheme(brightness);
         return ScreenTypeProvider(
           child: CupertinoApp(
@@ -128,7 +144,8 @@ class _MyAppState extends State<MyApp> {
             ],
             supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
             theme: cupertinoTheme,
-            home: Stack(
+            home: DownloadCompactPage(),
+            /* home: Stack(
               children: [
                 const DownloadManagerPage(),
                 if (!_initialized)
@@ -154,7 +171,7 @@ class _MyAppState extends State<MyApp> {
                     ),
                   ),
               ],
-            ),
+            ),*/
           ),
         );
       },

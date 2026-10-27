@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../../utils/responsive_layout.dart';
 import 'control_size.dart';
 
@@ -206,4 +208,24 @@ class AppSizes {
 
   /// 说明 2 — Caption 2（iOS 11pt / macOS 10pt）
   static double caption2(ScreenType screenType) => screenType == ScreenType.expanded ? desktopCaption2 : mobileCaption2;
+
+  /// 是否为移动端
+  /// 移动端平台为 iOS / Android
+  /// 返回 true 表示当前平台为移动端，false 表示当前平台为桌面端
+  static bool isMobile() {
+    return Platform.isIOS || Platform.isAndroid;
+  }
+
+  /// 是否为桌面端
+  /// 桌面端平台为 macOS / Linux / Windows
+  /// 返回 true 表示当前平台为桌面端，false 表示当前平台为移动端
+  static bool isDesktop() {
+    return Platform.isMacOS || Platform.isLinux || Platform.isWindows;
+  }
+
+  /// 获取屏幕缩放比例
+  /// 移动端返回 1.0，桌面端返回 0.85
+  static double getScale() {
+    return isMobile() ? 1.0 : 0.85;
+  }
 }

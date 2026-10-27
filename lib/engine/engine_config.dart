@@ -204,15 +204,11 @@ class EngineConfig extends ChangeNotifier {
 
   /// 代理认证用户名：未启用认证时返回 null。
   String? get effectiveProxyUsername =>
-      (_proxyEnabled && _proxyAuthEnabled && _proxyUsername.isNotEmpty)
-      ? _proxyUsername
-      : null;
+      (_proxyEnabled && _proxyAuthEnabled && _proxyUsername.isNotEmpty) ? _proxyUsername : null;
 
   /// 代理认证密码：未启用认证时返回 null。
   String? get effectiveProxyPassword =>
-      (_proxyEnabled && _proxyAuthEnabled && _proxyPassword.isNotEmpty)
-      ? _proxyPassword
-      : null;
+      (_proxyEnabled && _proxyAuthEnabled && _proxyPassword.isNotEmpty) ? _proxyPassword : null;
 
   // ========== 初始化 ==========
 
@@ -264,12 +260,8 @@ class EngineConfig extends ChangeNotifier {
   /// @return 0=成功，非 0=库内返回的错误码。
   int apply() {
     // 限速在设置层以 KB/s 存储，C 层统一为 B/s。
-    final downloadRateLimit = _downloadRateLimitKbps > 0
-        ? _downloadRateLimitKbps * 1024
-        : 0;
-    final uploadRateLimit = _uploadRateLimitKbps > 0
-        ? _uploadRateLimitKbps * 1024
-        : 0;
+    final downloadRateLimit = _downloadRateLimitKbps > 0 ? _downloadRateLimitKbps * 1024 : 0;
+    final uploadRateLimit = _uploadRateLimitKbps > 0 ? _uploadRateLimitKbps * 1024 : 0;
 
     final result = DownloadWrapperBinding.setConfig(
       clientId: SettingsManager.instance.clientId,
@@ -286,6 +278,7 @@ class EngineConfig extends ChangeNotifier {
       uploadRateLimit: uploadRateLimit,
       seedRatioLimit: _seedRatioLimit,
       workDir: _workDir,
+      savePath: SettingsManager.instance.effectiveDownloadPath,
     );
     if (result != 0) {
       LogManager.instance.e('引擎配置下发失败: code=$result');

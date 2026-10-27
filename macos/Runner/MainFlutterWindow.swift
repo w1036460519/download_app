@@ -13,13 +13,6 @@ class MainFlutterWindow: NSWindow {
     self.titleVisibility = .hidden;
     self.styleMask.insert(.fullSizeContentView);
 
-    // 窗口背景色与 Flutter groupedBackground（systemGroupedBackground）一致
-    // Light: #F2F2F7 / Dark: #191A1C
-    let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    self.backgroundColor = isDark
-      ? NSColor(red: 0x19/255, green: 0x1A/255, blue: 0x1C/255, alpha: 1)
-      : NSColor(red: 0xF2/255, green: 0xF2/255, blue: 0xF7/255, alpha: 1)
-
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()

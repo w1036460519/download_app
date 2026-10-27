@@ -2,7 +2,11 @@ import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:download_app/components/button/adapt_button.dart';
+import 'package:download_app/components/button/hover_glass_button.dart';
 import 'package:download_app/components/common/colors.dart';
+import 'package:download_app/components/common/sizes.dart';
+import 'package:download_app/components/file_tree_list.dart';
+import 'package:download_app/components/hover_widget.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
@@ -11,18 +15,15 @@ import 'components/animations.dart';
 import 'components/common/text_styles.dart';
 import 'components/file_selection_dialog.dart';
 import 'components/sidebar.dart';
-import 'components/task_status_style.dart';
 import 'download_task.dart';
 import 'engine/download_task_handler.dart';
 import 'log_manager.dart';
 import 'settings_manager.dart';
 import 'settings_page.dart';
-import 'task_detail_page.dart';
 import 'task_manager.dart';
 import 'task_status.dart';
 import 'utils/format_util.dart';
 import 'utils/responsive_layout.dart';
-import 'utils/video_util.dart';
 import 'video_player_page.dart';
 
 /// 导航区块：下载 / 播放 / 设置
@@ -48,7 +49,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   // 选择模式
   bool _isSelectMode = false;
-  final Set<String> _selectedTaskIds = {};
+  final Set<DownloadTask> _selectedTasks = {};
 
   // 当前导航区块
   _NavSection _section = _NavSection.download;
@@ -387,49 +388,99 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     if (error != null) _showError(error);
   }
 
+  /// 全部开始（恢复所有暂停任务）
+  Future<void> _startAllTasks() async {
+    final pausedTasks = _taskManager.tasks.where((t) => t.isPaused).toList();
+    for (final task in pausedTasks) {
+      final error = await _handler.resumeTask(task);
+      if (error != null) {
+        _showError(error);
+        break;
+      }
+    }
+  }
+
+  /// 全部暂停（暂停所有下载中任务）
+  Future<void> _pauseAllTasks() async {
+    final downloadingTasks = _taskManager.tasks.where((t) => t.isDownloading).toList();
+    for (final task in downloadingTasks) {
+      final error = await _handler.pauseTask(task);
+      if (error != null) {
+        _showError(error);
+        break;
+      }
+    }
+  }
+
   /// 删除确认对话框（支持单个 / 批量）
-  void _showDeleteDialog(List<DownloadTask> tasks) {
+  void _showDeleteDialog(Set<DownloadTask> tasks) {
     bool deleteFiles = false;
     final count = tasks.length;
     showCupertinoDialog<void>(
       context: context,
       builder: (dialogCtx) {
-        final brightness = CupertinoTheme.of(dialogCtx).brightness ?? Brightness.light;
-        final screenType = ScreenBreakpoints.typeOf(MediaQuery.of(dialogCtx).size.width);
-        final bodyStyle = AppTextStyles.body(brightness, screenType);
         return StatefulBuilder(
-          builder: (dialogCtx, setDialogState) => CupertinoAlertDialog(
-            title: const Text('删除任务'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CupertinoCheckbox(value: deleteFiles, onChanged: (v) => setDialogState(() => deleteFiles = v ?? false)),
-                const SizedBox(height: 4),
-                Text('删除本地文件', style: bodyStyle),
+          builder: (dialogCtx, setDialogState) {
+            return CupertinoAlertDialog(
+              title: const Text('删除'),
+              content: Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: GestureDetector(
+                  onTap: () {
+                    setDialogState(() {
+                      deleteFiles = !deleteFiles;
+                    });
+                  },
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Transform.scale(
+                        scale: AppSizes.isMobile() ? 1.3 : 1.2,
+                        child: CupertinoCheckbox(
+                          value: deleteFiles,
+                          shape: const CircleBorder(),
+                          onChanged: (v) {
+                            setDialogState(() {
+                              deleteFiles = v ?? false;
+                            });
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Flexible(child: Text('同时删除本地文件')),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                HoverWidget(
+                  child: CupertinoDialogAction(
+                    onPressed: () {
+                      Navigator.pop(dialogCtx);
+                      if (_isSelectMode) _exitSelectMode();
+                    },
+                    child: const Text('取消'),
+                  ),
+                ),
+                HoverWidget(
+                  child: CupertinoDialogAction(
+                    isDestructiveAction: true,
+                    onPressed: () async {
+                      Navigator.pop(dialogCtx);
+
+                      for (final task in tasks) {
+                        await _handler.deleteTask(task, deleteFiles: deleteFiles);
+                        _log('移除: ${task.name}');
+                      }
+
+                      if (_isSelectMode) _exitSelectMode();
+                    },
+                    child: Text(count > 1 ? '删除 ($count)' : '删除'),
+                  ),
+                ),
               ],
-            ),
-            actions: [
-              CupertinoDialogAction(
-                onPressed: () {
-                  Navigator.pop(context);
-                  if (_isSelectMode) _exitBatchMode();
-                },
-                child: Text('取消', style: bodyStyle),
-              ),
-              CupertinoDialogAction(
-                isDestructiveAction: true,
-                onPressed: () async {
-                  Navigator.pop(context);
-                  for (final task in tasks) {
-                    await _handler.deleteTask(task, deleteFiles: deleteFiles);
-                    _log('移除: ${task.displayName}');
-                  }
-                  if (_isSelectMode) _exitBatchMode();
-                },
-                child: Text(count > 1 ? '删除 ($count)' : '删除', style: bodyStyle),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -437,34 +488,42 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   // ========== 批量操作 ==========
 
-  void _enterBatchMode(String initialTaskId) {
+  // 进入选择模式
+  void _enterSelectMode(DownloadTask? task) {
     setState(() {
       _isSelectMode = true;
-      _selectedTaskIds.clear();
-      _selectedTaskIds.add(initialTaskId);
-    });
-  }
-
-  void _toggleTaskSelection(String taskId) {
-    setState(() {
-      if (_selectedTaskIds.contains(taskId)) {
-        _selectedTaskIds.remove(taskId);
-      } else {
-        _selectedTaskIds.add(taskId);
+      _selectedTasks.clear();
+      if (task != null) {
+        _selectedTasks.add(task);
       }
     });
   }
 
-  void _exitBatchMode() {
+  void _toggleTaskSelection(DownloadTask task) {
     setState(() {
-      _isSelectMode = false;
-      _selectedTaskIds.clear();
+      if (_selectedTasks.contains(task)) {
+        _selectedTasks.remove(task);
+      } else {
+        _selectedTasks.add(task);
+      }
     });
   }
 
-  void _showBatchDeleteDialog() {
-    final selectedTasks = _taskManager.tasks.where((t) => _selectedTaskIds.contains(t.taskId)).toList();
-    _showDeleteDialog(selectedTasks);
+  // 进入全选模式
+  void _enterSelectAllMode() {
+    setState(() {
+      _isSelectMode = true;
+      _selectedTasks.clear();
+      _selectedTasks.addAll(_taskManager.tasks);
+    });
+  }
+
+  // 退出选择模式
+  void _exitSelectMode() {
+    setState(() {
+      _isSelectMode = false;
+      _selectedTasks.clear();
+    });
   }
 
   // ========== 构建 ==========
@@ -497,7 +556,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
 
   /// 移动端布局：Compact 模式
   Widget _buildMobileScaffold(BuildContext context) {
-    final items = _navItems(context).where((item) => item.visible).toList();
+    final items = _navItems(context);
     return GlassScaffold(
       backgroundColor: CupertinoColors.secondarySystemBackground.resolveFrom(context),
       body: SafeArea(
@@ -581,191 +640,189 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     );
   }
 
+  double _getScale(ScreenType screenType) {
+    return screenType == ScreenType.expanded ? 0.85 : 1.0;
+  }
+
   // ========== 主内容区 ==========
+
+  Widget _buildOperationGlassMenu({
+    required BuildContext context,
+    required IconData icon,
+    List<Widget> items = const [],
+  }) {
+    return GlassMenu(
+      triggerBuilder: (context, toggle) => HoverGlassButton(icon: icon, style: GlassButtonStyle.filled, onTap: toggle),
+      items: items,
+    );
+  }
+
+  Widget _buildOperationGlassMenuItem({
+    required BuildContext context,
+    required String title,
+    required IconData iconTitle,
+    required VoidCallback onTap,
+    bool enabled = true,
+  }) {
+    final brightness = CupertinoTheme.of(context).brightness ?? Brightness.light;
+    final screenType = ScreenBreakpoints.typeOf(MediaQuery.of(context).size.width);
+    final scale = _getScale(screenType);
+    return GlassMenuItem(
+      title: title,
+      titleStyle: TextStyle(color: AppColors.label(brightness), fontSize: 17 * scale, fontWeight: FontWeight.w400),
+      icon: Icon(iconTitle, color: AppColors.label(brightness), size: 20 * scale),
+      height: 44 * scale,
+      enabled: enabled,
+      onTap: onTap,
+    );
+  }
 
   /// 主内容区
   Widget _buildMainContent(BuildContext context) {
     final brightness = CupertinoTheme.of(context).brightness ?? Brightness.light;
     final screenType = ScreenBreakpoints.typeOf(MediaQuery.of(context).size.width);
-    final bodyTS = AppTextStyles.body(brightness, screenType);
-    final headlineTS = AppTextStyles.headline(brightness, screenType);
-    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
-    final cupertinoTextTheme = CupertinoTheme.of(context).textTheme;
-    final textStyle = cupertinoTextTheme.textStyle;
+
     final tasks = _taskManager.tasks;
     final downloadingCount = _taskManager.tasks.where((t) => t.isDownloading).length;
     final pausedCount = _taskManager.tasks.where((t) => t.isPaused).length;
     final totalCount = _taskManager.tasks.length;
 
-    return Stack(
-      children: [
-        Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  // 添加按钮  (mobile && 非选择模式) || (ipad pc)
-                  if ((screenType == ScreenType.compact && !_isSelectMode) || screenType != ScreenType.compact)
-                    GlassMenu(
-                      triggerBuilder: (context, toggle) => GlassButton(
-                        icon: Icon(CupertinoIcons.add, color: AppColors.label(brightness), size: 30),
-                        style: GlassButtonStyle.prominent,
-                        width: 40,
+    double operationHeight = AppSizes.title1(screenType);
+    double scale = _getScale(screenType);
+
+    return GestureDetector(
+      onDoubleTap: () => {},
+      onDoubleTapCancel: () => {},
+      onDoubleTapDown: null,
+      child: Stack(
+        children: [
+          Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (!_isSelectMode)
+                      _buildOperationGlassMenu(
+                        context: context,
+                        icon: CupertinoIcons.add,
+                        items: [
+                          _buildOperationGlassMenuItem(
+                            context: context,
+                            title: '添加链接',
+                            iconTitle: CupertinoIcons.link,
+                            onTap: () => _showMagnetInputDialog(),
+                          ),
+                          _buildOperationGlassMenuItem(
+                            context: context,
+                            title: '添加 BT',
+                            iconTitle: CupertinoIcons.bluetooth,
+                            onTap: () => _addFromTorrentFile(),
+                          ),
+                        ],
+                      ),
+
+                    // 操作菜单（全部开始/暂停/选择/设置）
+                    if (!_isSelectMode) ...[
+                      const SizedBox(width: 8),
+                      _buildOperationGlassMenu(
+                        context: context,
+                        icon: CupertinoIcons.line_horizontal_3_decrease,
+                        items: [
+                          _buildOperationGlassMenuItem(
+                            context: context,
+                            title: '全部开始',
+                            iconTitle: CupertinoIcons.play_arrow,
+                            enabled: downloadingCount > 0,
+                            onTap: () => _startAllTasks(),
+                          ),
+                          _buildOperationGlassMenuItem(
+                            context: context,
+                            title: '全部暂停',
+                            iconTitle: CupertinoIcons.pause,
+                            enabled: pausedCount > 0,
+                            onTap: () => _pauseAllTasks(),
+                          ),
+                          _buildOperationGlassMenuItem(
+                            context: context,
+                            title: '选择',
+                            iconTitle: CupertinoIcons.checkmark_circle,
+                            onTap: () => _enterSelectMode(null),
+                          ),
+                          if (!_isSelectMode)
+                            _buildOperationGlassMenuItem(
+                              context: context,
+                              title: '全部选择',
+                              iconTitle: CupertinoIcons.square_on_square,
+                              onTap: () => _enterSelectAllMode(),
+                            ),
+                          if (screenType != ScreenType.expanded)
+                            _buildOperationGlassMenuItem(
+                              context: context,
+                              title: '设置',
+                              iconTitle: CupertinoIcons.gear_big,
+                              onTap: () =>
+                                  Navigator.push(context, CupertinoPageRoute(builder: (_) => const SettingsPage())),
+                            ),
+                        ],
+                      ),
+                    ],
+
+                    // 全选/取消 mobile && 选择模式
+                    if (_isSelectMode) ...[
+                      const SizedBox(width: 12),
+                      HoverGlassButton(
+                        onTap: () => _exitSelectMode(),
+                        text: "取消",
+                        width: 60,
                         height: 40,
-                        onTap: toggle,
+                        textStyle: TextStyle(fontWeight: FontWeight.w500),
                       ),
-                      items: [
-                        GlassMenuItem(
-                          title: '添加链接',
-                          icon: Icon(CupertinoIcons.link),
-                          onTap: () => _showMagnetInputDialog(),
-                        ),
-                        GlassMenuItem(
-                          title: '添加 BT',
-                          icon: Icon(CupertinoIcons.bluetooth),
-                          onTap: () => _addFromTorrentFile(),
-                        ),
-                      ],
-                    ),
-
-                  // 设置按钮  mobile && 非选择模式
-                  if (screenType == ScreenType.compact && !_isSelectMode) ...[
-                    const SizedBox(width: 8),
-                    GlassMenu(
-                      triggerBuilder: (context, toggle) => GlassButton(
-                        icon: Icon(
-                          CupertinoIcons.line_horizontal_3_decrease,
-                          color: AppColors.label(brightness),
-                          size: 30,
-                        ),
-                        style: GlassButtonStyle.prominent,
-                        width: 40,
+                      const SizedBox(width: 8),
+                      HoverGlassButton(
+                        onTap: () => _enterSelectAllMode(),
+                        width: 60,
                         height: 40,
-                        onTap: toggle,
+                        text: "全选",
+                        textStyle: TextStyle(fontWeight: FontWeight.w500),
                       ),
-                      items: [
-                        GlassMenuItem(
-                          enabled: downloadingCount > 0,
-                          title: '全部开始',
-                          icon: Icon(CupertinoIcons.play_arrow),
-                          onTap: () => setState(() {
-                            _isSelectMode = true;
-                          }),
-                        ),
-                        GlassMenuItem(
-                          enabled: pausedCount > 0,
-                          title: '全部暂停',
-                          icon: Icon(CupertinoIcons.pause),
-                          onTap: () => setState(() {
-                            _isSelectMode = true;
-                          }),
-                        ),
-                        GlassMenuItem(
-                          title: '选择',
-                          icon: Icon(CupertinoIcons.checkmark_circle),
-                          onTap: () => setState(() {
-                            _isSelectMode = true;
-                          }),
-                        ),
-                        GlassMenuItem(
-                          title: '设置',
-                          icon: Icon(CupertinoIcons.gear_big),
-                          onTap: () =>
-                              Navigator.push(context, CupertinoPageRoute(builder: (_) => const SettingsPage())),
-                        ),
-                      ],
-                    ),
-                  ],
-
-                  // 选择按钮  ipad && pc && 非选择模式
-                  if (screenType != ScreenType.compact) ...[
-                    const SizedBox(width: 8),
-                    GlassButton.custom(
-                      style: GlassButtonStyle.prominent,
-                      height: 40,
-                      onTap: () => setState(() {
-                        _isSelectMode = true;
-                      }),
-                      shape: LiquidRoundedRectangle(borderRadius: 20),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text("选择", style: TextStyle(fontWeight: FontWeight.w500)),
-                      ),
-                    ),
-                  ],
-
-                  // 全选/取消 mobile && 选择模式
-                  if (screenType == ScreenType.compact && _isSelectMode) ...[
+                    ],
                     const SizedBox(width: 12),
-                    GlassButton.custom(
-                      style: GlassButtonStyle.prominent,
-                      height: 40,
-                      onTap: () => setState(() {
-                        _isSelectMode = false;
-                        _selectedTaskIds.clear();
-                      }),
-                      shape: LiquidRoundedRectangle(borderRadius: 20),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text("取消", style: TextStyle(fontWeight: FontWeight.w500)),
-                      ),
-                    ),
-                    const Spacer(),
-                    GlassButton.custom(
-                      style: GlassButtonStyle.prominent,
-                      height: 40,
-                      onTap: () {
-                        // 全选逻辑
-                      },
-                      shape: LiquidRoundedRectangle(borderRadius: 20),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text("全选", style: TextStyle(fontWeight: FontWeight.w500)),
-                      ),
-                    ),
                   ],
-                  const SizedBox(width: 12),
-                ],
+                ),
               ),
-            ),
-            Container(height: 100, color: CupertinoColors.systemGrey4.resolveFrom(context)),
-            Row(children: [Text('任务列表')]),
-            Expanded(
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                itemCount: tasks.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 8),
-                itemBuilder: (context, index) {
-                  return FadeSlideIn(delayMs: index * 60, offset: 16, child: _buildTaskItem(tasks[index]));
-                },
+              GlassDivider(thickness: 1, color: CupertinoColors.systemGrey3.resolveFrom(context)),
+              Expanded(
+                child: ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  itemCount: tasks.length,
+                  separatorBuilder: (_, _) =>
+                      GlassDivider(thickness: 1, color: CupertinoColors.systemGrey4.resolveFrom(context)),
+                  itemBuilder: (context, index) {
+                    return _buildTaskItem(tasks[index]);
+                  },
+                ),
               ),
-            ),
-            _buildStatusBar(context),
-          ],
-        ),
-
-        // 悬浮删除按钮（右下角）- 仅在选择模式下显示
-        if (_isSelectMode)
-          Positioned(
-            right: 12,
-            bottom: 12,
-            child: GlassButton.custom(
-              enabled: _selectedTaskIds.isNotEmpty,
-              style: GlassButtonStyle.prominent,
-              height: 40,
-              onTap: () {
-                // 删除逻辑
-              },
-              shape: LiquidRoundedRectangle(borderRadius: 20),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Text("删除", style: TextStyle(fontWeight: FontWeight.w500)),
-              ),
-            ),
+              _buildStatusBar(context),
+            ],
           ),
-      ],
+
+          // 悬浮删除按钮（右下角）- 仅在选择模式下显示
+          if (_isSelectMode)
+            Positioned(
+              right: 12,
+              bottom: 12,
+              child: HoverGlassButton(
+                onTap: () => _showDeleteDialog(_selectedTasks),
+                text: "删除",
+                width: 60,
+                height: 40,
+                textStyle: TextStyle(fontWeight: FontWeight.w500),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -796,6 +853,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     );
   }
 
+  void _openFile(DownloadTask task) {}
+
   /// 任务卡片
   ///
   /// 通过 `ValueListenableBuilder` 监听单个任务的字段变更，
@@ -812,143 +871,80 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         final isFinished = task.isCompleted || task.taskStatus == TaskStatus.completed;
         final isDownloading = task.isDownloading;
         final isPaused = task.isPaused;
-        final isSelected = _selectedTaskIds.contains(task.taskId);
+        final isSelected = _selectedTasks.contains(task);
         final isInvalidated = task.taskStatus == TaskStatus.invalidated;
-        // 单文件 HTTP 视频任务：支持直接进入播放页（边下边播）
-        final isHttpVideo =
-            task.key?.keyType == kKeyTypeHttp && task.taskId != null && VideoUtil.isVideo(task.filename ?? task.name);
+        double scale = AppSizes.getScale();
+
+        TextStyle secondaryLabelTextStyle = TextStyle(
+          color: CupertinoColors.secondaryLabel.resolveFrom(context),
+          fontSize: 13 * scale,
+        );
+        TextStyle labelTextStyle = TextStyle(color: CupertinoColors.label.resolveFrom(context), fontSize: 17 * scale);
 
         return GestureDetector(
-          onLongPress: !_isSelectMode && !isInvalidated && task.taskId != null
-              ? () => _enterBatchMode(task.taskId!)
-              : null,
-          onTap: _isSelectMode && task.taskId != null
-              ? () => _toggleTaskSelection(task.taskId!)
-              : !_isSelectMode && !isInvalidated && task.key?.keyType == kKeyTypeBt
-              ? () => Navigator.push(context, CupertinoPageRoute(builder: (_) => TaskDetailPage(task: task)))
-              : !_isSelectMode && !isInvalidated && isHttpVideo
-              ? () => _openPlayer(task.taskId!, 0, task.filename ?? task.name)
-              : null,
-          child: Opacity(
-            opacity: isInvalidated ? 0.4 : 1.0,
-            child: Container(
-              decoration: BoxDecoration(
-                color: systemGrey5Color,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: CupertinoColors.separator.resolveFrom(context), width: 0.5),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                child: Row(
-                  children: [
-                    if (_isSelectMode)
-                      CupertinoCheckbox(value: isSelected, onChanged: (_) => _toggleTaskSelection(task.taskId!)),
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: CupertinoColors.systemGrey4.resolveFrom(context),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: PulseAnimation(
-                        isActive: isDownloading,
-                        child: Icon(
-                          isFinished
-                              ? CupertinoIcons.check_mark
-                              : isPaused
-                              ? CupertinoIcons.pause
-                              : CupertinoIcons.cloud_download,
-                          color: TaskStatusStyle.of(task.taskStatus, context),
-                          size: 24,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            task.displayName,
-                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          // 进度条：除完成外所有状态均显示
-                          if (!isFinished) ...[
-                            const SizedBox(height: 6),
-                            AnimatedProgress(
-                              value: rawProgress.clamp(0.0, 1.0),
-                              backgroundColor: CupertinoColors.systemGrey4.resolveFrom(context),
-                              valueColor: primaryColor,
-                            ),
-                          ],
-                          const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  // 已下载/总量：除完成外始终显示
-                                  isFinished
-                                      ? task.taskStatus.description
-                                      : _formatProgress(task.totalDone, task.totalSize),
-                                  style: TextStyle(fontSize: 12, color: secondaryLabelColor),
-                                ),
-                              ),
-                              // 右侧信息：下载中显示进度+速率，暂停/其他状态显示状态文字
-                              if (isDownloading)
-                                Text(
-                                  [
-                                    task.progressPercent,
-                                    FormatUtil.speed(task.downloadRate),
-                                  ].where((s) => s.isNotEmpty).join('  '),
-                                  style: TextStyle(fontSize: 12, color: primaryColor, fontWeight: FontWeight.w500),
-                                )
-                              else if (!isFinished)
-                                Text(
-                                  task.taskStatus.description,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: TaskStatusStyle.of(task.taskStatus, context),
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (!_isSelectMode)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (isInvalidated) Text('已失效', style: TextStyle(fontSize: 11, color: secondaryLabelColor)),
-                          if (isInvalidated) const SizedBox(width: 8),
-                          if (!isInvalidated && isHttpVideo)
-                            SpringScale(
-                              onTap: () => _openPlayer(task.taskId!, 0, task.filename ?? task.name),
-                              child: Icon(CupertinoIcons.play_circle, color: primaryColor, size: 22),
-                            ),
-                          if (!isInvalidated && isHttpVideo) const SizedBox(width: 12),
-                          if (!isInvalidated && !isFinished)
-                            SpringScale(
-                              onTap: () => _togglePause(task),
-                              child: Icon(
-                                isPaused ? CupertinoIcons.play_arrow : CupertinoIcons.pause,
-                                color: primaryColor,
-                                size: 22,
-                              ),
-                            ),
-                          if (!isInvalidated && !isFinished) const SizedBox(width: 12),
-                          SpringScale(
-                            onTap: () => _showDeleteDialog([task]),
-                            child: Icon(CupertinoIcons.trash, color: systemRedColor, size: 22),
-                          ),
-                        ],
-                      ),
-                  ],
+          behavior: HitTestBehavior.opaque,
+          onLongPress: () => _enterSelectMode(task),
+          onTap: _isSelectMode ? () => _toggleTaskSelection(task) : () => _openFile(task),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                // 文件图标
+                SizedBox(
+                  width: 44 * scale,
+                  height: 44 * scale,
+                  child: Icon(FileUtil.getFileIcon(task.originalRootName), size: 40 * scale),
                 ),
-              ),
+                const SizedBox(width: 8),
+                // 文件信息
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(task.name, style: labelTextStyle, maxLines: 2, overflow: TextOverflow.ellipsis),
+                      Row(
+                        children: [
+                          Text(FormatUtil.size(task.totalSize), style: secondaryLabelTextStyle),
+                          const Spacer(),
+                          if (task.isDownloading)
+                            Text(FormatUtil.speed(task.downloadRate), style: secondaryLabelTextStyle)
+                          else if (task.isPaused)
+                            Text("已暂停", style: secondaryLabelTextStyle),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+
+                // 操作按钮
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 44 * scale,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_isSelectMode)
+                        CupertinoCheckbox(value: isSelected, onChanged: (_) => _toggleTaskSelection(task))
+                      else if (task.isPaused)
+                        HoverGlassButton(
+                          icon: CupertinoIcons.arrow_down,
+                          height: 30,
+                          iconColor: CupertinoColors.secondaryLabel.resolveFrom(context),
+                          onTap: () => {},
+                        )
+                      else if (task.isDownloading)
+                        HoverGlassButton(
+                          icon: CupertinoIcons.pause,
+                          height: 30,
+                          iconColor: CupertinoColors.secondaryLabel.resolveFrom(context),
+                          onTap: () => {},
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         );
