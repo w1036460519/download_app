@@ -115,7 +115,7 @@ class AppColors {
   // ── Text ──
 
   /// 主要文字颜色
-  static Color label(Brightness brightness) =>
+  static Color label(Brightness? brightness) =>
       brightness == Brightness.dark ? const Color(0xFFF5F5F7) : const Color(0xFF1D1D1F);
 
   /// 次要文字颜色（用于辅助说明）

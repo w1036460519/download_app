@@ -23,8 +23,7 @@ class TaskManager extends ChangeNotifier {
   // ========== 数据访问 ==========
 
   /// 获取所有任务（按创建时间倒序）
-  List<DownloadTask> get tasks =>
-      _orderedKeys.map((k) => _taskMap[k]).whereType<DownloadTask>().toList();
+  List<DownloadTask> get tasks => _orderedKeys.map((k) => _taskMap[k]).whereType<DownloadTask>().toList();
 
   /// 根据 TaskKey 获取任务（O(1) 查找）
   DownloadTask? operator [](TaskKey key) => _taskMap[key];
@@ -38,6 +37,16 @@ class TaskManager extends ChangeNotifier {
   }
 
   // ========== 数据操作 ==========
+
+  /// 添加单个任务（插入到列表头部，保持倒序）
+  void addTask(DownloadTask task) {
+    if (task.key == null) return;
+    // 已存在则跳过，避免重复添加
+    if (_taskMap.containsKey(task.key)) return;
+    _taskMap[task.key!] = task;
+    _orderedKeys.insert(0, task.key!);
+    notifyListeners();
+  }
 
   /// 批量加载任务（从快照加载时使用，保持倒序排列）
   void loadAll(List<DownloadTask> taskList) {

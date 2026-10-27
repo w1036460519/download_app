@@ -5,8 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'engine/download_wrapper_binding.dart';
 import 'task_status.dart';
 
-export 'engine/download_wrapper_binding.dart'
-    show TaskKey, kKeyTypeHttp, kKeyTypeBt, kKeyTypeLocal;
+export 'engine/download_wrapper_binding.dart' show TaskKey, kKeyTypeHttp, kKeyTypeBt, kKeyTypeLocal;
 
 /// 下载任务（内存态展示模型）
 ///
@@ -26,9 +25,6 @@ class DownloadTask extends ChangeNotifier {
   ///   - LOCAL 条目：naturalKey = root_name
   final TaskKey? key;
 
-  /// 任务名称
-  final String name;
-
   /// 保存目录
   final String savePath;
 
@@ -40,6 +36,7 @@ class DownloadTask extends ChangeNotifier {
   String? _filename;
   String _originalRootName = '';
   String _rootName = '';
+  String _fullPath = '';
   TaskStatus _taskStatus = TaskStatus.downloading;
   double _progress = -1.0;
   int _totalSize = -1;
@@ -54,11 +51,11 @@ class DownloadTask extends ChangeNotifier {
 
   DownloadTask({
     this.key,
-    required this.name,
     required this.savePath,
     this._filename,
     this._originalRootName = '',
     this._rootName = '',
+    this._fullPath = '',
     DateTime? createTime,
     this._taskStatus = TaskStatus.downloading,
     this._progress = -1.0,
@@ -93,6 +90,15 @@ class DownloadTask extends ChangeNotifier {
   set rootName(String v) {
     if (_rootName == v) return;
     _rootName = v;
+    if (!_suppressNotify) notifyListeners();
+  }
+
+  /// 磁盘根实体全路径（来自 wrapper FileRecord.full_path，PARSED 后回填）
+  /// 空串 = 尚未回填，回退到 effectiveDir 拼接值。
+  String get fullPath => _fullPath.isNotEmpty ? _fullPath : effectiveDir;
+  set fullPath(String v) {
+    if (_fullPath == v) return;
+    _fullPath = v;
     if (!_suppressNotify) notifyListeners();
   }
 
@@ -165,7 +171,7 @@ class DownloadTask extends ChangeNotifier {
   /// UI 层（选择状态、播放器导航）以 naturalKey 作为字符串标识使用。
   /// 注意：naturalKey 在 keyType 间不冲突（url / info_hash / root_name
   /// 三类取值域互不相交），所以用 naturalKey 字符串作主键不会跨类型冲突。
-  String? get taskId => key?.naturalKey;
+  String get taskId => key?.naturalKey ?? '';
 
   /// UnionID：跨客户端全局唯一标识，格式 `clientId|keyType|naturalKey`。
   ///
@@ -197,11 +203,9 @@ class DownloadTask extends ChangeNotifier {
   /// 是否在队列中等待
   bool get isQueued => taskStatus == TaskStatus.queued;
 
-  /// 展示名：originalRootName（种子原始名）→ rootName（最终根名）→ name（兜底 info_hash）。
-  String get displayName {
+  String get name {
     if (originalRootName.isNotEmpty) return originalRootName;
-    if (rootName.isNotEmpty) return rootName;
-    return name;
+    return rootName;
   }
 
   /// 获取进度百分比字符串；未知时返回空字符串
@@ -213,6 +217,5 @@ class DownloadTask extends ChangeNotifier {
 
   /// 有效落盘目录：savePath / rootName（rootName 为空时回退到 name 兼容旧数据）。
   /// 所有物理路径拼接（播放代理、文件状态判定等）统一经此获取。
-  String get effectiveDir =>
-      '$savePath${Platform.pathSeparator}${rootName.isNotEmpty ? rootName : name}';
+  String get effectiveDir => '$savePath${Platform.pathSeparator}${rootName.isNotEmpty ? rootName : name}';
 }

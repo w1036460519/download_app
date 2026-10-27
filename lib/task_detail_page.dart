@@ -2,14 +2,14 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'components/animations.dart';
 import 'components/hover_effect.dart';
+import 'components/task_file_info.dart';
 import 'components/task_status_style.dart';
 import 'download_task.dart';
 import 'engine/download_task_handler.dart';
-import 'components/task_file_info.dart';
-import 'video_player_page.dart';
 import 'task_status.dart';
 import 'utils/format_util.dart';
 import 'utils/video_util.dart';
+import 'video_player_page.dart';
 
 /// 任务文件详情页
 ///
@@ -51,66 +51,42 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
     if (task.taskId == null) return;
     Navigator.of(context).push(
       CupertinoPageRoute(
-        builder: (_) => VideoPlayerPage(
-          taskId: task.taskId!,
-          fileIndex: file.index,
-          title: file.displayName,
-        ),
+        builder: (_) => VideoPlayerPage(taskId: task.taskId!, fileIndex: file.index, title: file.displayName),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
-      context,
-    );
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
     final task = widget.task;
-    final rawProgress = task.progress > 1.0
-        ? task.progress / 100.0
-        : task.progress;
+    final rawProgress = task.progress > 1.0 ? task.progress / 100.0 : task.progress;
 
     return CupertinoPageScaffold(
-      navigationBar: CupertinoNavigationBar(
-        middle: Text(
-          task.displayName,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
+      navigationBar: CupertinoNavigationBar(middle: Text(task.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
       child: Column(
         children: [
           // 头部任务概要
           FadeSlideIn(delayMs: 0, offset: 8, child: _buildHeader(rawProgress)),
-          Container(
-            height: 0.5,
-            color: CupertinoColors.separator.resolveFrom(context),
-          ),
+          Container(height: 0.5, color: CupertinoColors.separator.resolveFrom(context)),
           // 文件列表
           Expanded(
             child: _loading
                 ? const Center(child: CupertinoActivityIndicator())
                 : _files == null || _files!.isEmpty
                 ? Center(
-                    child: Text(
-                      '暂无文件信息',
-                      style: TextStyle(color: secondaryLabelColor),
-                    ),
+                    child: Text('暂无文件信息', style: TextStyle(color: secondaryLabelColor)),
                   )
                 : ListView.separated(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     itemCount: _files!.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 2),
-                    itemBuilder: (_, i) => FadeSlideIn(
-                      delayMs: (i * 30).clamp(0, 300),
-                      offset: 6,
-                      child: _buildFileItem(_files![i]),
-                    ),
+                    itemBuilder: (_, i) =>
+                        FadeSlideIn(delayMs: (i * 30).clamp(0, 300), offset: 6, child: _buildFileItem(_files![i])),
                   ),
           ),
           // 底部统计栏
-          if (_files != null && _files!.isNotEmpty)
-            FadeSlideIn(delayMs: 200, offset: 8, child: _buildBottomBar()),
+          if (_files != null && _files!.isNotEmpty) FadeSlideIn(delayMs: 200, offset: 8, child: _buildBottomBar()),
         ],
       ),
     );
@@ -120,16 +96,14 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
   Widget _buildHeader(double rawProgress) {
     final task = widget.task;
     final primaryColor = CupertinoTheme.of(context).primaryColor;
-    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
-      context,
-    );
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
     return Container(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            task.displayName,
+            task.name,
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -143,18 +117,11 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
                 color: TaskStatusStyle.of(task.taskStatus, context),
               ),
               const SizedBox(width: 8),
-              Text(
-                FormatUtil.size(task.totalSize),
-                style: TextStyle(fontSize: 13, color: secondaryLabelColor),
-              ),
+              Text(FormatUtil.size(task.totalSize), style: TextStyle(fontSize: 13, color: secondaryLabelColor)),
               const Spacer(),
               Text(
                 task.progressPercent,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: primaryColor,
-                  fontWeight: FontWeight.w500,
-                ),
+                style: TextStyle(fontSize: 13, color: primaryColor, fontWeight: FontWeight.w500),
               ),
             ],
           ),
@@ -174,9 +141,7 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
   /// 单个文件条目
   Widget _buildFileItem(TaskFileInfo file) {
     final displayName = file.displayName;
-    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
-      context,
-    );
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
     final primaryColor = CupertinoTheme.of(context).primaryColor;
 
     final statusColor = TaskStatusStyle.ofFile(file.status, context);
@@ -198,17 +163,9 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    displayName,
-                    style: const TextStyle(fontSize: 14),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  Text(displayName, style: const TextStyle(fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis),
                   const SizedBox(height: 2),
-                  Text(
-                    FormatUtil.size(file.size),
-                    style: TextStyle(fontSize: 12, color: secondaryLabelColor),
-                  ),
+                  Text(FormatUtil.size(file.size), style: TextStyle(fontSize: 12, color: secondaryLabelColor)),
                 ],
               ),
             ),
@@ -219,21 +176,14 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
               children: [
                 Icon(statusIcon, size: 16, color: statusColor),
                 const SizedBox(width: 4),
-                Text(
-                  file.status.label,
-                  style: TextStyle(fontSize: 12, color: statusColor),
-                ),
+                Text(file.status.label, style: TextStyle(fontSize: 12, color: statusColor)),
               ],
             ),
             if (showPlayBtn) ...[
               const SizedBox(width: 8),
               SpringScale(
                 onTap: () => _openPlayer(file),
-                child: Icon(
-                  CupertinoIcons.play_circle,
-                  size: 20,
-                  color: primaryColor,
-                ),
+                child: Icon(CupertinoIcons.play_circle, size: 20, color: primaryColor),
               ),
             ],
           ],
@@ -244,20 +194,14 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
 
   /// 底部统计栏
   Widget _buildBottomBar() {
-    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(
-      context,
-    );
+    final secondaryLabelColor = CupertinoColors.secondaryLabel.resolveFrom(context);
     final systemGrey5Color = CupertinoColors.systemGrey5.resolveFrom(context);
     final separatorColor = CupertinoColors.separator.resolveFrom(context);
     final files = _files!;
     final totalFiles = files.length;
-    final downloadedFiles = files
-        .where((f) => f.status == FileStatus.downloaded)
-        .length;
+    final downloadedFiles = files.where((f) => f.status == FileStatus.downloaded).length;
     final totalSize = files.fold<int>(0, (sum, f) => sum + f.size);
-    final downloadedSize = files
-        .where((f) => f.status == FileStatus.downloaded)
-        .fold<int>(0, (sum, f) => sum + f.size);
+    final downloadedSize = files.where((f) => f.status == FileStatus.downloaded).fold<int>(0, (sum, f) => sum + f.size);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -268,10 +212,7 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            '已下载 $downloadedFiles / $totalFiles 个文件',
-            style: TextStyle(fontSize: 13, color: secondaryLabelColor),
-          ),
+          Text('已下载 $downloadedFiles / $totalFiles 个文件', style: TextStyle(fontSize: 13, color: secondaryLabelColor)),
           Text(
             '${FormatUtil.size(downloadedSize)} / ${FormatUtil.size(totalSize)}',
             style: TextStyle(fontSize: 13, color: secondaryLabelColor),
@@ -282,17 +223,10 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
   }
 
   /// 标签组件
-  Widget _buildChip({
-    required IconData icon,
-    required String label,
-    required Color color,
-  }) {
+  Widget _buildChip({required IconData icon, required String label, required Color color}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
-      ),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

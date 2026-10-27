@@ -31,8 +31,8 @@ dependencies:
   flutter:
     sdk: flutter
 
-  cupertino_ui: ^1.1.3
-  liquid_glass_widgets: ^1.13.0
+  cupertino_ui: 1.1.4
+  liquid_glass_widgets: 1.15.0
   flutter_localizations:
     sdk: flutter
   ffi: ^2.2.0
@@ -45,6 +45,8 @@ dependencies:
   connectivity_plus: ^7.3.1
   # 视频播放：chewie（UI 控件层，内部依赖 video_player）
   chewie: ^1.17.2
+  # SVG 图标渲染（文件类型图标）
+  flutter_svg: ^2.0.0
 
 dev_dependencies:
   flutter_test:
@@ -91,6 +93,7 @@ flutter:
   # 应用资源
   assets:
     - assets/app_icon.png
+    - assets/file_icons/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

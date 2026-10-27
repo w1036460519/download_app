@@ -54,9 +54,9 @@ class AppSidebar extends StatelessWidget {
           ...items.asMap().entries.map((entry) {
             final i = entry.key;
             final item = entry.value;
-            final isSelected = i == currentIndex;
+            final isSelected = item.section.index == currentIndex;
             return GestureDetector(
-              onTap: () => onTap(i),
+              onTap: () => onTap(item.section.index),
               child: Container(
                 width: sidebarWidth,
                 margin: EdgeInsets.symmetric(horizontal: extended ? 12 : 8, vertical: 2),

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 161 157" width="161" height="157">
+  <rect width="161" height="157" rx="32" fill="#F55351"/>
+  <g transform="scale(1.0126 0.9874)">
+
+    <path d="M51,34 L94,34 L118,58 L118,113 Q118,123 108,123 L51,123 Q41,123 41,113 L41,44 Q41,34 51,34 Z" fill="#ffffff"/>
+    <path d="M98,38 L114,54 L98,54 Z" fill="#ffffff"/>
+    <text x="79" y="95" font-family="'Arial Rounded MT Bold', Arial, Helvetica, sans-serif" font-size="29" font-weight="bold" fill="#F55351" text-anchor="middle">PDF</text>
+  </g>
+</svg>

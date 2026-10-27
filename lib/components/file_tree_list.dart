@@ -394,7 +394,7 @@ class FileTreeListState extends State<FileTreeList> {
 
   void _collectByType(_FileTreeNode node, Set<String> extensions) {
     if (!node.isDirectory) {
-      if (extensions.contains(_getExtension(node.name)) && node.fileIndex != null) {
+      if (extensions.contains(FileUtil.getExtension(node.name)) && node.fileIndex != null) {
         _selectedNodes.add(node);
       }
       return;
@@ -637,7 +637,11 @@ class FileTreeListState extends State<FileTreeList> {
           child: Row(
             children: [
               // 文件类型图标（按类型着色，略大于目录图标）
-              Icon(_getFileIcon(node.name), size: 24, color: _getFileIconColor(node.name) ?? secondaryLabelColor),
+              Icon(
+                FileUtil.getFileIcon(node.name),
+                size: 24,
+                color: FileUtil.getFileIconColor(node.name) ?? secondaryLabelColor,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(
@@ -661,16 +665,18 @@ class FileTreeListState extends State<FileTreeList> {
       ),
     );
   }
+}
 
+class FileUtil {
   /// 获取文件名的小写后缀（不含点），无后缀返回空串
-  String _getExtension(String fileName) {
+  static String getExtension(String fileName) {
     final ext = p.extension(fileName);
     return ext.isEmpty ? '' : ext.substring(1).toLowerCase();
   }
 
   /// 根据文件扩展名获取对应的图标
-  IconData _getFileIcon(String fileName) {
-    final ext = _getExtension(fileName);
+  static IconData getFileIcon(String fileName) {
+    final ext = getExtension(fileName);
     return switch (ext) {
       'jpg' || 'jpeg' || 'png' || 'gif' || 'webp' || 'bmp' || 'svg' => CupertinoIcons.photo,
       'mp4' || 'avi' || 'mkv' || 'mov' || 'wmv' || 'flv' || 'webm' => CupertinoIcons.video_camera,
@@ -686,8 +692,8 @@ class FileTreeListState extends State<FileTreeList> {
   }
 
   /// 根据文件扩展名获取图标着色（按类型区分，默认色返回 null）
-  Color? _getFileIconColor(String fileName) {
-    final ext = _getExtension(fileName);
+  static Color? getFileIconColor(String fileName) {
+    final ext = getExtension(fileName);
     return switch (ext) {
       'jpg' || 'jpeg' || 'png' || 'gif' || 'webp' || 'bmp' || 'svg' => CupertinoColors.systemGreen,
       'mp4' || 'avi' || 'mkv' || 'mov' || 'wmv' || 'flv' || 'webm' => CupertinoColors.systemRed,

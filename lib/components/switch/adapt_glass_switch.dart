@@ -16,7 +16,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 /// - 激活状态颜色跟随主题色（CupertinoTheme.primaryColor）
 ///
 /// 使用建议：
-/// - 在 GlassGroupedSection/GlassCard 内使用时，保持 useOwnLayer: true
+/// - 在 GlassGroupedSection/GlassContainer.card 内使用时，保持 useOwnLayer: true
 /// - 在纯色背景下玻璃效果不可见，需配合渐变背景
 /// - 如需无玻璃效果的开关，请使用 AdaptSwitch（基于 CupertinoSwitch）
 class AdaptGlassSwitch extends StatelessWidget {

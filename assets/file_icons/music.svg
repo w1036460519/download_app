@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 158 155" width="158" height="155">
+  <rect width="158" height="155" rx="32" fill="#F24C92"/>
+  <g transform="scale(1.0000 0.9810)">
+
+    <g fill="#ffffff">
+      <ellipse cx="54" cy="107" rx="15" ry="12" transform="rotate(-18 54 107)"/>
+      <ellipse cx="101" cy="94" rx="15" ry="12" transform="rotate(-18 101 94)"/>
+      <rect x="60" y="55" width="8" height="49"/>
+      <rect x="105" y="39" width="8" height="52"/>
+      <path d="M60,55 L113,37 L113,53 L60,73 Z"/>
+    </g>
+  </g>
+</svg>
