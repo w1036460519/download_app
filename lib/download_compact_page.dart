@@ -1,16 +1,20 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:download_app/components/progress/cupertino_circular_progress.dart';
 import 'package:download_app/settings_manager.dart';
 import 'package:download_app/utils/file_icon.dart';
 import 'package:download_app/utils/format_util.dart';
 import 'package:flutter/services.dart';
 
 import 'download_task.dart';
+import 'download_detail_page.dart';
 import 'log_manager.dart';
 import 'task_status.dart';
+import 'task_manager.dart';
+import 'engine/download_task_handler.dart';
 
 class DownloadCompactPage extends StatefulWidget {
-  const DownloadCompactPage({super.key});
+  const DownloadCompactPage({super.key, this.onSelectModeChanged});
+
+  final ValueChanged<bool>? onSelectModeChanged;
 
   @override
   State<StatefulWidget> createState() => _DownloadCompactPageState();
@@ -30,6 +34,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   DownloadFilterEnum _selectedFilterEnum = DownloadFilterEnum.all;
 
   bool _isSelectMode = false;
+  final Set<DownloadTask> _pendingActions = {};
 
   /// 临时假数据：仿 Finder 下载目录视图构造的任务列表（后续接入真实引擎）
   ///
@@ -106,6 +111,17 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   void initState() {
     super.initState();
     _loadMockTasksAsync();
+    TaskManager.instance.addListener(_onTasksChanged);
+  }
+
+  void _onTasksChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    TaskManager.instance.removeListener(_onTasksChanged);
+    super.dispose();
   }
 
   /// 填充假数据（下载路径仅用于拼接 fullPath，为空时用占位目录）
@@ -117,13 +133,14 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   }
 
   List<DownloadTask> get _getTasks {
+    final tasks = [...TaskManager.instance.tasks, ..._tasks];
     switch (_selectedFilterEnum) {
       case DownloadFilterEnum.all:
-        return _tasks;
+        return tasks;
       case DownloadFilterEnum.downloading:
-        return _tasks.where((task) => task.taskStatus == TaskStatus.downloading).toList();
+        return tasks.where((task) => task.taskStatus == TaskStatus.downloading).toList();
       case DownloadFilterEnum.completed:
-        return _tasks.where((task) => task.taskStatus == TaskStatus.completed).toList();
+        return tasks.where((task) => task.taskStatus == TaskStatus.completed).toList();
     }
   }
 
@@ -141,6 +158,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
         _isSelectMode = false;
       }
     });
+    widget.onSelectModeChanged?.call(_isSelectMode);
   }
 
   /// 退出选择模式
@@ -149,6 +167,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       _isSelectMode = false;
       _selectedTasks.clear();
     });
+    widget.onSelectModeChanged?.call(_isSelectMode);
   }
 
   /// 全选
@@ -166,29 +185,32 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   }
 
   /// 全部暂停
-  void _pauseAll() {}
+  Future<void> _pauseAll() => _pauseTasks(_getTasks.toSet());
 
   /// 全部开始
-  void _startAll() {}
+  Future<void> _startAll() => _resumeTasks(_getTasks.toSet());
 
   @override
   Widget build(BuildContext context) {
     return CupertinoPageScaffold(
       navigationBar: _buildNavigationBar(context),
-      backgroundColor: CupertinoColors.tertiarySystemBackground.resolveFrom(context),
-      child: Padding(
-        padding: EdgeInsets.only(left: 12, top: 8, right: 12, bottom: 0),
-        child: Stack(
-          children: [
-            Column(
-              children: [
-                _buildOperationBar(context),
-                Expanded(child: _buildBody(context)),
-              ],
-            ),
-            SizedBox(),
-            if (_isSelectMode) _buildBottomOperationBar(context),
-          ],
+      backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
+      child: SafeArea(
+        top: false,
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  _buildOperationBar(context),
+                  Expanded(child: _buildBody(context)),
+                ],
+              ),
+              if (_isSelectMode) _buildBottomOperationBar(context),
+            ],
+          ),
         ),
       ),
     );
@@ -199,7 +221,14 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     return CupertinoNavigationBar(
       backgroundColor: CupertinoColors.secondarySystemBackground.resolveFrom(context),
       automaticBackgroundVisibility: false,
-      leading: _isSelectMode ? GestureDetector(onTap: _exitSelectMode, child: Text('取消')) : null,
+      leading: _isSelectMode
+          ? CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(44, 44),
+              onPressed: _exitSelectMode,
+              child: const Text('取消'),
+            )
+          : null,
       middle: !_isSelectMode
           ? Text('下载')
           : (_selectedTasks.isEmpty ? Text('选择') : Text('已选 ${_selectedTasks.length} 项')),
@@ -207,6 +236,11 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
           ? CupertinoMenuAnchor(
               constraints: const BoxConstraints(maxWidth: 120),
               menuChildren: [
+                CupertinoMenuItem(
+                  leading: const Icon(CupertinoIcons.check_mark_circled, size: 20),
+                  onPressed: () => _enterSelectMode(null),
+                  child: const Text('选择任务'),
+                ),
                 CupertinoMenuItem(
                   leading: Icon(CupertinoIcons.pause, size: 20),
                   onPressed: () => _pauseAll(),
@@ -220,64 +254,71 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
               ],
               builder: (BuildContext context, MenuController controller, Widget? child) {
                 return CupertinoButton(
-                  sizeStyle: CupertinoButtonSize.small,
+                  minimumSize: const Size(44, 44),
+                  padding: EdgeInsets.zero,
                   color: CupertinoColors.transparent,
                   onPressed: () {
-                    controller.open();
+                    if (controller.isOpen) {
+                      controller.close();
+                    } else {
+                      controller.open();
+                    }
                   },
                   child: Icon(
                     CupertinoIcons.line_horizontal_3_decrease_circle,
+                    semanticLabel: '下载操作',
                     color: CupertinoColors.label.resolveFrom(context),
                     size: 30,
                   ),
                 );
               },
             )
-          : GestureDetector(
-              onTap: () => _selectedTasks.length == _getTasks.length ? _selectInvert() : _selectAll(),
-              child: (_selectedTasks.length == _getTasks.length
-                  ? Text('取消全选', style: TextStyle(color: CupertinoColors.systemBlue.resolveFrom(context)))
-                  : Text('全选', style: TextStyle(color: CupertinoColors.systemBlue.resolveFrom(context)))),
+          : CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(44, 44),
+              onPressed: () => _selectedTasks.length == _getTasks.length ? _selectInvert() : _selectAll(),
+              child: Text(_selectedTasks.length == _getTasks.length ? '取消全选' : '全选'),
             ),
     );
   }
 
-  // 操作栏
+  /// 操作栏 - 过滤器
   Widget _buildOperationBar(BuildContext context) {
-    CupertinoThemeData themeData = CupertinoTheme.of(context);
-    final Color selectedBackgroundColor = CupertinoColors.systemBlue.resolveFrom(context);
-    final Color selectedForegroundColor = CupertinoColors.white;
-    final Color normalBackgroundColor = CupertinoColors.tertiarySystemFill.resolveFrom(context);
-    final Color normalForegroundColor = CupertinoColors.secondaryLabel.resolveFrom(context);
-    final Color disabledForegroundColor = CupertinoColors.tertiaryLabel.resolveFrom(context);
-    const TextStyle textStyleBtn = TextStyle(fontWeight: FontWeight.w500, fontSize: 13);
-
-    return SizedBox(
+    final theme = CupertinoTheme.of(context);
+    return Align(
+      alignment: Alignment.centerLeft,
       child: Padding(
-        padding: EdgeInsets.only(bottom: 10),
-        child: Column(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 4,
           children: [
-            Row(
-              children: [
-                for (final (i, filter) in DownloadFilterEnum.values.indexed) ...[
-                  if (i > 0) const SizedBox(width: 10),
-                  CupertinoButton(
-                    padding: EdgeInsets.symmetric(horizontal: 10),
-                    sizeStyle: CupertinoButtonSize.small,
-                    borderRadius: BorderRadius.circular(8),
-                    onPressed: _isSelectMode ? null : () => setState(() => _selectedFilterEnum = filter),
-                    color: _selectedFilterEnum == filter ? selectedBackgroundColor : normalBackgroundColor,
-                    foregroundColor: _selectedFilterEnum == filter
-                        ? selectedForegroundColor
-                        : _isSelectMode
-                        ? disabledForegroundColor
-                        : normalForegroundColor,
-                    disabledColor: _selectedFilterEnum == filter ? selectedBackgroundColor : normalBackgroundColor,
-                    child: Text(filter.text, style: textStyleBtn),
+            for (final filter in DownloadFilterEnum.values)
+              Semantics(
+                selected: _selectedFilterEnum == filter,
+                child: CupertinoButton(
+                  minimumSize: const Size(44, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  borderRadius: BorderRadius.circular(8),
+                  onPressed: () => setState(() => _selectedFilterEnum = filter),
+                  color: _selectedFilterEnum == filter
+                      ? theme.primaryColor
+                      : CupertinoColors.tertiarySystemFill.resolveFrom(context),
+                  foregroundColor: _selectedFilterEnum == filter
+                      ? CupertinoColors.white
+                      : CupertinoColors.secondaryLabel.resolveFrom(context),
+                  child: Text(
+                    filter.text,
+                    style: theme.textTheme.textStyle.copyWith(
+                      fontSize: 15,
+                      color: _selectedFilterEnum == filter
+                          ? CupertinoColors.white
+                          : CupertinoColors.secondaryLabel.resolveFrom(context),
+                      fontWeight: _selectedFilterEnum == filter ? FontWeight.w600 : FontWeight.w400,
+                    ),
                   ),
-                ],
-              ],
-            ),
+                ),
+              ),
           ],
         ),
       ),
@@ -302,17 +343,21 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
         children: [
           Icon(icon, size: 25, color: foregroundColor),
           const SizedBox(height: 3),
-          Text(title, style: TextStyle(fontSize: 12, color: foregroundColor)),
+          Text(
+            title,
+            style: CupertinoTheme.of(context).textTheme.textStyle.copyWith(fontSize: 13, color: foregroundColor),
+          ),
         ],
       ),
     );
   }
 
+  /// 底部操作栏 选择模式时展示（暂停、继续、删除）
   Widget _buildBottomOperationBar(BuildContext context) {
     return AnimatedPositioned(
       left: 0,
       right: 0,
-      bottom: _isSelectMode ? 30 : -100,
+      bottom: 12,
       duration: const Duration(milliseconds: 450),
       curve: Curves.easeOutCubic,
       child: AnimatedOpacity(
@@ -322,8 +367,8 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
           ignoring: !_isSelectMode,
           child: Center(
             child: Container(
-              width: 250,
-              height: 64,
+              constraints: const BoxConstraints(maxWidth: 320, minHeight: 64),
+              padding: const EdgeInsets.symmetric(vertical: 8),
               decoration: BoxDecoration(
                 color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
                 borderRadius: BorderRadius.circular(18),
@@ -344,6 +389,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
                     title: '暂停',
                     onPressed: () {
                       HapticFeedback.mediumImpact();
+                      _pauseTasks(_selectedTasks.toSet());
                     },
                   ),
                   _buildOperationButton(
@@ -351,6 +397,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
                     title: '继续',
                     onPressed: () {
                       HapticFeedback.mediumImpact();
+                      _resumeTasks(_selectedTasks.toSet());
                     },
                   ),
                   _buildOperationButton(
@@ -370,11 +417,12 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     );
   }
 
-  // 任务列表
+  /// 任务列表页
   Widget _buildBody(BuildContext context) {
-    double listToBottom = _isSelectMode ? 100 : 10;
+    final textScale = MediaQuery.textScalerOf(context).scale(13) / 13;
+    final listToBottom = _isSelectMode ? 100.0 + 32 * textScale : 16.0;
     return ListView.separated(
-      padding: EdgeInsets.only(left: 10, right: 10, bottom: listToBottom),
+      padding: EdgeInsets.only(bottom: listToBottom),
       itemCount: _getTasks.length,
       separatorBuilder: (context, index) => const SizedBox(height: 20),
       itemBuilder: (context, index) {
@@ -383,86 +431,190 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     );
   }
 
+  /// 任务列表项
   Widget _buildTaskItem(BuildContext context, DownloadTask task) {
     final textStyle = CupertinoTheme.of(context).textTheme.textStyle;
+    final largeText = MediaQuery.textScalerOf(context).scale(17) > 23;
 
-    return GestureDetector(
-      onTap: () {
-        if (_isSelectMode) _enterSelectMode(task);
-      },
-      onLongPress: () {
-        if (_isSelectMode) return;
-        HapticFeedback.mediumImpact();
-        _enterSelectMode(task);
-      },
-      child: CupertinoListTile(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        leading: FileIcon.of(task.fullPath, size: 45),
-        leadingSize: 40,
-        leadingToTitle: 15,
-        backgroundColorActivated: CupertinoColors.systemGrey.resolveFrom(context),
-        title: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 5,
-          children: [
-            Text(task.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-            if (!task.isCompleted)
-              CupertinoLinearActivityIndicator(
-                height: 2.5,
-                color: CupertinoColors.activeBlue.resolveFrom(context),
-                progress: task.progress < 0 ? 0.0 : task.progress,
-              ),
-          ],
-        ),
-        subtitle: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Expanded(
-              child: Text(
-                task.isCompleted
-                    ? FormatUtil.size(task.totalSize)
-                    : '${FormatUtil.size(task.totalSize)}｜${task.taskStatus.description}',
-                style: textStyle.copyWith(fontSize: 12, color: CupertinoColors.secondaryLabel.resolveFrom(context)),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                if (_isSelectMode) {
+                  _enterSelectMode(task);
+                } else {
+                  Navigator.of(context).push(
+                    CupertinoPageRoute(
+                      builder: (_) => DownloadDetailPage(
+                        task: task,
+                        onDeleted: () {
+                          if (task.key == null && mounted) {
+                            setState(() {
+                              _tasks.remove(task);
+                              _selectedTasks.remove(task);
+                            });
+                          }
+                        },
+                      ),
+                    ),
+                  );
+                }
+              },
+              onLongPress: () {
+                if (_isSelectMode) return;
+                HapticFeedback.mediumImpact();
+                _enterSelectMode(task);
+              },
+              child: CupertinoListTile(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                leading: FileIcon.of(task.fullPath, size: 45),
+                leadingSize: 45,
+                leadingToTitle: 15,
+                backgroundColorActivated: CupertinoColors.tertiarySystemFill.resolveFrom(context),
+                title: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 5,
+                  children: [
+                    Text(
+                      task.name,
+                      style: textStyle.copyWith(fontSize: 17),
+                      maxLines: largeText ? 4 : 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (!task.isCompleted)
+                      CupertinoLinearActivityIndicator(
+                        height: 2.5,
+                        color: CupertinoColors.activeBlue.resolveFrom(context),
+                        progress: task.progress < 0 ? 0.0 : task.progress,
+                      ),
+                  ],
+                ),
+                subtitle: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        task.isCompleted
+                            ? FormatUtil.size(task.totalSize)
+                            : '${FormatUtil.size(task.totalSize)}｜${task.taskStatus.description}',
+                        style: textStyle.copyWith(
+                          fontSize: 13,
+                          color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                        ),
+                        maxLines: largeText ? 3 : 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (!task.isCompleted)
+                      Text(
+                        task.progressPercent,
+                        style: textStyle.copyWith(
+                          fontSize: 13,
+                          color: CupertinoColors.secondaryLabel.resolveFrom(context),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-            if (!task.isCompleted)
-              Text(
-                task.progressPercent,
-                style: textStyle.copyWith(fontSize: 12, color: CupertinoColors.secondaryLabel.resolveFrom(context)),
-              ),
-          ],
-        ),
-        trailing: Padding(padding: const EdgeInsets.only(left: 12), child: _buildTaskTrailing(context, task)),
+          ),
+          const SizedBox(width: 12),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {}, // 行尾空白也不参与详情导航。
+            child: SizedBox(width: 44, child: Center(child: _buildTaskTrailing(context, task))),
+          ),
+        ],
       ),
     );
   }
 
-  /// 任务行尾部操作
+  Future<void> _pauseTasks(Set<DownloadTask> tasks) async {
+    try {
+      await _operateTasks(tasks, pause: true);
+    } finally {
+      if (mounted) _exitSelectMode();
+    }
+  }
+
+  Future<void> _resumeTasks(Set<DownloadTask> tasks) async {
+    try {
+      await _operateTasks(tasks, pause: false);
+    } finally {
+      if (mounted) _exitSelectMode();
+    }
+  }
+
+  Future<void> _operateTasks(Set<DownloadTask> tasks, {required bool pause}) async {
+    final errors = <String>[];
+    // 固定快照，避免回调或选择状态变化影响当前批次。
+    for (final task in tasks.toList()) {
+      if (!mounted) break;
+      if (_pendingActions.contains(task) || task.key?.keyType == kKeyTypeLocal) continue;
+      final eligible = pause
+          ? {TaskStatus.downloading, TaskStatus.queued, TaskStatus.resolving}.contains(task.taskStatus)
+          : {TaskStatus.paused, TaskStatus.fail}.contains(task.taskStatus);
+      if (!eligible) continue;
+      setState(() => _pendingActions.add(task));
+      try {
+        if (task.key == null) {
+          task.taskStatus = pause ? TaskStatus.paused : TaskStatus.downloading;
+        } else {
+          final error = pause
+              ? await DownloadTaskHandler.instance.pauseTask(task)
+              : await DownloadTaskHandler.instance.resumeTask(task);
+          if (error != null) errors.add('${task.name}：$error');
+        }
+      } catch (error) {
+        errors.add('${task.name}：$error');
+      } finally {
+        if (mounted) setState(() => _pendingActions.remove(task));
+      }
+    }
+    if (errors.isNotEmpty && mounted) {
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: const Text('部分任务操作失败'),
+          content: Text(errors.join('\n')),
+          actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(context), child: const Text('好'))],
+        ),
+      );
+    }
+  }
+
+  /// 任务列表项-尾部操作
   Widget _buildTaskTrailing(BuildContext context, DownloadTask task) {
     if (_isSelectMode) {
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => _enterSelectMode(task),
         child: SizedBox(
-          width: 32,
+          width: 44,
+          height: 44,
           child: Center(
             child: Transform.scale(
               scale: 1.3,
-              child: CupertinoCheckbox(
-                shape: const CircleBorder(),
-                value: _selectedTasks.contains(task),
-                onChanged: (checked) => {
-                  setState(() {
-                    if (checked == true) {
-                      _selectedTasks.add(task);
-                    } else {
-                      _selectedTasks.remove(task);
-                    }
-                  }),
-                },
+              child: Semantics(
+                label: '选择 ${task.name}',
+                child: CupertinoCheckbox(
+                  shape: const CircleBorder(),
+                  value: _selectedTasks.contains(task),
+                  onChanged: (checked) => {
+                    setState(() {
+                      if (checked == true) {
+                        _selectedTasks.add(task);
+                      } else {
+                        _selectedTasks.remove(task);
+                      }
+                    }),
+                  },
+                ),
               ),
             ),
           ),
@@ -470,23 +622,65 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       );
     }
 
-    return SizedBox(
-      width: 32,
-      child: switch (task.taskStatus) {
-        TaskStatus.paused => Icon(
-          CupertinoIcons.cloud_download,
-          size: 25,
-          color: CupertinoColors.systemBlue.resolveFrom(context),
+    final (icon, actionable, label) = switch (task.taskStatus) {
+      TaskStatus.downloading => (CupertinoIcons.pause_circle, true, '暂停下载'),
+      TaskStatus.paused => (CupertinoIcons.arrow_down_circle, true, '继续下载'),
+      TaskStatus.completed => (CupertinoIcons.check_mark_circled, false, '已完成'),
+      TaskStatus.fail => (CupertinoIcons.arrow_clockwise_circle, true, '重试下载'),
+      TaskStatus.error || TaskStatus.invalidated => (CupertinoIcons.exclamationmark_circle, false, '查看任务状态'),
+      _ => (CupertinoIcons.clock, false, task.taskStatus.description),
+    };
+    final failed = task.taskStatus == TaskStatus.error || task.taskStatus == TaskStatus.invalidated;
+    final isLocal = task.key?.keyType == kKeyTypeLocal;
+    final color = actionable && !isLocal
+        ? CupertinoTheme.of(context).primaryColor
+        : failed
+        ? CupertinoColors.systemRed.resolveFrom(context)
+        : task.taskStatus == TaskStatus.completed
+        ? CupertinoColors.systemGreen.resolveFrom(context)
+        : CupertinoColors.secondaryLabel.resolveFrom(context);
+    final loading =
+        _pendingActions.contains(task) ||
+        task.taskStatus == TaskStatus.resolving ||
+        task.taskStatus == TaskStatus.deleting;
+    final child = loading ? const CupertinoActivityIndicator(radius: 10) : Icon(icon, size: 25, color: color);
+    if ((actionable && !isLocal) || failed) {
+      return Semantics(
+        label: '$label，${task.name}',
+        child: CupertinoButton(
+          minimumSize: const Size(44, 44),
+          padding: EdgeInsets.zero,
+          onPressed: loading
+              ? null
+              : () {
+                  if (failed) {
+                    showCupertinoDialog<void>(
+                      context: context,
+                      builder: (context) => CupertinoAlertDialog(
+                        title: Text(task.taskStatus.description),
+                        content: Text(
+                          task.taskStatus == TaskStatus.invalidated ? '文件已失效，请检查保存位置。' : '任务下载失败，请检查链接、网络或日志。',
+                        ),
+                        actions: [
+                          CupertinoDialogAction(onPressed: () => Navigator.pop(context), child: const Text('好')),
+                        ],
+                      ),
+                    );
+                  } else {
+                    if (task.isDownloading) {
+                      _pauseTasks({task});
+                    } else {
+                      _resumeTasks({task});
+                    }
+                  }
+                },
+          child: child,
         ),
-        TaskStatus.downloading => CupertinoCircularProgress(
-          value: task.progress,
-          icon: CupertinoIcons.pause,
-          strokeWidth: 2.5,
-          size: 25,
-          iconSize: 17,
-        ),
-        _ => null,
-      },
+      );
+    }
+    return Semantics(
+      label: '${task.name}，${task.taskStatus.description}',
+      child: SizedBox(width: 44, height: 44, child: Center(child: child)),
     );
   }
 }
