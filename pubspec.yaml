@@ -32,8 +32,6 @@ dependencies:
     sdk: flutter
 
   cupertino_ui: 1.1.5
-  material_ui: 1.9.0
-  liquid_glass_widgets: 1.16.0
   flutter_localizations:
     sdk: flutter
   ffi: ^2.2.0
