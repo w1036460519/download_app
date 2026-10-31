@@ -143,35 +143,8 @@ class _MyAppState extends State<MyApp> {
               GlobalCupertinoLocalizations.delegate,
             ],
             supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
-            theme: cupertinoTheme,
+            // theme: cupertinoTheme,
             home: DownloadCompactPage(),
-            /* home: Stack(
-              children: [
-                const DownloadManagerPage(),
-                if (!_initialized)
-                  Positioned.fill(
-                    child: Container(
-                      color: CupertinoColors.systemBackground.resolveFrom(context),
-                      child: Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CupertinoActivityIndicator(radius: 14),
-                            const SizedBox(height: 16),
-                            Text(
-                              '初始化中...',
-                              style: TextStyle(
-                                color: CupertinoColors.secondaryLabel.resolveFrom(context),
-                                fontSize: 14,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),*/
           ),
         );
       },
