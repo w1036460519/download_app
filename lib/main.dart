@@ -1,7 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:download_app/home_page.dart';
 import 'package:flutter_localizations/flutter_localizations.dart' as flutter_localizations;
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'engine/download_task_handler.dart';
 import 'engine/engine_config.dart';
@@ -12,16 +11,7 @@ import 'utils/responsive_layout.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await LiquidGlassWidgets.initialize();
-  runApp(
-    LiquidGlassWidgets.wrap(
-      theme: GlassThemeData(
-        light: GlassThemeVariant(glowColors: GlassGlowColors(primary: CupertinoColors.activeBlue)),
-        dark: GlassThemeVariant(glowColors: GlassGlowColors(primary: CupertinoColors.activeBlue)),
-      ),
-      child: const MyApp(),
-    ),
-  );
+  runApp(const MyApp());
 }
 
 class MyApp extends StatefulWidget {
@@ -35,7 +25,7 @@ class _MyAppState extends State<MyApp> {
   late final AppLifecycleListener _lifecycleListener;
 
   // ============================================================
-  // Material 3 主题配置
+  // 应用生命周期
   // 仅传递 brightness，颜色由组件层 AppColors 直接控制
   // ============================================================
 
