@@ -1,10 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:download_app/download_compact_page.dart';
+import 'package:download_app/home_page.dart';
 import 'package:flutter_localizations/flutter_localizations.dart' as flutter_localizations;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
-import 'components/common/colors.dart';
-import 'components/common/sizes.dart';
 import 'engine/download_task_handler.dart';
 import 'engine/engine_config.dart';
 import 'log_manager.dart';
@@ -34,7 +32,6 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
-  bool _initialized = false;
   late final AppLifecycleListener _lifecycleListener;
 
   // ============================================================
@@ -88,37 +85,6 @@ class _MyAppState extends State<MyApp> {
     } catch (e) {
       LogManager.instance.e('[NETWORK] 网络管理器初始化失败，降级为默认放行：$e');
     }
-
-    if (mounted) {
-      setState(() => _initialized = true);
-    }
-  }
-
-  /// 构建指定亮度的 Cupertino 主题
-  CupertinoThemeData _buildCupertinoTheme(Brightness brightness) {
-    final screenType = ScreenBreakpoints.typeOf(MediaQuery.of(context).size.width);
-    final baseTheme = CupertinoThemeData(
-      brightness: brightness,
-      primaryColor: AppColors.blue(brightness),
-      barBackgroundColor: CupertinoColors.systemGroupedBackground.resolveFrom(context),
-      applyThemeToAll: true,
-    );
-    final defaultTextTheme = baseTheme.textTheme;
-    final textTheme = defaultTextTheme.copyWith(
-      // 字体配置
-      textStyle: defaultTextTheme.textStyle.copyWith(
-        fontSize: AppSizes.body(screenType),
-        color: AppColors.label(brightness),
-        fontWeight: FontWeight.w500,
-      ),
-      actionTextStyle: defaultTextTheme.actionTextStyle.copyWith(fontSize: AppSizes.body(screenType)),
-      actionSmallTextStyle: defaultTextTheme.actionSmallTextStyle.copyWith(fontSize: AppSizes.subheadline(screenType)),
-      navTitleTextStyle: defaultTextTheme.navTitleTextStyle.copyWith(fontSize: AppSizes.body(screenType)),
-      navLargeTitleTextStyle: defaultTextTheme.navLargeTitleTextStyle.copyWith(
-        fontSize: AppSizes.largeTitle(screenType),
-      ),
-    );
-    return baseTheme.copyWith(textTheme: textTheme);
   }
 
   @override
@@ -127,13 +93,11 @@ class _MyAppState extends State<MyApp> {
       listenable: SettingsManager.instance,
       builder: (context, child) {
         // 根据设置解析当前亮度
-        /*final brightness = switch (SettingsManager.instance.themeMode) {
+        final brightness = switch (SettingsManager.instance.themeMode) {
           AppThemeMode.light => Brightness.light,
           AppThemeMode.dark => Brightness.dark,
           AppThemeMode.system => MediaQuery.platformBrightnessOf(context),
-        };*/
-        final brightness = MediaQuery.platformBrightnessOf(context);
-        final cupertinoTheme = _buildCupertinoTheme(brightness);
+        };
         return ScreenTypeProvider(
           child: CupertinoApp(
             title: '下载管理',
@@ -143,8 +107,8 @@ class _MyAppState extends State<MyApp> {
               GlobalCupertinoLocalizations.delegate,
             ],
             supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
-            // theme: cupertinoTheme,
-            home: DownloadCompactPage(),
+            theme: CupertinoThemeData(brightness: brightness),
+            home: const HomePage(),
           ),
         );
       },

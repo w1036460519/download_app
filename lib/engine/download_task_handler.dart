@@ -225,7 +225,6 @@ class DownloadTaskHandler {
     final createTime = DateTime.fromMillisecondsSinceEpoch(
       s.createdAtMs > 0 ? s.createdAtMs : DateTime.now().millisecondsSinceEpoch,
     );
-    final name = s.name.isNotEmpty ? s.name : identity;
 
     return DownloadTask(
       key: s.key,
