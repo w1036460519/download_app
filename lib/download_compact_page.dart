@@ -225,6 +225,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
           ? CupertinoButton(
               padding: EdgeInsets.zero,
               minimumSize: const Size(44, 44),
+              foregroundColor: CupertinoColors.label.resolveFrom(context),
               onPressed: _exitSelectMode,
               child: const Text('取消'),
             )
@@ -489,7 +490,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
                     if (!task.isCompleted)
                       CupertinoLinearActivityIndicator(
                         height: 2.5,
-                        color: CupertinoColors.activeBlue.resolveFrom(context),
+                        color: CupertinoTheme.of(context).primaryColor,
                         progress: task.progress < 0 ? 0.0 : task.progress,
                       ),
                   ],

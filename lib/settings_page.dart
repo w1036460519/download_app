@@ -231,7 +231,11 @@ class _SettingsBodyState extends State<SettingsBody> {
               children: [
                 Row(
                   children: [
-                    CupertinoButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+                    CupertinoButton(
+                      foregroundColor: CupertinoColors.label.resolveFrom(context),
+                      onPressed: () => Navigator.pop(context),
+                      child: Text('取消', style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+                    ),
                     const Expanded(
                       child: Center(
                         child: Text('同时下载数', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
@@ -277,7 +281,10 @@ class _SettingsBodyState extends State<SettingsBody> {
               }),
             ),
         ],
-        cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        cancelButton: CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(context),
+          child: Text('取消', style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+        ),
       ),
     );
     if (mode != null && mounted) _settings.themeMode = mode;

@@ -231,6 +231,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
           CupertinoButton(
             padding: EdgeInsets.zero,
             minimumSize: const Size(44, 36),
+            foregroundColor: CupertinoColors.secondaryLabel.resolveFrom(context),
             onPressed: () => _copyValue(value),
             child: Icon(CupertinoIcons.doc_on_doc, size: 18, semanticLabel: '复制$label'),
           ),
