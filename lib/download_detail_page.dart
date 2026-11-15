@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'components/download_colors.dart';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -101,7 +103,13 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
         title: const Text('删除任务？'),
         content: const Text('仅删除下载任务，保留已下载的文件。'),
         actions: [
-          CupertinoDialogAction(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          CupertinoDialogAction(
+            onPressed: () {
+              HapticFeedback.mediumImpact();
+              Navigator.pop(context, false);
+            },
+            child: const Text('取消'),
+          ),
           CupertinoDialogAction(
             isDestructiveAction: true,
             onPressed: () => Navigator.pop(context, true),
@@ -137,7 +145,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
           color: action == null
               ? CupertinoColors.tertiaryLabel.resolveFrom(context)
               : destructive
-              ? CupertinoColors.systemRed.resolveFrom(context)
+              ? DownloadColors(context).error
               : null,
         ),
         const SizedBox(width: 6),
@@ -149,7 +157,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
             color: action == null
                 ? CupertinoColors.tertiaryLabel.resolveFrom(context)
                 : destructive
-                ? CupertinoColors.systemRed.resolveFrom(context)
+                ? DownloadColors(context).error
                 : null,
           ),
         ),
@@ -184,7 +192,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                   decoration: BoxDecoration(
-                    color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
+                    color: DownloadColors(context).surface,
                     borderRadius: BorderRadius.circular(12),
                     boxShadow: [BoxShadow(color: CupertinoColors.black.withValues(alpha: 0.12), blurRadius: 16)],
                   ),
@@ -192,7 +200,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                     '已复制',
                     style: TextStyle(
                       fontSize: 15,
-                      color: CupertinoColors.label.resolveFrom(context),
+                      color: DownloadColors(context).label,
                       decoration: TextDecoration.none,
                     ),
                   ),
@@ -222,7 +230,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: CupertinoColors.secondaryLabel.resolveFrom(context)),
+            style: TextStyle(color: DownloadColors(context).secondary),
           ),
         ),
         const SizedBox(width: 12),
@@ -231,7 +239,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
           CupertinoButton(
             padding: EdgeInsets.zero,
             minimumSize: const Size(44, 36),
-            foregroundColor: CupertinoColors.secondaryLabel.resolveFrom(context),
+            foregroundColor: DownloadColors(context).secondary,
             onPressed: () => _copyValue(value),
             child: Icon(CupertinoIcons.doc_on_doc, size: 18, semanticLabel: '复制$label'),
           ),
@@ -243,7 +251,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   Widget build(BuildContext context) {
     final task = widget.task;
     return CupertinoPageScaffold(
-      backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
+      backgroundColor: DownloadColors(context).panel,
       navigationBar: const CupertinoNavigationBar(middle: Text('任务详情')),
       child: SafeArea(
         child: ListenableBuilder(
@@ -254,7 +262,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  FileIcon.of(task.fullPath, size: 52),
+                  FileIcon.tile(task.fullPath, DownloadColors(context), size: 52),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(
@@ -279,7 +287,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
               const SizedBox(height: 24),
               Container(
                 decoration: BoxDecoration(
-                  color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
+                  color: DownloadColors(context).surface,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Wrap(
@@ -316,7 +324,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                                 fontWeight: _selectedTab == index ? FontWeight.w600 : FontWeight.w400,
                                 color: _selectedTab == index
                                     ? CupertinoTheme.of(context).primaryColor
-                                    : CupertinoColors.secondaryLabel.resolveFrom(context),
+                                    : DownloadColors(context).secondary,
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -333,7 +341,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                     ),
                 ],
               ),
-              Container(height: 0.5, color: CupertinoColors.separator.resolveFrom(context)),
+              Container(height: 0.5, color: DownloadColors(context).separator),
               const SizedBox(height: 12),
               if (_selectedTab == 0) ...[
                 _row(context, '名称', task.name, copyable: true),
@@ -366,10 +374,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 48),
                   child: Center(
-                    child: Text(
-                      '文件列表待接入',
-                      style: TextStyle(fontSize: 15, color: CupertinoColors.secondaryLabel.resolveFrom(context)),
-                    ),
+                    child: Text('文件列表待接入', style: TextStyle(fontSize: 15, color: DownloadColors(context).secondary)),
                   ),
                 ),
             ],

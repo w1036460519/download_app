@@ -1,8 +1,11 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../engine/models/task_file.dart';
+import '../utils/file_icon.dart';
 import '../utils/format_util.dart';
 import 'download_colors.dart';
+import 'middle_ellipsis_text.dart';
 
 /// 兼容两种路径分隔符，忽略空路径段。
 List<String> _pathParts(TaskFile file) => file.path.split(RegExp(r'[/\\]')).where((part) => part.isNotEmpty).toList();
@@ -67,14 +70,18 @@ class TorrentFileNode {
 }
 
 enum _Category {
-  video('视频', Color(0xFF007AFF)),
-  image('图片', Color(0xFF008575)),
-  other('其他', Color(0xFF8E8E93));
+  video('视频'),
+  image('图片'),
+  other('其他');
 
-  const _Category(this.label, this.color);
-
+  const _Category(this.label);
   final String label;
-  final Color color;
+
+  Color color(DownloadColors colors) => switch (this) {
+    video => colors.videoAccent,
+    image => colors.imageAccent,
+    other => colors.otherAccent,
+  };
 
   static _Category of(TaskFile file) {
     final String extension = file.name.split('.').last.toLowerCase();
@@ -192,7 +199,7 @@ class _TorrentFileDetailsState extends State<TorrentFileDetails> {
                     if (index > 0) SizedBox(width: 2, child: ColoredBox(color: colors.panel)),
                     Expanded(
                       flex: sizes[segments[index]]!,
-                      child: ColoredBox(color: segments[index].color),
+                      child: ColoredBox(color: segments[index].color(colors)),
                     ),
                   ],
                 ],
@@ -211,7 +218,7 @@ class _TorrentFileDetailsState extends State<TorrentFileDetails> {
                   children: [
                     TextSpan(
                       text: '● ',
-                      style: TextStyle(color: category.color),
+                      style: TextStyle(color: category.color(colors)),
                     ),
                     TextSpan(text: '${category.label} ${FormatUtil.size(sizes[category]!)}'),
                   ],
@@ -336,14 +343,18 @@ class _TorrentFileDetailsState extends State<TorrentFileDetails> {
       final TaskFile? file = node.file;
       final _Category? category = file == null ? null : _Category.of(file);
       final bool expanded = folder != null && _isExpanded(folder);
-      final IconData icon = switch (category) {
-        _Category.video => CupertinoIcons.film,
-        _Category.image => CupertinoIcons.photo,
-        _Category.other => CupertinoIcons.doc,
-        null => expanded ? CupertinoIcons.folder_open : CupertinoIcons.folder_solid,
+      final String kind = switch (category) {
+        null => 'folder',
+        _Category.video => 'video',
+        _Category.image => 'image',
+        _Category.other => FileIcon.kindOf(node.name),
       };
+      final FaIconData icon = FileIcon.fontAwesome(
+        file != null && kind == 'folder' ? 'unknown' : kind,
+        expanded: expanded,
+      );
       final Color iconColor = switch (category) {
-        _Category.video || _Category.image => category!.color,
+        _Category.video || _Category.image => category!.color(colors),
         _Category.other => colors.secondary,
         null => colors.action,
       };
@@ -369,13 +380,14 @@ class _TorrentFileDetailsState extends State<TorrentFileDetails> {
                       color: colors.secondary,
                     ),
             ),
-            Icon(icon, size: 18, color: iconColor),
+            SizedBox(
+              width: 18,
+              child: Center(child: FaIcon(icon, size: 16, color: iconColor)),
+            ),
             const SizedBox(width: 6),
             Expanded(
-              child: Text(
+              child: MiddleEllipsisText(
                 node.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: colors.label, fontSize: 14, fontWeight: FontWeight.w500),
               ),
             ),
@@ -384,9 +396,6 @@ class _TorrentFileDetailsState extends State<TorrentFileDetails> {
       );
       return Container(
         padding: EdgeInsetsDirectional.only(start: indent, end: 8),
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: colors.separator, width: 0.5)),
-        ),
         child: Row(
           children: [
             Expanded(

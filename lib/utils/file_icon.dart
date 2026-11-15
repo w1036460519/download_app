@@ -1,6 +1,9 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:path/path.dart' as p;
+
+import '../components/download_colors.dart';
 
 /// 文件类型图标工具：根据文件路径或文件名返回对应的文件类型 SVG 图标。
 class FileIcon {
@@ -39,7 +42,7 @@ class FileIcon {
     'dart': 'code', 'java': 'code', 'kt': 'code', 'swift': 'code',
     'c': 'code', 'cpp': 'code', 'h': 'code', 'hpp': 'code',
     'py': 'code', 'go': 'code', 'rs': 'code', 'js': 'code',
-    'html': 'code', 'css': 'code', 'json': 'code', 'xml': 'code',
+    'html': 'webpage', 'mhtml': 'webpage', 'css': 'code', 'json': 'code', 'xml': 'code',
     'yaml': 'code', 'yml': 'code', 'sh': 'code', 'sql': 'code',
     // 字体
     'ttf': 'font', 'otf': 'font', 'woff': 'font', 'woff2': 'font',
@@ -55,12 +58,47 @@ class FileIcon {
   ///
   /// [pathOrName]：文件完整路径或纯文件名；无法识别扩展名时返回 unknown 图标。
   static String assetOf(String pathOrName) {
-    final name = p.basename(pathOrName);
-    // 无扩展名视为文件夹图标
-    final ext = p.extension(name).replaceFirst('.', '').toLowerCase();
-    if (ext.isEmpty) return '$_assetDir/folder.svg';
-    final icon = _extIconMap[ext] ?? 'unknown';
-    return '$_assetDir/$icon.svg';
+    final String kind = kindOf(pathOrName);
+    return '$_assetDir/${kind == 'webpage' ? 'code' : kind}.svg';
+  }
+
+  /// 返回图标类别，供不同的图标组件共用文件扩展名映射。
+  static String kindOf(String pathOrName) {
+    final String name = p.basename(pathOrName);
+    final String ext = p.extension(name).replaceFirst('.', '').toLowerCase();
+    return ext.isEmpty ? 'folder' : (_extIconMap[ext] ?? 'unknown');
+  }
+
+  /// 任务列表与文件列表共用的 Font Awesome 图标映射。
+  static FaIconData fontAwesome(String kind, {bool expanded = false}) => switch (kind) {
+    'folder' => expanded ? FontAwesomeIcons.solidFolderOpen : FontAwesomeIcons.solidFolder,
+    'image' => FontAwesomeIcons.solidImage,
+    'video' => FontAwesomeIcons.video,
+    'music' => FontAwesomeIcons.solidHeadphones,
+    'text' => FontAwesomeIcons.alignLeft,
+    'pdf' => FontAwesomeIcons.solidFilePdf,
+    'presentation' => FontAwesomeIcons.chalkboard,
+    'spreadsheet' => FontAwesomeIcons.tableCells,
+    'archive' => FontAwesomeIcons.boxArchive,
+    'code' => FontAwesomeIcons.code,
+    'webpage' => FontAwesomeIcons.internetExplorer,
+    'iso' => FontAwesomeIcons.compactDisc,
+    'torrent' => FontAwesomeIcons.link,
+    'app' => FontAwesomeIcons.solidWindowMaximize,
+    _ => FontAwesomeIcons.solidFile,
+  };
+
+  /// 下载任务和详情页共用的双色文件图标卡片。
+  static Widget tile(String path, DownloadColors colors, {double size = 44}) {
+    final String kind = kindOf(path);
+    final Color accent = colors.fileAccent(kind);
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: colors.fileTileBackground(accent), borderRadius: BorderRadius.circular(8)),
+      child: FaIcon(fontAwesome(kind), size: size * 24 / 44, color: accent),
+    );
   }
 
   /// 根据文件路径或文件名构建文件类型图标 Widget。
