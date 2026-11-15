@@ -121,7 +121,6 @@ class _AddTorrentTaskState extends State<AddTorrentTask> {
               ),
             ),
             const SizedBox(height: 8),
-            ColoredBox(color: colors.separator, child: const SizedBox(height: 0.5)),
             if (widget.saveLocation case final saveLocation?)
               CupertinoButton(
                 padding: EdgeInsets.zero,

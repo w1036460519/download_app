@@ -228,7 +228,10 @@ class _SettingsBodyState extends State<SettingsBody> {
                   children: [
                     CupertinoButton(
                       foregroundColor: DownloadColors(context).label,
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: () {
+                        HapticFeedback.mediumImpact();
+                        Navigator.pop(context);
+                      },
                       child: Text('取消', style: TextStyle(color: DownloadColors(context).label)),
                     ),
                     const Expanded(
@@ -277,7 +280,10 @@ class _SettingsBodyState extends State<SettingsBody> {
             ),
         ],
         cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(context),
+          onPressed: () {
+            HapticFeedback.mediumImpact();
+            Navigator.pop(context);
+          },
           child: Text('取消', style: TextStyle(color: DownloadColors(context).label)),
         ),
       ),

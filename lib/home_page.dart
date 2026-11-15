@@ -144,7 +144,13 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                   ),
-                  _tab(3, CupertinoIcons.play_rectangle, CupertinoIcons.play_rectangle_fill, '播放'),
+                  Expanded(
+                    child: ExcludeSemantics(
+                      child: Center(
+                        child: Icon(CupertinoIcons.play_rectangle, size: 24, color: DownloadColors(context).disabled),
+                      ),
+                    ),
+                  ),
                   _tab(4, CupertinoIcons.settings, CupertinoIcons.settings_solid, '设置'),
                 ],
               ),

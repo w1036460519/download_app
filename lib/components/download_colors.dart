@@ -33,4 +33,23 @@ class DownloadColors {
   Color get fileIcon => _color(0xFF007AFF, 0xFF64AAFF);
 
   Color get fileIconBackground => _color(0xFFEDF4FF, 0xFF20334B);
+  Color get success => _color(0xFF137A39, 0xFF68D98D);
+
+  Color get imageAccent => _color(0xFF00856A, 0xFF60D3AE);
+
+  Color get videoAccent => _color(0xFF006AD6, 0xFF64AAFF);
+
+  Color get otherAccent => _color(0xFF76767D, 0xFFAEAEB2);
+
+  /// 文件图标卡片按文件类型着色，深色模式提高图标亮度。
+  Color fileAccent(String kind) => switch (kind) {
+    'image' || 'spreadsheet' => imageAccent,
+    'video' || 'music' => _color(0xFF7952B3, 0xFFC2A4FF),
+    'pdf' || 'presentation' => _color(0xFFC64742, 0xFFFF9C96),
+    'archive' => _color(0xFFA96608, 0xFFFFC478),
+    'text' || 'unknown' => secondary,
+    _ => fileIcon,
+  };
+
+  Color fileTileBackground(Color accent) => Color.alphaBlend(accent.withValues(alpha: _dark ? 0.19 : 0.10), surface);
 }

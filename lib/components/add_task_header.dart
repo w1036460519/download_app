@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 
 import 'download_colors.dart';
 
@@ -18,7 +19,10 @@ class AddTaskHeader extends StatelessWidget {
             child: CupertinoButton(
               padding: EdgeInsets.zero,
               foregroundColor: colors.action,
-              onPressed: () => Navigator.maybePop(context),
+              onPressed: () {
+                HapticFeedback.mediumImpact();
+                Navigator.maybePop(context);
+              },
               child: const Text('取消', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
             ),
           ),

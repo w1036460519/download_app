@@ -46,6 +46,7 @@ dependencies:
   chewie: ^1.17.4
   # SVG 图标渲染（文件类型图标）
   flutter_svg: ^2.4.0
+  font_awesome_flutter: ^11.0.0
 
 dev_dependencies:
   flutter_test:
