@@ -1,7 +1,7 @@
 /// BT 默认 tracker 列表
 ///
 /// tracker 属 session 级配置：经 DownloadWrapperBinding.setConfig 一次性下发到
-/// 库内（dw_config_t.trackers），提交 BT 任务时不再逐次传递。
+/// 库内（配置 JSON 的 trackers），提交 BT 任务时不再逐次传递。
 const List<String> kDefaultTrackers = [
     "udp://tracker.opentrackr.org:1337/announce",
     "http://tracker.opentrackr.org:1337/announce",

@@ -12,7 +12,7 @@ export 'engine/download_wrapper_binding.dart' show TaskKey, kKeyTypeHttp, kKeyTy
 /// 继承 [ChangeNotifier]，可变字段变更时自动通知监听者。
 /// UI 层通过 `AnimatedBuilder` 精确监听单个任务变更，无需整个列表重建。
 ///
-/// 字段与 wrapper FileRecord JSON 对齐，协议差异由 wrapper 内部处理，
+/// 字段与 wrapper Task JSON 对齐，协议差异由 wrapper 内部处理，
 /// app 侧不再区分子类。
 class DownloadTask extends ChangeNotifier {
   // ========== 标识字段（不可变） ==========
@@ -33,8 +33,6 @@ class DownloadTask extends ChangeNotifier {
 
   // ========== 可变字段（私有存储 + 通知型 setter） ==========
 
-  String? _filename;
-  String _originalRootName = '';
   String _rootName = '';
   String _fullPath = '';
   TaskStatus _taskStatus = TaskStatus.downloading;
@@ -52,8 +50,6 @@ class DownloadTask extends ChangeNotifier {
   DownloadTask({
     this.key,
     required this.savePath,
-    this._filename,
-    this._originalRootName = '',
     this._rootName = '',
     this._fullPath = '',
     DateTime? createTime,
@@ -67,23 +63,6 @@ class DownloadTask extends ChangeNotifier {
 
   // ========== 可变字段 getter / setter ==========
 
-  /// 文件名
-  String? get filename => _filename;
-  set filename(String? v) {
-    if (_filename == v) return;
-    _filename = v;
-    if (!_suppressNotify) notifyListeners();
-  }
-
-  /// 原始根名（PARSED 事件中的 original_root_name，即种子原始目录名）
-  /// 空串 = 尚未解析（PARSED 前）。
-  String get originalRootName => _originalRootName;
-  set originalRootName(String v) {
-    if (_originalRootName == v) return;
-    _originalRootName = v;
-    if (!_suppressNotify) notifyListeners();
-  }
-
   /// save_path 下的实际根目录名（物理路径 = savePath/rootName）
   /// 空串 = 尚未定名（PARSED 前）。
   String get rootName => _rootName;
@@ -93,7 +72,7 @@ class DownloadTask extends ChangeNotifier {
     if (!_suppressNotify) notifyListeners();
   }
 
-  /// 磁盘根实体全路径（来自 wrapper FileRecord.full_path，PARSED 后回填）
+  /// 磁盘根实体全路径（来自 wrapper Task.full_path，PARSED 后回填）
   /// 空串 = 尚未回填，回退到 effectiveDir 拼接值。
   String get fullPath => _fullPath.isNotEmpty ? _fullPath : effectiveDir;
   set fullPath(String v) {
@@ -173,24 +152,6 @@ class DownloadTask extends ChangeNotifier {
   /// 三类取值域互不相交），所以用 naturalKey 字符串作主键不会跨类型冲突。
   String get taskId => key?.naturalKey ?? '';
 
-  /// UnionID：跨客户端全局唯一标识，格式 `clientId|keyType|naturalKey`。
-  ///
-  /// 与 wrapper 侧 `union_id()` 输出对齐：
-  ///   - `clientId` 取自 [TaskKey.clientId]（初始化时由 SettingsManager 注入）。
-  ///   - `keyType` 以字符串形式出现：`HTTP` / `BT` / `LOCAL`。
-  ///   - 分隔符 `|` 与 url / info_hash / root_name 取值域不相交，可无歧义 split。
-  String? get unionId {
-    final k = key;
-    if (k == null) return null;
-    final typeStr = switch (k.keyType) {
-      kKeyTypeHttp => 'HTTP',
-      kKeyTypeBt => 'BT',
-      kKeyTypeLocal => 'LOCAL',
-      _ => 'UNKNOWN',
-    };
-    return '${k.clientId}|$typeStr|${k.naturalKey}';
-  }
-
   /// 是否已完成
   bool get isCompleted => progress >= 0.0 && progress >= 1.0;
 
@@ -203,10 +164,7 @@ class DownloadTask extends ChangeNotifier {
   /// 是否在队列中等待
   bool get isQueued => taskStatus == TaskStatus.queued;
 
-  String get name {
-    if (originalRootName.isNotEmpty) return originalRootName;
-    return rootName;
-  }
+  String get name => rootName;
 
   /// 获取进度百分比字符串；未知时返回空字符串
   String get progressPercent {
@@ -217,5 +175,5 @@ class DownloadTask extends ChangeNotifier {
 
   /// 有效落盘目录：savePath / rootName（rootName 为空时回退到 name 兼容旧数据）。
   /// 所有物理路径拼接（播放代理、文件状态判定等）统一经此获取。
-  String get effectiveDir => '$savePath${Platform.pathSeparator}${rootName.isNotEmpty ? rootName : name}';
+  String get effectiveDir => '$savePath${Platform.pathSeparator}$rootName';
 }

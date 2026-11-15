@@ -65,8 +65,7 @@ enum TaskStatus {
 
 /// 同步返回码 / 终态原因（与 dw_reason_t 对应）
 ///
-/// 既作为进度回调中 reason 字段（仅 status == error 时有效），
-/// 也作为 add / resume / pause / delete 的同步返回码。
+/// 下载操作接口的同步返回码。
 ///
 /// | 值 | 枚举   | C 宏                  | 说明                            |
 /// |----|-------|-----------------------|--------------------------------|
@@ -76,6 +75,7 @@ enum TaskStatus {
 /// | 3  | invalidInput | DW_REASON_INVALID_INPUT | (已弃用) 输入参数错误      |
 /// | 4  | auth     | DW_REASON_AUTH     | 认证问题：HTTP 401/403           |
 /// | 5  | error    | DW_REASON_ERROR    | 通用不可重试错误（统一错误码）     |
+/// | 6  | fail     | DW_REASON_FAIL     | 可重试失败                       |
 enum DwReason {
   /// 成功 / 无错误
   none(0, '操作成功'),
@@ -93,7 +93,10 @@ enum DwReason {
   auth(4, '认证失败'),
 
   /// 通用不可重试错误：替代 internal + invalidInput
-  error(5, '操作失败');
+  error(5, '操作失败'),
+
+  /// 可重试失败
+  fail(6, '操作失败，可重试');
 
   final int value;
   final String description;

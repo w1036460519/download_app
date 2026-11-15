@@ -6,9 +6,7 @@ import 'package:download_app/log_manager.dart';
 import 'package:download_app/settings_manager.dart';
 import 'package:download_app/task_manager.dart';
 import 'package:download_app/task_status.dart';
-import 'package:path/path.dart' as p;
 
-import '../components/task_file_info.dart';
 import 'download_wrapper_binding.dart';
 
 /// 统一任务处理器
@@ -48,26 +46,27 @@ class DownloadTaskHandler {
   /// 按链接前缀自动区分协议：http(s):// 走 HTTP 通道，magnet: 走 BT 通道。
   /// wrapper 内部解析文件名，任务列表由回调驱动更新。
   Future<Set<String>> addLinkTasks(List<String> links) async {
-    final created = <String>{};
-    for (final link in links) {
+    final Set<String> created = <String>{};
+    for (final String link in links) {
       if (link.trim().isEmpty) continue;
-      final isMagnet = link.trimLeft().toLowerCase().startsWith('magnet:');
+      final bool isMagnet = link.trimLeft().toLowerCase().startsWith('magnet:');
       if (isMagnet) {
-        final infoHash = DownloadWrapperBinding.parseMagnet(link);
+        final DwResult<String> parsed = DownloadWrapperBinding.parseMagnet(link);
+        final String? infoHash = parsed.data;
         if (infoHash == null || infoHash.isEmpty) {
-          LogManager.instance.e('解析磁力链接失败: $link');
+          LogManager.instance.e('解析磁力链接失败: ${parsed.message}');
           continue;
         }
-        final result = DownloadWrapperBinding.addTorrentTask(infoHash: infoHash, magnetLink: link);
-        if (result.code != DwReason.none) {
+        final DwResult<Map<String, dynamic>> result = DownloadWrapperBinding.addTorrentTask(magnetLink: link);
+        if (!result.isSuccess) {
           LogManager.instance.e('添加磁力任务失败: $link, ${result.message}');
           continue;
         }
         LogManager.instance.i('添加磁力任务: $link');
         created.add(infoHash);
       } else {
-        final result = DownloadWrapperBinding.addTask(url: link);
-        if (result.code != DwReason.none) {
+        final DwResult<Map<String, dynamic>> result = DownloadWrapperBinding.addTask(url: link);
+        if (!result.isSuccess) {
           LogManager.instance.e('添加 HTTP 任务失败: $link, ${result.message}');
           continue;
         }
@@ -78,26 +77,22 @@ class DownloadTaskHandler {
     return created;
   }
 
-  /// 添加种子文件任务
-  ///
-  /// 调用方已通过 [prepareTorrentFile] 预解析获得 infoHash，
-  /// 并通过文件选择对话框获得 fileIndexes（为空表示全选）。
-  Future<String?> addTorrentFiles({
-    required String infoHash,
+  /// 添加种子文件任务，fileIndexes 为空时下载全部文件。
+  Future<bool> addTorrentFiles({
     required String torrentFile,
     List<int>? fileIndexes,
+    int? filePriority,
   }) async {
-    final result = DownloadWrapperBinding.addTorrentTask(
-      infoHash: infoHash,
+    final DwResult<Map<String, dynamic>> result = DownloadWrapperBinding.addTorrentTask(
       torrentFile: torrentFile,
       fileIndexes: fileIndexes,
+      filePriority: filePriority,
     );
-    if (result.code != DwReason.none) {
-      LogManager.instance.e('添加 Torrent 任务失败: $infoHash, ${result.message}');
-      return null;
+    if (!result.isSuccess) {
+      LogManager.instance.e('添加 Torrent 任务失败: ${result.message}');
+      return false;
     }
-    LogManager.instance.i('添加 Torrent 任务: $infoHash');
-    return infoHash;
+    return true;
   }
 
   // ========== 暂停 / 恢复 / 删除（协议无关，直接调 wrapper API） ==========
@@ -109,7 +104,7 @@ class DownloadTaskHandler {
     if (key == null) return null;
     if (task.taskStatus == TaskStatus.completed) return null;
 
-    final result = DownloadWrapperBinding.pauseTask(key);
+    final OperationResult result = DownloadWrapperBinding.pauseTask(key);
     if (result.code == DwReason.none) {
       task.taskStatus = TaskStatus.paused;
       LogManager.instance.i('暂停任务: ${task.name}');
@@ -126,7 +121,7 @@ class DownloadTaskHandler {
     final key = task.key;
     if (key == null) return null;
 
-    final result = DownloadWrapperBinding.resumeTask(key);
+    final OperationResult result = DownloadWrapperBinding.resumeTask(key);
     if (result.code == DwReason.none) {
       LogManager.instance.i('恢复任务: ${task.name}');
       return null;
@@ -150,41 +145,19 @@ class DownloadTaskHandler {
 
   /// 预解析种子文件（不添加任务）：存在校验 → dw_parse_torrent_file
   ///
-  /// 返回 info_hash 与文件清单，调用方直接传给文件选择对话框。
-  Future<({String infoHash, List<DwFileInfo> files})?> prepareTorrentFile(String path) async {
+  /// 返回文件清单。
+  Future<List<TaskFile>?> prepareTorrentFile(String path) async {
     final file = File(path);
     if (!await file.exists()) {
       LogManager.instance.e('Torrent 文件不存在: $path');
       return null;
     }
-    final parsed = DownloadWrapperBinding.parseTorrentFile(path);
-    if (parsed == null) {
-      LogManager.instance.e('解析种子文件失败: $path');
+    final DwResult<List<TaskFile>> parsed = DownloadWrapperBinding.parseTorrentFile(path);
+    if (!parsed.isSuccess) {
+      LogManager.instance.e('解析种子文件失败: $path, ${parsed.message}');
       return null;
     }
-    return parsed;
-  }
-
-  /// 获取任务下钻文件列表（磁盘扫描）
-  ///
-  /// 数据源为落盘目录（effectiveDir）真实文件树。
-  Future<List<TaskFileInfo>> getFileListWithFallback(DownloadTask task) async {
-    final dir = Directory(task.effectiveDir);
-    if (!dir.existsSync()) return [];
-
-    final diskFiles = dir.listSync(recursive: true).whereType<File>().toList()
-      ..sort((a, b) => a.path.compareTo(b.path));
-
-    return diskFiles.map((f) {
-      final rel = p.relative(f.path, from: dir.path);
-      int size = 0;
-      try {
-        size = f.lengthSync();
-      } catch (_) {
-        // 文件在扫描间隙被删除，大小置 0 交由状态判定兜底
-      }
-      return TaskFileInfo.fromDisk(task, relPath: rel, fullPath: f.path, size: size);
-    }).toList();
+    return parsed.data;
   }
 
   // ========== 任务加载与回调 ==========
@@ -218,9 +191,8 @@ class DownloadTaskHandler {
   }
 
   /// 根据 wrapper 记录构造任务实例
-  DownloadTask? _buildTaskFromSnapshot(DwFileRecordData s) {
-    final identity = s.taskNaturalKey.isNotEmpty ? s.taskNaturalKey : s.rootName;
-    if (identity.isEmpty) return null;
+  DownloadTask? _buildTaskFromSnapshot(TaskSnapshot s) {
+    if (s.key.naturalKey.isEmpty) return null;
 
     final createTime = DateTime.fromMillisecondsSinceEpoch(
       s.createdAtMs > 0 ? s.createdAtMs : DateTime.now().millisecondsSinceEpoch,
@@ -229,8 +201,7 @@ class DownloadTaskHandler {
     return DownloadTask(
       key: s.key,
       savePath: s.savePath,
-      filename: s.filename,
-      rootName: s.rootName,
+      rootName: s.name,
       fullPath: s.fullPath,
       createTime: createTime,
       taskStatus: s.status,
@@ -251,7 +222,7 @@ class DownloadTaskHandler {
       LogManager.instance.e('进度回调 JSON 解析失败: $e');
       return;
     }
-    final s = DwFileRecordData.fromJson(record);
+    final s = TaskSnapshot.fromJson(record);
     if (s.isDelete) {
       TaskManager.instance.removeTask(s.key);
       return;
@@ -269,7 +240,7 @@ class DownloadTaskHandler {
   }
 
   /// 就地更新任务展示字段（批量更新，仅触发一次任务级通知）
-  void _applyRecordFields(DownloadTask task, DwFileRecordData s) {
+  void _applyRecordFields(DownloadTask task, TaskSnapshot s) {
     task.applyUpdate((t) {
       if (t.taskStatus != s.status) t.taskStatus = s.status;
       final progress = s.progress >= 0 ? s.progress : -1.0;
@@ -282,18 +253,11 @@ class DownloadTaskHandler {
       if (t.downloadRate != dlRate) t.downloadRate = dlRate;
       final ulRate = s.uploadRate >= 0 ? s.uploadRate : -1;
       if (t.uploadRate != ulRate) t.uploadRate = ulRate;
-      final filename = s.filename;
-      if (filename != null && filename.isNotEmpty && t.filename != filename) {
-        t.filename = filename;
-      }
-      if (s.rootName.isNotEmpty && t.rootName != s.rootName) {
-        t.rootName = s.rootName;
+      if (s.name.isNotEmpty && t.rootName != s.name) {
+        t.rootName = s.name;
       }
       if (s.fullPath.isNotEmpty && t.fullPath != s.fullPath) {
         t.fullPath = s.fullPath;
-      }
-      if (s.originalRootName.isNotEmpty && t.originalRootName != s.originalRootName) {
-        t.originalRootName = s.originalRootName;
       }
     });
   }
