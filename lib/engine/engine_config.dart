@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+
+import '../local_store.dart';
 
 import '../log_manager.dart';
 import '../settings_manager.dart';
@@ -34,30 +35,14 @@ class EngineConfig extends ChangeNotifier {
   /// 单分片最大重试次数
   static const int _maxRetries = 10;
 
-  /// 进度回调节拍（毫秒）
-  static const int _statusIntervalMs = 1000;
-
   /// 设置变更合并窗口：滑动条连续拖动只在停手后下发一次
   static const Duration _debounce = Duration(milliseconds: 400);
 
   // ========== SharedPreferences 键名 ==========
 
-  static const String _keyMaxConcurrent = 'max_concurrent_downloads';
-  static const String _keySpeedLimitEnabled = 'speed_limit_enabled';
-  static const String _keyDownloadRateLimit = 'download_rate_limit_kbps';
-  static const String _keyUploadRateLimit = 'upload_rate_limit_kbps';
-  static const String _keySeedRatioLimit = 'seed_ratio_limit';
-  static const String _keySeedingEnabled = 'seeding_enabled';
-  static const String _keyProxyEnabled = 'proxy_enabled';
-  static const String _keyProxyHost = 'proxy_host';
-  static const String _keyProxyPort = 'proxy_port';
-  static const String _keyProxyAuthEnabled = 'proxy_auth_enabled';
-  static const String _keyProxyUsername = 'proxy_username';
-  static const String _keyProxyPassword = 'proxy_password';
-
   // ========== 内部状态 ==========
 
-  SharedPreferences? _prefs;
+  LocalStore? _prefs;
   Timer? _pending;
 
   /// 引擎工作目录（数据库、临时文件等）
@@ -72,7 +57,7 @@ class EngineConfig extends ChangeNotifier {
     final clamped = value.clamp(1, 10);
     if (_maxConcurrentDownloads == clamped) return;
     _maxConcurrentDownloads = clamped;
-    _prefs?.setInt(_keyMaxConcurrent, clamped);
+    _prefs?.setMaxConcurrent(clamped);
     _scheduleApply();
   }
 
@@ -82,7 +67,7 @@ class EngineConfig extends ChangeNotifier {
   set speedLimitEnabled(bool value) {
     if (_speedLimitEnabled == value) return;
     _speedLimitEnabled = value;
-    _prefs?.setBool(_keySpeedLimitEnabled, value);
+    _prefs?.setSpeedLimitEnabled(value);
     _scheduleApply();
   }
 
@@ -93,7 +78,7 @@ class EngineConfig extends ChangeNotifier {
     final clamped = value < 0 ? 0 : value;
     if (_downloadRateLimitKbps == clamped) return;
     _downloadRateLimitKbps = clamped;
-    _prefs?.setInt(_keyDownloadRateLimit, clamped);
+    _prefs?.setDownloadRateLimit(clamped);
     _scheduleApply();
   }
 
@@ -104,7 +89,7 @@ class EngineConfig extends ChangeNotifier {
     final clamped = value < 0 ? 0 : value;
     if (_uploadRateLimitKbps == clamped) return;
     _uploadRateLimitKbps = clamped;
-    _prefs?.setInt(_keyUploadRateLimit, clamped);
+    _prefs?.setUploadRateLimit(clamped);
     _scheduleApply();
   }
 
@@ -116,7 +101,7 @@ class EngineConfig extends ChangeNotifier {
   set seedRatioLimit(double value) {
     if (_seedRatioLimit == value) return;
     _seedRatioLimit = value;
-    _prefs?.setDouble(_keySeedRatioLimit, value);
+    _prefs?.setSeedRatioLimit(value);
     _scheduleApply();
   }
 
@@ -126,7 +111,7 @@ class EngineConfig extends ChangeNotifier {
   set seedingEnabled(bool value) {
     if (_seedingEnabled == value) return;
     _seedingEnabled = value;
-    _prefs?.setBool(_keySeedingEnabled, value);
+    _prefs?.setSeedingEnabled(value);
     _scheduleApply();
   }
 
@@ -136,7 +121,7 @@ class EngineConfig extends ChangeNotifier {
   set proxyEnabled(bool value) {
     if (_proxyEnabled == value) return;
     _proxyEnabled = value;
-    _prefs?.setBool(_keyProxyEnabled, value);
+    _prefs?.setProxyEnabled(value);
     _scheduleApply();
   }
 
@@ -146,7 +131,7 @@ class EngineConfig extends ChangeNotifier {
   set proxyHost(String value) {
     if (_proxyHost == value) return;
     _proxyHost = value;
-    _prefs?.setString(_keyProxyHost, value);
+    _prefs?.setProxyHost(value);
     _scheduleApply();
   }
 
@@ -156,7 +141,7 @@ class EngineConfig extends ChangeNotifier {
   set proxyPort(int value) {
     if (_proxyPort == value) return;
     _proxyPort = value;
-    _prefs?.setInt(_keyProxyPort, value);
+    _prefs?.setProxyPort(value);
     _scheduleApply();
   }
 
@@ -166,7 +151,7 @@ class EngineConfig extends ChangeNotifier {
   set proxyAuthEnabled(bool value) {
     if (_proxyAuthEnabled == value) return;
     _proxyAuthEnabled = value;
-    _prefs?.setBool(_keyProxyAuthEnabled, value);
+    _prefs?.setProxyAuthEnabled(value);
     _scheduleApply();
   }
 
@@ -176,7 +161,7 @@ class EngineConfig extends ChangeNotifier {
   set proxyUsername(String value) {
     if (_proxyUsername == value) return;
     _proxyUsername = value;
-    _prefs?.setString(_keyProxyUsername, value);
+    _prefs?.setProxyUsername(value);
     _scheduleApply();
   }
 
@@ -186,7 +171,7 @@ class EngineConfig extends ChangeNotifier {
   set proxyPassword(String value) {
     if (_proxyPassword == value) return;
     _proxyPassword = value;
-    _prefs?.setString(_keyProxyPassword, value);
+    _prefs?.setProxyPassword(value);
     _scheduleApply();
   }
 
@@ -214,7 +199,7 @@ class EngineConfig extends ChangeNotifier {
 
   /// 初始化：获取工作目录 + 加载持久化配置值
   Future<void> initialize() async {
-    _prefs = await SharedPreferences.getInstance();
+    _prefs = await LocalStore.instance;
 
     // 获取引擎工作目录
     final appSupportDir = await getApplicationSupportDirectory();
@@ -225,18 +210,18 @@ class EngineConfig extends ChangeNotifier {
     }
 
     // 从 SharedPreferences 加载配置
-    _maxConcurrentDownloads = _prefs?.getInt(_keyMaxConcurrent) ?? 5;
-    _speedLimitEnabled = _prefs?.getBool(_keySpeedLimitEnabled) ?? false;
-    _downloadRateLimitKbps = _prefs?.getInt(_keyDownloadRateLimit) ?? 0;
-    _uploadRateLimitKbps = _prefs?.getInt(_keyUploadRateLimit) ?? 0;
-    _seedRatioLimit = _prefs?.getDouble(_keySeedRatioLimit) ?? 0;
-    _seedingEnabled = _prefs?.getBool(_keySeedingEnabled) ?? true;
-    _proxyEnabled = _prefs?.getBool(_keyProxyEnabled) ?? false;
-    _proxyHost = _prefs?.getString(_keyProxyHost) ?? '';
-    _proxyPort = _prefs?.getInt(_keyProxyPort) ?? 0;
-    _proxyAuthEnabled = _prefs?.getBool(_keyProxyAuthEnabled) ?? false;
-    _proxyUsername = _prefs?.getString(_keyProxyUsername) ?? '';
-    _proxyPassword = _prefs?.getString(_keyProxyPassword) ?? '';
+    _maxConcurrentDownloads = _prefs?.getMaxConcurrent() ?? 5;
+    _speedLimitEnabled = _prefs?.getSpeedLimitEnabled() ?? false;
+    _downloadRateLimitKbps = _prefs?.getDownloadRateLimit() ?? 0;
+    _uploadRateLimitKbps = _prefs?.getUploadRateLimit() ?? 0;
+    _seedRatioLimit = _prefs?.getSeedRatioLimit() ?? 0;
+    _seedingEnabled = _prefs?.getSeedingEnabled() ?? true;
+    _proxyEnabled = _prefs?.getProxyEnabled() ?? false;
+    _proxyHost = _prefs?.getProxyHost() ?? '';
+    _proxyPort = _prefs?.getProxyPort() ?? 0;
+    _proxyAuthEnabled = _prefs?.getProxyAuthEnabled() ?? false;
+    _proxyUsername = _prefs?.getProxyUsername() ?? '';
+    _proxyPassword = _prefs?.getProxyPassword() ?? '';
   }
 
   // ========== 防抖下发 ==========
@@ -245,7 +230,7 @@ class EngineConfig extends ChangeNotifier {
   void _scheduleApply() {
     _pending?.cancel();
     _pending = Timer(_debounce, () {
-      final result = apply();
+      final int result = apply();
       if (result != 0) {
         LogManager.instance.e('引擎配置热更新失败: code=$result');
       } else {
@@ -263,13 +248,12 @@ class EngineConfig extends ChangeNotifier {
     final downloadRateLimit = _downloadRateLimitKbps > 0 ? _downloadRateLimitKbps * 1024 : 0;
     final uploadRateLimit = _uploadRateLimitKbps > 0 ? _uploadRateLimitKbps * 1024 : 0;
 
-    final result = DownloadWrapperBinding.setConfig(
+    final int result = DownloadWrapperBinding.setConfig(
       clientId: SettingsManager.instance.clientId,
       defaultParts: _defaultParts,
       maxRetries: _maxRetries,
       maxConcurrentDownloads: _maxConcurrentDownloads,
       logLevel: DwLogLevel.info,
-      statusCallbackIntervalMs: _statusIntervalMs,
       proxy: proxyUrl,
       proxyUsername: effectiveProxyUsername,
       proxyPassword: effectiveProxyPassword,

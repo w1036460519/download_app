@@ -31,21 +31,21 @@ dependencies:
   flutter:
     sdk: flutter
 
-  cupertino_ui: 1.1.5
+  cupertino_ui: 1.1.6
   flutter_localizations:
     sdk: flutter
   ffi: ^2.2.0
   file_selector: ^1.1.0
   path_provider: ^2.1.6
   path: ^1.9.1
-  shared_preferences: ^2.5.5
+  shared_preferences: ^2.5.6
   animations: ^3.0.0
-  uuid: ^4.5.1
-  connectivity_plus: ^7.3.1
+  uuid: ^4.6.0
+  connectivity_plus: ^7.3.2
   # 视频播放：chewie（UI 控件层，内部依赖 video_player）
-  chewie: ^1.17.2
+  chewie: ^1.17.4
   # SVG 图标渲染（文件类型图标）
-  flutter_svg: ^2.0.0
+  flutter_svg: ^2.4.0
 
 dev_dependencies:
   flutter_test:

@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:file_selector/file_selector.dart';
 
+import 'components/download_colors.dart';
 import 'engine/engine_config.dart';
 import 'settings_manager.dart';
 
@@ -59,7 +60,7 @@ class _SettingsBodyState extends State<SettingsBody> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([_engine, _settings]),
     builder: (context, _) => ColoredBox(
-      color: CupertinoColors.systemGroupedBackground.resolveFrom(context),
+      color: DownloadColors(context).panel,
       child: LayoutBuilder(
         builder: (context, constraints) => SingleChildScrollView(
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -167,26 +168,20 @@ class _SettingsBodyState extends State<SettingsBody> {
   Widget _section(String title, List<Widget> children, {String? footer}) => CupertinoListSection.insetGrouped(
     header: Text(
       title,
-      style: TextStyle(
-        fontSize: 13,
-        fontWeight: FontWeight.w400,
-        color: CupertinoColors.secondaryLabel.resolveFrom(context),
-      ),
+      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w400, color: DownloadColors(context).secondary),
     ),
     footer: footer == null
         ? null
-        : Text(footer, style: TextStyle(fontSize: 13, color: CupertinoColors.secondaryLabel.resolveFrom(context))),
-    backgroundColor: CupertinoColors.systemGroupedBackground.resolveFrom(context),
+        : Text(footer, style: TextStyle(fontSize: 13, color: DownloadColors(context).secondary)),
+    backgroundColor: DownloadColors(context).panel,
+    decoration: BoxDecoration(color: DownloadColors(context).surface, borderRadius: BorderRadius.circular(14)),
+    separatorColor: DownloadColors(context).separator,
     children: children,
   );
 
   Widget _toggle(String title, bool value, ValueChanged<bool> onChanged) => CupertinoListTile(
     title: Text(title),
-    trailing: CupertinoSwitch(
-      value: value,
-      activeTrackColor: CupertinoTheme.of(context).primaryColor,
-      onChanged: onChanged,
-    ),
+    trailing: CupertinoSwitch(value: value, activeTrackColor: DownloadColors(context).action, onChanged: onChanged),
   );
 
   Widget _field(
@@ -223,7 +218,7 @@ class _SettingsBodyState extends State<SettingsBody> {
       final result = await showCupertinoModalPopup<int>(
         context: context,
         builder: (context) => Container(
-          color: CupertinoColors.systemBackground.resolveFrom(context),
+          color: DownloadColors(context).surface,
           child: SafeArea(
             top: false,
             child: Column(
@@ -232,9 +227,9 @@ class _SettingsBodyState extends State<SettingsBody> {
                 Row(
                   children: [
                     CupertinoButton(
-                      foregroundColor: CupertinoColors.label.resolveFrom(context),
+                      foregroundColor: DownloadColors(context).label,
                       onPressed: () => Navigator.pop(context),
-                      child: Text('取消', style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+                      child: Text('取消', style: TextStyle(color: DownloadColors(context).label)),
                     ),
                     const Expanded(
                       child: Center(
@@ -283,7 +278,7 @@ class _SettingsBodyState extends State<SettingsBody> {
         ],
         cancelButton: CupertinoActionSheetAction(
           onPressed: () => Navigator.pop(context),
-          child: Text('取消', style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+          child: Text('取消', style: TextStyle(color: DownloadColors(context).label)),
         ),
       ),
     );
@@ -316,10 +311,10 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CupertinoPageScaffold(
-    backgroundColor: CupertinoColors.systemGroupedBackground.resolveFrom(context),
+    backgroundColor: DownloadColors(context).panel,
     navigationBar: CupertinoNavigationBar(
       middle: const Text('设置'),
-      backgroundColor: CupertinoColors.systemGroupedBackground.resolveFrom(context),
+      backgroundColor: DownloadColors(context).panel,
       automaticBackgroundVisibility: false,
     ),
     child: SafeArea(bottom: !embedded, child: const SettingsBody()),

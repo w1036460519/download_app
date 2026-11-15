@@ -1,8 +1,11 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 
 import 'download_compact_page.dart';
+import 'components/add_task_dialog.dart';
 import 'components/add_task_popup.dart';
 import 'settings_page.dart';
+import 'components/download_colors.dart';
 
 /// 主导航：中间的添加按钮是操作入口，不参与页面切换。
 class HomePage extends StatefulWidget {
@@ -47,11 +50,10 @@ class _HomePageState extends State<HomePage> {
   );
 
   Future<void> _add() async {
-    final added = await showCupertinoModalPopup<bool>(
-      context: context,
-      barrierDismissible: true,
-      builder: (_) => const AddTaskPopup(),
-    );
+    final bool? added = await switch (defaultTargetPlatform) {
+      TargetPlatform.macOS || TargetPlatform.windows || TargetPlatform.linux => AddTaskDialog.show(context),
+      _ => AddTaskPopup.show(context),
+    };
     if (added == true && mounted) setState(() => _index = 0);
   }
 
@@ -107,7 +109,9 @@ class _HomePageState extends State<HomePage> {
           Container(
             padding: const EdgeInsets.only(top: 11, bottom: 22),
             decoration: BoxDecoration(
-              color: CupertinoColors.systemBackground.resolveFrom(context),
+              color: (_index == 0 || _index == 4)
+                  ? DownloadColors(context).panel
+                  : CupertinoColors.systemBackground.resolveFrom(context),
               border: Border(top: BorderSide(color: CupertinoColors.separator.resolveFrom(context), width: 0.5)),
             ),
             child: SafeArea(

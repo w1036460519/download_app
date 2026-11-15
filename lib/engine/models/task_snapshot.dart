@@ -1,0 +1,108 @@
+import '../../task_status.dart';
+
+// HTTP 协议标识（对应 dw_protocol_t.DW_PROTOCOL_HTTP）
+const int _kProtocolHttp = 0;
+
+// BT/Torrent 协议标识（对应 dw_protocol_t.DW_PROTOCOL_TORRENT）
+const int _kProtocolTorrent = 1;
+
+// 本地文件协议标识（对应 dw_protocol_t.DW_PROTOCOL_LOCAL）
+const int _kProtocolLocal = 2;
+
+// 任务键类型别名（与 dw_protocol_t 同值域）
+//   HTTP  → naturalKey = url
+//   BT    → naturalKey = info_hash
+//   LOCAL → naturalKey = root_name
+const int kKeyTypeHttp = _kProtocolHttp;
+const int kKeyTypeBt = _kProtocolTorrent;
+const int kKeyTypeLocal = _kProtocolLocal;
+
+/// 任务唯一键（Dart 侧值对象）
+///
+/// 三元组 `(clientId, keyType, naturalKey)` 与 wrapper 侧 union_id 对齐：
+///   - clientId    ：客户端标识（UUID v4）
+///   - keyType     ：协议枚举（dw_protocol_t）
+///   - naturalKey  ：HTTP=url / BT=info_hash / LOCAL=root_name
+class TaskKey {
+  /// 所属客户端标识，对应 client_id。
+  final String clientId;
+  /// 任务协议编码，0 为 HTTP，1 为 BT，2 为本地文件。
+  final int keyType;
+  /// 任务标识，对应 task_id。HTTP 使用 URL，BT 使用 info hash。
+  final String naturalKey;
+
+  const TaskKey({required this.clientId, required this.keyType, required this.naturalKey});
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TaskKey && other.clientId == clientId && other.keyType == keyType && other.naturalKey == naturalKey);
+
+  @override
+  int get hashCode => Object.hash(clientId, keyType, naturalKey);
+
+  @override
+  String toString() => 'TaskKey($clientId, $keyType, $naturalKey)';
+}
+
+/// Wrapper 的任务列表元素和进度回调使用相同的 JSON 结构。
+class TaskSnapshot {
+  /// 由客户端、协议和任务标识组成的复合键。
+  final TaskKey key;
+  /// 任务保存目录，对应 save_path。
+  final String savePath;
+  /// 任务名称，对应 name。
+  final String name;
+  /// 任务在磁盘上的完整路径，尚未确定时为空。
+  final String fullPath;
+  /// 任务状态，由 wrapper 的 status 解码得到。
+  final TaskStatus status;
+  /// 任务总大小，单位为字节，未知时为 -1。
+  final int totalSize;
+  /// 任务已下载的字节数。
+  final int totalDone;
+  /// 实时下载速率，单位为字节每秒，缺失时为 -1。
+  final int downloadRate;
+  /// 实时上传速率，单位为字节每秒，缺失时为 -1。
+  final int uploadRate;
+  /// 任务创建时间，单位为 Unix 毫秒。
+  final int createdAtMs;
+  /// 软删除标记，进度回调中为 true 时移除任务。
+  final bool isDelete;
+
+  const TaskSnapshot({
+    required this.key,
+    required this.savePath,
+    required this.name,
+    required this.fullPath,
+    required this.status,
+    required this.totalSize,
+    required this.totalDone,
+    required this.downloadRate,
+    required this.uploadRate,
+    required this.createdAtMs,
+    required this.isDelete,
+  });
+
+  factory TaskSnapshot.fromJson(Map<String, dynamic> json) {
+    return TaskSnapshot(
+      key: TaskKey(
+        clientId: json['client_id'] as String? ?? '',
+        keyType: (json['task_protocol'] as num?)?.toInt() ?? kKeyTypeLocal,
+        naturalKey: json['task_id'] as String? ?? '',
+      ),
+      savePath: json['save_path'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      fullPath: json['full_path'] as String? ?? '',
+      status: TaskStatus.fromValue((json['status'] as num?)?.toInt() ?? 0),
+      totalSize: (json['total_size'] as num?)?.toInt() ?? -1,
+      totalDone: (json['total_done'] as num?)?.toInt() ?? 0,
+      downloadRate: (json['download_rate'] as num?)?.toInt() ?? -1,
+      uploadRate: (json['upload_rate'] as num?)?.toInt() ?? -1,
+      createdAtMs: (json['created_at'] as num?)?.toInt() ?? 0,
+      isDelete: json['is_delete'] as bool? ?? false,
+    );
+  }
+
+  double get progress => totalSize > 0 ? totalDone / totalSize : -1.0;
+}

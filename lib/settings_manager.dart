@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+
+import 'local_store.dart';
+
 import 'package:uuid/uuid.dart';
 
 import 'utils/nickname_util.dart';
@@ -33,10 +35,7 @@ enum AppThemeMode {
 
   /// 从字符串解析
   static AppThemeMode fromString(String value) {
-    return AppThemeMode.values.firstWhere(
-      (e) => e.name == value,
-      orElse: () => AppThemeMode.system,
-    );
+    return AppThemeMode.values.firstWhere((e) => e.name == value, orElse: () => AppThemeMode.system);
   }
 }
 
@@ -69,10 +68,7 @@ enum TaskSortMode {
 
   /// 从持久化的名称解析，未识别时回退到 [addedTime]
   static TaskSortMode fromString(String value) {
-    return TaskSortMode.values.firstWhere(
-      (e) => e.name == value,
-      orElse: () => TaskSortMode.addedTime,
-    );
+    return TaskSortMode.values.firstWhere((e) => e.name == value, orElse: () => TaskSortMode.addedTime);
   }
 }
 
@@ -91,18 +87,9 @@ class SettingsManager extends ChangeNotifier {
 
   static SettingsManager get instance => _instance ??= SettingsManager._();
 
-  SharedPreferences? _prefs;
+  LocalStore? _prefs;
 
   // ========== 配置键名 ==========
-
-  static const String _keyMobileNetwork = 'mobile_network_enabled';
-  static const String _keyDownloadPath = 'download_path';
-  static const String _keyThemeMode = 'theme_mode';
-  static const String _keyNickname = 'nickname';
-  static const String _keyClientId = 'client_id';
-  static const String _keyNotifyOnComplete = 'notify_on_complete';
-  static const String _keySortMode = 'task_sort_mode';
-  static const String _keySortAscending = 'task_sort_ascending';
 
   // ========== 配置项 ==========
 
@@ -113,9 +100,9 @@ class SettingsManager extends ChangeNotifier {
     if (_mobileNetworkEnabled == value) return;
     _mobileNetworkEnabled = value;
     if (value != null) {
-      _prefs?.setBool(_keyMobileNetwork, value);
+      _prefs?.setMobileNetwork(value);
     } else {
-      _prefs?.remove(_keyMobileNetwork);
+      _prefs?.clearMobileNetwork();
     }
     notifyListeners();
     // 偏好变更后重新评估下载闸门
@@ -128,7 +115,7 @@ class SettingsManager extends ChangeNotifier {
   set downloadPath(String value) {
     if (_downloadPath == value) return;
     _downloadPath = value;
-    _prefs?.setString(_keyDownloadPath, value);
+    _prefs?.setDownloadPath(value);
     // 用户路径变更后清除系统路径缓存，下次解析时重新获取
     _resolvedDownloadPath = null;
     notifyListeners();
@@ -148,7 +135,7 @@ class SettingsManager extends ChangeNotifier {
   set nickname(String value) {
     if (_nickname == value) return;
     _nickname = value;
-    _prefs?.setString(_keyNickname, value);
+    _prefs?.setNickname(value);
     notifyListeners();
   }
 
@@ -158,7 +145,7 @@ class SettingsManager extends ChangeNotifier {
   set themeMode(AppThemeMode value) {
     if (_themeMode == value) return;
     _themeMode = value;
-    _prefs?.setString(_keyThemeMode, value.name);
+    _prefs?.setThemeMode(value.name);
     notifyListeners();
   }
 
@@ -168,7 +155,7 @@ class SettingsManager extends ChangeNotifier {
   set notifyOnComplete(bool value) {
     if (_notifyOnComplete == value) return;
     _notifyOnComplete = value;
-    _prefs?.setBool(_keyNotifyOnComplete, value);
+    _prefs?.setNotifyOnComplete(value);
     notifyListeners();
   }
 
@@ -178,7 +165,7 @@ class SettingsManager extends ChangeNotifier {
   set sortMode(TaskSortMode value) {
     if (_sortMode == value) return;
     _sortMode = value;
-    _prefs?.setString(_keySortMode, value.name);
+    _prefs?.setSortMode(value.name);
     notifyListeners();
   }
 
@@ -188,7 +175,7 @@ class SettingsManager extends ChangeNotifier {
   set sortAscending(bool value) {
     if (_sortAscending == value) return;
     _sortAscending = value;
-    _prefs?.setBool(_keySortAscending, value);
+    _prefs?.setSortAscending(value);
     notifyListeners();
   }
 
@@ -196,31 +183,27 @@ class SettingsManager extends ChangeNotifier {
 
   /// 从 shared_preferences 加载所有配置
   Future<void> initialize() async {
-    _prefs = await SharedPreferences.getInstance();
+    _prefs = await LocalStore.instance;
 
-    _mobileNetworkEnabled = _prefs?.getBool(_keyMobileNetwork);
-    _downloadPath = _prefs?.getString(_keyDownloadPath) ?? '';
-    _themeMode = AppThemeMode.fromString(
-      _prefs?.getString(_keyThemeMode) ?? 'system',
-    );
-    _notifyOnComplete = _prefs?.getBool(_keyNotifyOnComplete) ?? true;
-    _sortMode = TaskSortMode.fromString(
-      _prefs?.getString(_keySortMode) ?? TaskSortMode.addedTime.name,
-    );
-    _sortAscending = _prefs?.getBool(_keySortAscending) ?? false;
+    _mobileNetworkEnabled = _prefs?.getMobileNetwork();
+    _downloadPath = _prefs?.getDownloadPath() ?? '';
+    _themeMode = AppThemeMode.fromString(_prefs?.getThemeMode() ?? 'system');
+    _notifyOnComplete = _prefs?.getNotifyOnComplete() ?? true;
+    _sortMode = TaskSortMode.fromString(_prefs?.getSortMode() ?? TaskSortMode.addedTime.name);
+    _sortAscending = _prefs?.getSortAscending() ?? false;
 
     // 昵称为空视为首次启动，随机生成动物昵称并持久化
-    _nickname = _prefs?.getString(_keyNickname) ?? '';
+    _nickname = _prefs?.getNickname() ?? '';
     if (_nickname.isEmpty) {
       _nickname = generateAnimalNickname();
-      _prefs?.setString(_keyNickname, _nickname);
+      _prefs?.setNickname(_nickname);
     }
 
     // 终端唯一标识：首次启动生成 UUID v4（去连字符，32 字符 hex）并持久化
-    _clientId = _prefs?.getString(_keyClientId) ?? '';
+    _clientId = _prefs?.getClientId() ?? '';
     if (_clientId.isEmpty) {
       _clientId = const Uuid().v4().replaceAll('-', '');
-      _prefs?.setString(_keyClientId, _clientId);
+      _prefs?.setClientId(_clientId);
     }
 
     // 预解析下载路径：用户未配置时提前解析系统默认路径并缓存
@@ -231,9 +214,7 @@ class SettingsManager extends ChangeNotifier {
         // 解析失败不阻断启动，后续打开设置时会重试
       }
     }
-    LogManager.instance.i(
-      '下载保存路径: ${_downloadPath.isNotEmpty ? _downloadPath : _resolvedDownloadPath ?? "未解析"}',
-    );
+    LogManager.instance.i('下载保存路径: ${_downloadPath.isNotEmpty ? _downloadPath : _resolvedDownloadPath ?? "未解析"}');
   }
 
   // ========== 计算属性 ==========
@@ -276,8 +257,7 @@ class SettingsManager extends ChangeNotifier {
     final candidates = <Future<String?> Function()>[
       () async => (await getDownloadsDirectory())?.path,
       // getExternalStorageDirectory 仅支持 Android，iOS 跳过
-      if (!Platform.isIOS)
-        () async => (await getExternalStorageDirectory())?.path,
+      if (!Platform.isIOS) () async => (await getExternalStorageDirectory())?.path,
       () async => (await getApplicationDocumentsDirectory()).path,
       () async => (await getApplicationSupportDirectory()).path,
     ];
@@ -302,9 +282,7 @@ class SettingsManager extends ChangeNotifier {
   ///
   /// 优先使用用户自定义路径；未配置或不可写时，调用 [resolveDownloadPath]
   /// 按优先级解析系统可写目录。
-  Future<(bool, String?)> checkAndResolveDownloadPath(
-    BuildContext context,
-  ) async {
+  Future<(bool, String?)> checkAndResolveDownloadPath(BuildContext context) async {
     // 1. 用户自定义路径
     final configured = _downloadPath.trim();
     if (configured.isNotEmpty && await _ensureWritable(configured)) {
@@ -321,29 +299,19 @@ class SettingsManager extends ChangeNotifier {
   }
 
   /// 通用信息弹窗
-  Future<void> showInfoDialog(
-    BuildContext context, {
-    required String title,
-    required String content,
-  }) {
+  Future<void> showInfoDialog(BuildContext context, {required String title, required String content}) {
     return showCupertinoDialog<void>(
       context: context,
       builder: (ctx) => CupertinoAlertDialog(
         title: Text(title),
         content: Text(content),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('确定'),
-          ),
-        ],
+        actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(ctx), child: const Text('确定'))],
       ),
     );
   }
 
   /// 是否为桌面平台
-  bool get isDesktop =>
-      Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+  bool get isDesktop => Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 
   /// 是否为移动平台
   bool get isMobile => Platform.isAndroid || Platform.isIOS;
