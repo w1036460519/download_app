@@ -131,14 +131,20 @@ class DownloadTaskHandler {
     return msg;
   }
 
-  /// 删除任务
-  Future<void> deleteTask(DownloadTask task, {bool deleteFiles = false}) async {
+  /// 删除任务；成功返回 null，失败返回错误信息。
+  Future<String?> deleteTask(DownloadTask task, {bool deleteFiles = false}) async {
     final key = task.key;
-    if (key == null) return;
+    if (key == null || _isLocalEntry(task)) return '此条目不支持删除任务';
 
-    DownloadWrapperBinding.deleteTask(key, deleteFiles: deleteFiles);
+    final OperationResult result = DownloadWrapperBinding.deleteTask(key, deleteFiles: deleteFiles);
+    if (result.code != DwReason.none) {
+      final String message = result.message.isEmpty ? '删除任务失败' : result.message;
+      LogManager.instance.e('删除任务失败: ${task.name} ${result.code.name} $message');
+      return message;
+    }
     // 不直接移除：wrapper maintenance_loop 推送 is_delete 标识驱动
     LogManager.instance.i(deleteFiles ? '删除任务及文件: ${task.name}' : '删除任务: ${task.name}');
+    return null;
   }
 
   // ========== BT 特有方法 ==========
@@ -200,9 +206,11 @@ class DownloadTaskHandler {
 
     return DownloadTask(
       key: s.key,
+      modifiedAtMs: s.modifiedAtMs,
       savePath: s.savePath,
       rootName: s.name,
-      fullPath: s.fullPath,
+      isDirectory: s.isDirectory,
+      extension: s.extension,
       createTime: createTime,
       taskStatus: s.status,
       progress: s.progress,
@@ -223,6 +231,13 @@ class DownloadTaskHandler {
       return;
     }
     final s = TaskSnapshot.fromJson(record);
+    if (const bool.fromEnvironment('DOWNLOAD_PROGRESS_TRACE')) {
+      final int? lagMs = s.modifiedAtMs > 0 ? DateTime.now().millisecondsSinceEpoch - s.modifiedAtMs : null;
+      LogManager.instance.i(
+        '[回调] 收到进度 task=${s.key.naturalKey} status=${s.status.name} '
+        'modified_at=${s.modifiedAtMs} lag_ms=$lagMs bytes=${s.totalDone}/${s.totalSize}',
+      );
+    }
     if (s.isDelete) {
       TaskManager.instance.removeTask(s.key);
       return;
@@ -236,12 +251,16 @@ class DownloadTaskHandler {
       LogManager.instance.i('[回调] 补建任务: ${task.name}');
       return;
     }
+    if (task.taskStatus != s.status) {
+      LogManager.instance.i('[回调] 任务状态 ${task.taskStatus.name} → ${s.status.name} task=${s.key.naturalKey}');
+    }
     _applyRecordFields(task, s);
   }
 
   /// 就地更新任务展示字段（批量更新，仅触发一次任务级通知）
   void _applyRecordFields(DownloadTask task, TaskSnapshot s) {
     task.applyUpdate((t) {
+      t.modifiedAtMs = s.modifiedAtMs;
       if (t.taskStatus != s.status) t.taskStatus = s.status;
       final progress = s.progress >= 0 ? s.progress : -1.0;
       if (t.progress != progress) t.progress = progress;
@@ -256,9 +275,7 @@ class DownloadTaskHandler {
       if (s.name.isNotEmpty && t.rootName != s.name) {
         t.rootName = s.name;
       }
-      if (s.fullPath.isNotEmpty && t.fullPath != s.fullPath) {
-        t.fullPath = s.fullPath;
-      }
+      t.updateFileType(isDirectory: s.isDirectory, extension: s.extension);
     });
   }
 

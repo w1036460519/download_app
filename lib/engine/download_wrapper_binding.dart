@@ -21,7 +21,7 @@ export 'models/task_snapshot.dart';
 ///     JSON 进、JSON 出，返回串经 release_memory 释放；
 ///   - 统一响应格式：成功时 code 为 0，data 可以是对象或数组，
 ///     失败 `{"code":<dw_reason_t>,"message":"..."}`；
-///   - 进度回调 payload 为 Task JSON（core/task.h）；
+///   - 进度回调 payload 为任务摘要 JSON（core/task.h）；
 ///   - 全局唯一 clientId 缓存于本绑定，所有接口自动携带。
 ///
 /// 对象定义参照 download_wrapper：本文件中的 Dart 值对象字段与 C 端
@@ -60,11 +60,15 @@ class DownloadWrapperBinding {
   static DwJsonCallDart? _dwAddTask;
   static DwJsonCallDart? _dwPauseTask;
   static DwJsonCallDart? _dwResumeTask;
+  static DwJsonCallDart? _dwSetFilePriority;
   static DwJsonCallDart? _dwDeleteTask;
   static DwJsonCallDart? _dwParseMagnet;
   static DwJsonCallDart? _dwParseTorrentFile;
   static DwJsonCallDart? _dwListTasks;
+  static DwJsonCallDart? _dwGetTask;
   static DwJsonCallDart? _dwScanLocalFile;
+  static DwJsonCallDart? _dwGetFiles;
+  static DwJsonCallDart? _dwSavePlaybackProgress;
   static void Function(Pointer<Void> ptr)? _dwFree;
   static NativeCallable<DwProgressCallbackNative>? _progressCallable;
   static Pointer<Utf8> Function(Pointer<NativeFunction<DwProgressCallbackNative>>)? _dwSetProgressCallback;
@@ -139,11 +143,27 @@ class DownloadWrapperBinding {
     _dwAddTask = bindJson('add_task');
     _dwPauseTask = bindJson('pause_task');
     _dwResumeTask = bindJson('resume_task');
+    try {
+      _dwSetFilePriority = bindJson('set_file_priority');
+    } on ArgumentError {
+      _dwSetFilePriority = null;
+    }
     _dwDeleteTask = bindJson('delete_task');
     _dwParseMagnet = bindJson('parse_magnet');
     _dwParseTorrentFile = bindJson('parse_torrent_file');
     _dwListTasks = bindJson('list_tasks');
+    _dwGetTask = bindJson('get_task');
     _dwScanLocalFile = bindJson('scan_local_file');
+    try {
+      _dwGetFiles = bindJson('get_files');
+    } on ArgumentError {
+      _dwGetFiles = null;
+    }
+    try {
+      _dwSavePlaybackProgress = bindJson('save_playback_progress');
+    } on ArgumentError {
+      _dwSavePlaybackProgress = null;
+    }
     _dwFree = lib.lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>('release_memory');
     _dwSetProgressCallback = lib
         .lookupFunction<
@@ -207,18 +227,9 @@ class DownloadWrapperBinding {
     }
   }
 
-  static DwResult<T> _callResult<T>(
-    DwJsonCallDart? fn,
-    String input,
-    T? Function(Object? raw) decodeData,
-  ) {
+  static DwResult<T> _callResult<T>(DwJsonCallDart? fn, String input, T? Function(Object? raw) decodeData) {
     DwResult<T> failure(String message, {StackTrace? stackTrace}) {
-      developer.log(
-        message,
-        name: 'DownloadWrapperBinding',
-        level: 1000,
-        stackTrace: stackTrace,
-      );
+      developer.log(message, name: 'DownloadWrapperBinding', level: 1000, stackTrace: stackTrace);
       return DwResult<T>(code: DwReason.error.value, message: message);
     }
 
@@ -245,10 +256,8 @@ class DownloadWrapperBinding {
     }
   }
 
-  static DwResult<Map<String, dynamic>> _callAction(
-    DwJsonCallDart? fn,
-    Map<String, dynamic> params,
-  ) => _callResult(fn, jsonEncode(params), (raw) => raw as Map<String, dynamic>?);
+  static DwResult<Map<String, dynamic>> _callAction(DwJsonCallDart? fn, Map<String, dynamic> params) =>
+      _callResult(fn, jsonEncode(params), (raw) => raw as Map<String, dynamic>?);
 
   /// session 级 clientId：由 [setConfig] 写入，所有接口自动携带。
   static Map<String, dynamic>? _activeConfig;
@@ -272,7 +281,7 @@ class DownloadWrapperBinding {
   ///
   /// [clientId] 终端唯一标识，库内以此隔离多客户端任务；同时缓存到本绑定，
   /// 后续所有接口自动携带，调用方无需重复传入。
-  /// [trackers] BT 默认 tracker 列表；C 端仅在 init 时生效（热更新无效）。
+  /// [trackers] BT 自定义 Tracker 列表，空列表清除配置。
   /// [savePath] 默认保存目录；任务未指定 save_path 时回退到此值。
   ///
   /// JSON 字段名与 wrapper src/internal/config.h 的 from_json 一一对应。
@@ -285,30 +294,39 @@ class DownloadWrapperBinding {
     String? proxy,
     String? proxyUsername,
     String? proxyPassword,
+    String? btProxyType,
+    String? btProxyHost,
+    int? btProxyPort,
     List<String>? trackers,
     int downloadRateLimit = 0,
     int uploadRateLimit = 0,
     double seedRatioLimit = 0,
     String? workDir,
     String? savePath,
+    Map<String, String>? pathReplacements,
   }) {
-
     // 限速单位为 B/s，0 = 不限；做种分享率 0 = 库内默认，负值 = 永久做种。
     final config = <String, dynamic>{
       'client_id': clientId,
       'default_parts': defaultParts,
+      'bt_proxy_type': ?btProxyType,
+      'bt_proxy_host': ?btProxyHost,
+      'bt_proxy_port': ?btProxyPort,
       'max_retries': maxRetries,
-      'max_concurrent': maxConcurrentDownloads,
+      'max_concurrent_downloads': maxConcurrentDownloads,
       'log_level': logLevel.value,
       'dl_rate_limit': downloadRateLimit,
       'ul_rate_limit': uploadRateLimit,
       'seed_ratio': seedRatioLimit,
-      if (_networkType != null) 'network_type': _networkType,
+      if (_networkType case final int networkType) ...{
+        'network_type': networkType,
+        'allow_mobile_data': networkType == 2,
+      },
     };
     if (proxy != null) config['proxy'] = proxy;
     if (proxyUsername != null) config['proxy_username'] = proxyUsername;
     if (proxyPassword != null) config['proxy_password'] = proxyPassword;
-    if (trackers != null && trackers.isNotEmpty) {
+    if (trackers != null) {
       config['trackers'] = trackers;
     }
     if (workDir != null && workDir.isNotEmpty) {
@@ -319,6 +337,9 @@ class DownloadWrapperBinding {
     }
 
     if (!_inited) {
+      if (pathReplacements != null && pathReplacements.isNotEmpty) {
+        config['path_replacements'] = pathReplacements;
+      }
       final create = _dwCreate;
       if (create == null) return -1;
       final response = _takeNativeString(create());
@@ -330,6 +351,11 @@ class DownloadWrapperBinding {
     }
     final DwResult<Map<String, dynamic>> result = _callAction(_inited ? _dwSetConfig : _dwInit, config);
     if (result.code == DwReason.none.value) {
+      if (!_inited && result.data?['absolute_paths'] != true) {
+        developer.log('Wrapper 版本过旧，缺少绝对路径支持', name: 'DownloadWrapperBinding');
+        return -1;
+      }
+      config.remove('path_replacements');
       _inited = true;
       _clientId = clientId;
       _activeConfig = config;
@@ -355,13 +381,15 @@ class DownloadWrapperBinding {
   ///
   /// networkType: 0=无网络, 1=WiFi, 2=移动数据
   /// 无网络时暂停所有下载与做种流量；有网络时恢复并唤醒调度。
-  static void setNetworkType(int networkType) {
+  static int setNetworkType(int networkType) {
     _networkType = networkType;
     final current = _activeConfig;
-    if (current == null || !_inited) return;
-    final config = {...current, 'network_type': networkType};
+    if (current == null || !_inited) return -1;
+    // NetworkManager 只在用户允许移动网络下载时传入 2。
+    final config = {...current, 'network_type': networkType, 'allow_mobile_data': networkType == 2};
     final DwResult<Map<String, dynamic>> result = _callAction(_dwSetConfig, config);
     if (result.code == DwReason.none.value) _activeConfig = config;
+    return result.code;
   }
 
   // ========== 任务接口 ==========
@@ -372,11 +400,7 @@ class DownloadWrapperBinding {
 
   /// 添加 HTTP 任务。文件名和保存目录由 wrapper 决定。
   static DwResult<Map<String, dynamic>> addTask({required String url}) =>
-      _callAction(_dwAddTask, {
-        'protocol': kKeyTypeHttp,
-        'client_id': _clientId,
-        'url': url,
-      });
+      _callAction(_dwAddTask, {'protocol': kKeyTypeHttp, 'client_id': _clientId, 'url': url});
 
   /// 添加 BT 任务。Wrapper 从磁力链接或种子文件计算任务标识。
   static DwResult<Map<String, dynamic>> addTorrentTask({
@@ -388,10 +412,7 @@ class DownloadWrapperBinding {
     final bool hasMagnet = magnetLink != null && magnetLink.isNotEmpty;
     final bool hasTorrent = torrentFile != null && torrentFile.isNotEmpty;
     if (!hasMagnet && !hasTorrent) {
-      return DwResult<Map<String, dynamic>>(
-        code: DwReason.invalidInput.value,
-        message: '请提供磁力链接或种子文件',
-      );
+      return DwResult<Map<String, dynamic>>(code: DwReason.invalidInput.value, message: '请提供磁力链接或种子文件');
     }
 
     return _callAction(_dwAddTask, {
@@ -414,6 +435,17 @@ class DownloadWrapperBinding {
   /// 续传语义已下沉到库内：仅需 [key]，库内按 key 回读全字段还原引擎参数
   /// 与 resume_data，无需再由上层重建参数结构。
   static OperationResult resumeTask(TaskKey key) => _toResult(_callAction(_dwResumeTask, _identity(key)), key);
+
+  static OperationResult setFilePriority(TaskKey key, int fileIndex, int priority) => _toResult(
+    _callAction(_dwSetFilePriority, {
+      ..._identity(key),
+      'file_indexes': [fileIndex],
+      'file_priority': priority,
+    }),
+    key,
+  );
+
+  static bool get supportsFilePriority => _dwSetFilePriority != null;
 
   /// 删除任务
   ///
@@ -438,23 +470,83 @@ class DownloadWrapperBinding {
     return tasks.map((t) => TaskSnapshot.fromJson(t as Map<String, dynamic>)).toList();
   }
 
+  /// 旧版 Wrapper 缺少这些符号时仍可直接播放已下载文件。
+  static Uri? startPlaybackProxy(String taskId, int fileIndex) {
+    final DynamicLibrary? lib = _lib;
+    if (lib == null ||
+        !lib.providesSymbol('dw_proxy_start') ||
+        !lib.providesSymbol('dw_proxy_get_url') ||
+        !lib.providesSymbol('dw_proxy_stop')) {
+      return null;
+    }
+    final start = lib.lookupFunction<Int32 Function(), int Function()>('dw_proxy_start');
+    final url = lib
+        .lookupFunction<
+          Pointer<Utf8> Function(Pointer<Utf8>, Int32, Pointer<Utf8>, Int32),
+          Pointer<Utf8> Function(Pointer<Utf8>, int, Pointer<Utf8>, int)
+        >('dw_proxy_get_url');
+    if (start() <= 0) return null;
+    final client = _clientId.toNativeUtf8();
+    final task = taskId.toNativeUtf8();
+    try {
+      final String value = url(client, kKeyTypeBt, task, fileIndex).toDartString();
+      return value.isEmpty ? null : Uri.tryParse(value);
+    } finally {
+      calloc.free(client);
+      calloc.free(task);
+    }
+  }
+
+  static Uri? startFilePlaybackProxy(String fullPath) {
+    final lib = _lib;
+    if (lib == null ||
+        !lib.providesSymbol('dw_proxy_start') ||
+        !lib.providesSymbol('dw_proxy_get_path_url') ||
+        !lib.providesSymbol('dw_proxy_stop')) {
+      return null;
+    }
+
+    final start = lib.lookupFunction<Int32 Function(), int Function()>('dw_proxy_start');
+    final url = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>)>(
+      'dw_proxy_get_path_url',
+    );
+    if (start() <= 0) return null;
+    final path = fullPath.toNativeUtf8();
+    try {
+      final value = url(path).toDartString();
+      final uri = value.isEmpty ? null : Uri.tryParse(value);
+      if (uri == null) stopPlaybackProxy();
+      return uri;
+    } finally {
+      calloc.free(path);
+    }
+  }
+
+  static void stopPlaybackProxy() {
+    final DynamicLibrary? lib = _lib;
+    if (lib == null || !lib.providesSymbol('dw_proxy_stop')) return;
+    lib.lookupFunction<Void Function(), void Function()>('dw_proxy_stop')();
+  }
+
+  /// 按任务 ID 读取完整快照，文件列表仅在详情查询中解析。
+  static DwResult<Map<String, dynamic>> getTask(String taskId) =>
+      _callResult(_dwGetTask, jsonEncode({'task_id': taskId}), (raw) => raw as Map<String, dynamic>);
+
   // ========== BT 工具 ==========
 
   /// 磁力链接解析，成功时 data 为 info_hash。
-  static DwResult<String> parseMagnet(String magnet) =>
-      _callResult(_dwParseMagnet, magnet, (raw) {
-        final data = raw as Map<String, dynamic>;
-        return _readInfoHash(data);
-      });
+  static DwResult<String> parseMagnet(String magnet) => _callResult(_dwParseMagnet, magnet, (raw) {
+    final data = raw as Map<String, dynamic>;
+    return _readInfoHash(data);
+  });
 
   /// 种子解析，成功时 data 为文件清单。
-  static DwResult<List<TaskFile>> parseTorrentFile(String path) =>
-      _callResult(_dwParseTorrentFile, path, (raw) {
-        final data = raw as Map<String, dynamic>;
-        return (data['files'] as List? ?? const [])
-            .map((file) => TaskFile.fromJson(file as Map<String, dynamic>))
-            .toList(growable: false);
-      });
+  static DwResult<List<TaskFile>> parseTorrentFile(String path) => _callResult(_dwParseTorrentFile, path, (raw) {
+    final data = raw as Map<String, dynamic>;
+    return (data['files'] as List? ?? const [])
+        .map((file) => TaskFile.fromJson(file as Map<String, dynamic>))
+        .toList(growable: false);
+  });
 
   static String _readInfoHash(Map<String, dynamic> data) {
     final infoHash = data['info_hash'] as String;
@@ -463,6 +555,19 @@ class DownloadWrapperBinding {
   }
 
   // ========== 本地文件浏览与管理 ==========
+
+  /// 读取物理目录中的直接子项，命中的文件包含关联任务 ID。
+  static DwResult<List<TaskFile>> getFiles(String dirPath) =>
+      _callResult(_dwGetFiles, jsonEncode({'dir_path': dirPath}), (raw) {
+        return (raw as List).map((file) => TaskFile.fromJson(file as Map<String, dynamic>)).toList(growable: false);
+      });
+
+  static bool savePlaybackProgress(String fullPath, int positionMs, int durationMs) {
+    final save = _dwSavePlaybackProgress;
+    if (save == null) return false;
+    return _callAction(save, {'full_path': fullPath, 'position_ms': positionMs, 'duration_ms': durationMs}).code ==
+        DwReason.none.value;
+  }
 
   /// 扫描本地文件：校验既有记录存在性 + 增量发现新文件/目录。
   ///

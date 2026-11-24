@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 final class LocalStore {
@@ -33,11 +35,15 @@ final class LocalStore {
 
   Future<bool> clearMobileNetwork() => _preferences.remove(_mobileNetwork);
 
-  static const _downloadPath = 'download_path';
+  static const _downloadLocations = 'download_locations_v2';
 
-  String? getDownloadPath() => _preferences.getString(_downloadPath);
+  Map<String, dynamic> getDownloadLocations() {
+    final value = _preferences.getString(_downloadLocations);
+    return value == null ? {} : jsonDecode(value) as Map<String, dynamic>;
+  }
 
-  Future<bool> setDownloadPath(String value) => _preferences.setString(_downloadPath, value);
+  Future<bool> setDownloadLocations(Map<String, dynamic> value) =>
+      _preferences.setString(_downloadLocations, jsonEncode(value));
 
   static const _themeMode = 'theme_mode';
 
@@ -75,6 +81,12 @@ final class LocalStore {
 
   Future<bool> setSortAscending(bool value) => _preferences.setBool(_sortAscending, value);
 
+  static const String _trackers = 'bt_trackers';
+
+  List<String>? getTrackers() => _preferences.getStringList(_trackers);
+
+  Future<bool> setTrackers(List<String> value) => _preferences.setStringList(_trackers, value);
+
   static const _maxConcurrent = 'max_concurrent_downloads';
 
   int? getMaxConcurrent() => _preferences.getInt(_maxConcurrent);
@@ -99,17 +111,17 @@ final class LocalStore {
 
   Future<bool> setUploadRateLimit(int value) => _preferences.setInt(_uploadRateLimit, value);
 
-  static const _seedRatioLimit = 'seed_ratio_limit';
-
-  double? getSeedRatioLimit() => _preferences.getDouble(_seedRatioLimit);
-
-  Future<bool> setSeedRatioLimit(double value) => _preferences.setDouble(_seedRatioLimit, value);
-
   static const _seedingEnabled = 'seeding_enabled';
 
   bool? getSeedingEnabled() => _preferences.getBool(_seedingEnabled);
 
   Future<bool> setSeedingEnabled(bool value) => _preferences.setBool(_seedingEnabled, value);
+
+  static const _btProxyType = 'bt_proxy_type';
+
+  String? getBtProxyType() => _preferences.getString(_btProxyType);
+
+  Future<bool> setBtProxyType(String value) => _preferences.setString(_btProxyType, value);
 
   static const _proxyEnabled = 'proxy_enabled';
 

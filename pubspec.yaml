@@ -31,7 +31,8 @@ dependencies:
   flutter:
     sdk: flutter
 
-  cupertino_ui: 1.1.6
+  cupertino_ui: 1.1.7
+  cupertino_icons: ^1.0.9
   flutter_localizations:
     sdk: flutter
   ffi: ^2.2.0
@@ -42,11 +43,12 @@ dependencies:
   animations: ^3.0.0
   uuid: ^4.6.0
   connectivity_plus: ^7.3.2
-  # 视频播放：chewie（UI 控件层，内部依赖 video_player）
-  chewie: ^1.17.4
-  # SVG 图标渲染（文件类型图标）
-  flutter_svg: ^2.4.0
+  chewie: ^1.18.1
+  provider: ^6.1.5+1
+  video_player: ^2.14.1
   font_awesome_flutter: ^11.0.0
+  flutter_svg: ^2.4.0
+  lottie: ^3.8.2
 
 dev_dependencies:
   flutter_test:
@@ -90,10 +92,10 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
-  # 应用资源
   assets:
-    - assets/app_icon.png
-    - assets/file_icons/
+    - assets/icons/checkmark.circle.fill.json
+    - assets/icons/copy-check.svg
+
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

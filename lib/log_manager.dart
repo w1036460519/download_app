@@ -85,11 +85,11 @@ class LogManager {
   /// 初始化日志管理器
   ///
   /// 必须在 WidgetsFlutterBinding.ensureInitialized() 之后调用
-  Future<void> initialize() async {
+  Future<void> initialize({Directory? supportDirectory}) async {
     if (_initialized) return;
 
     // 获取日志保存目录
-    final appSupportDir = await getApplicationSupportDirectory();
+    final Directory appSupportDir = supportDirectory ?? await getApplicationSupportDirectory();
     _logDir = join(appSupportDir.path, _logSubDir);
 
     // 确保目录存在

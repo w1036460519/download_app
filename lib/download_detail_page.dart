@@ -1,14 +1,18 @@
 import 'dart:async';
-import 'dart:math' as math;
-
-import 'components/download_colors.dart';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, HapticFeedback;
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import 'components/chart/download_speed_chart.dart';
+import 'components/delete_tasks_dialog.dart';
+import 'utils/app_colors.dart';
+import 'components/local_video_player.dart';
+import 'components/task_status_row.dart';
+import 'torrent_file_page.dart';
 import 'download_task.dart';
 import 'engine/download_task_handler.dart';
+import 'engine/download_wrapper_binding.dart';
 import 'task_status.dart';
 import 'utils/file_icon.dart';
 import 'utils/format_util.dart';
@@ -23,62 +27,82 @@ class DownloadDetailPage extends StatefulWidget {
 }
 
 class _DownloadDetailPageState extends State<DownloadDetailPage> {
-  final List<double> _samples = [];
-  final List<double> _uploadSamples = [];
-  double _mockUploadRate = 160 * 1024;
-  double _maxDownloadRate = 0;
-  double _maxUploadRate = 0;
-  final math.Random _random = math.Random();
-  double _mockDownloadRate = 1.8 * 1024 * 1024;
-  Timer? _timer;
+  static const int _sampleCapacity = 60;
+  TaskSnapshot? _detail;
   int _selectedTab = 0;
   bool _busy = false;
+  int? _loadedModifiedAtMs;
+  List<TaskFile> _files = const [];
+  String? _detailError;
   OverlayEntry? _copyToast;
   Timer? _copyToastTimer;
 
   @override
   void initState() {
     super.initState();
-    for (var i = 0; i < 60; i++) {
-      _sample();
-    }
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(_sample));
+    widget.task.addListener(_onTaskChanged);
+    _loadDetail();
   }
 
-  void _sample() {
-    // 有界随机游走，让相邻采样点连续变化；不修改任务的真实速率。
-    _mockDownloadRate = (_mockDownloadRate + (_random.nextDouble() - 0.5) * 400 * 1024)
-        .clamp(300 * 1024, 4 * 1024 * 1024)
-        .toDouble();
-    _mockUploadRate = (_mockUploadRate + (_random.nextDouble() - 0.5) * 60 * 1024).clamp(0, 500 * 1024).toDouble();
-    _maxDownloadRate = math.max(_maxDownloadRate, _mockDownloadRate);
-    _maxUploadRate = math.max(_maxUploadRate, _mockUploadRate);
-    _samples.add(_mockDownloadRate);
-    _uploadSamples.add(_mockUploadRate);
-    if (_uploadSamples.length > 60) _uploadSamples.removeAt(0);
-    if (_samples.length > 60) _samples.removeAt(0);
+  @override
+  void didUpdateWidget(covariant DownloadDetailPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.task, widget.task)) return;
+    oldWidget.task.removeListener(_onTaskChanged);
+    widget.task.addListener(_onTaskChanged);
+    _loadedModifiedAtMs = null;
+    _detail = null;
+    _files = const [];
+    _detailError = null;
+    _loadDetail();
+  }
+
+  void _onTaskChanged() {
+    if (_loadedModifiedAtMs == widget.task.modifiedAtMs) return;
+    setState(_loadDetail);
+  }
+
+  void _loadDetail() {
+    final TaskKey? key = widget.task.key;
+    if (key == null || key.keyType == kKeyTypeLocal) return;
+
+    // 记录触发查询的列表版本。查询可能比下一条回调更早读到内存变化。
+    _loadedModifiedAtMs = widget.task.modifiedAtMs;
+    final DwResult<Map<String, dynamic>> result = DownloadWrapperBinding.getTask(key.naturalKey);
+    final Map<String, dynamic>? data = result.data;
+    if (data == null) {
+      _detailError = result.message.isEmpty ? '获取任务详情失败' : result.message;
+      return;
+    }
+    _detailError = null;
+    final TaskSnapshot detail = TaskSnapshot.fromJson(data);
+    _detail = detail;
+    _files = (data['files'] as List? ?? const [])
+        .map((file) => TaskFile.fromJson(file as Map<String, dynamic>))
+        .toList(growable: false);
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    widget.task.removeListener(_onTaskChanged);
     _copyToastTimer?.cancel();
     _copyToast?.remove();
     super.dispose();
+  }
+
+  TaskStatus _currentStatus(DownloadTask task) {
+    final TaskSnapshot? detail = _detail;
+    return detail != null && detail.modifiedAtMs > task.modifiedAtMs ? detail.status : task.taskStatus;
   }
 
   Future<void> _toggleDownload() async {
     setState(() => _busy = true);
     try {
       final task = widget.task;
-      String? error;
-      if (task.key == null) {
-        task.taskStatus = task.isPaused ? TaskStatus.downloading : TaskStatus.paused;
-      } else {
-        error = task.isPaused
-            ? await DownloadTaskHandler.instance.resumeTask(task)
-            : await DownloadTaskHandler.instance.pauseTask(task);
-      }
+      final bool paused = _currentStatus(task) == TaskStatus.paused;
+      final String? error = paused
+          ? await DownloadTaskHandler.instance.resumeTask(task)
+          : await DownloadTaskHandler.instance.pauseTask(task);
       if (error != null && mounted) await _showError(error);
     } catch (error) {
       if (mounted) await _showError('$error');
@@ -97,32 +121,16 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   );
 
   Future<void> _deleteTask() async {
-    final confirmed = await showCupertinoDialog<bool>(
-      context: context,
-      builder: (context) => CupertinoAlertDialog(
-        title: const Text('删除任务？'),
-        content: const Text('仅删除下载任务，保留已下载的文件。'),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () {
-              HapticFeedback.mediumImpact();
-              Navigator.pop(context, false);
-            },
-            child: const Text('取消'),
-          ),
-          CupertinoDialogAction(
-            isDestructiveAction: true,
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
+    final deleteFiles = await confirmTaskDeletion(context, 1);
+    if (deleteFiles == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      if (widget.task.key != null) await DownloadTaskHandler.instance.deleteTask(widget.task);
+      final String? error = await DownloadTaskHandler.instance.deleteTask(widget.task, deleteFiles: deleteFiles);
       if (!mounted) return;
+      if (error != null) {
+        await _showError(error);
+        return;
+      }
       widget.onDeleted?.call();
       Navigator.of(context).pop();
     } catch (error) {
@@ -132,45 +140,39 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     }
   }
 
-  Widget _control(IconData icon, String title, VoidCallback? action, {bool destructive = false}) => CupertinoButton(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-    minimumSize: const Size(44, 44),
-    onPressed: action,
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          icon,
-          size: 20,
-          color: action == null
-              ? CupertinoColors.tertiaryLabel.resolveFrom(context)
-              : destructive
-              ? DownloadColors(context).error
-              : null,
-        ),
-        const SizedBox(width: 6),
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w500,
-            color: action == null
-                ? CupertinoColors.tertiaryLabel.resolveFrom(context)
-                : destructive
-                ? DownloadColors(context).error
-                : null,
-          ),
-        ),
-      ],
-    ),
-  );
+  Widget _control(IconData icon, String title, VoidCallback? action, {bool destructive = false}) {
+    final colors = AppColors(context);
+    final enabledColor = destructive ? colors.destructive : colors.action;
+    final color = action == null ? colors.disabled : enabledColor;
+    return CupertinoButton(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      minimumSize: const Size(44, 44),
+      onPressed: action == null
+          ? null
+          : () {
+              HapticFeedback.mediumImpact();
+              action();
+            },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 20, color: color),
+          const SizedBox(width: 6),
+          Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: color)),
+        ],
+      ),
+    );
+  }
 
-  Widget _legend(Color color, String label, double rate) => Row(
+  Widget _legend(Color color, String label, int? rate) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       Container(width: 16, height: 3, color: CupertinoDynamicColor.resolve(color, context)),
       const SizedBox(width: 6),
-      Text('$label ${FormatUtil.speed(rate.round())}', style: const TextStyle(fontSize: 13)),
+      Text(
+        rate == null ? label : '$label ${FormatUtil.speed(rate)}',
+        style: const TextStyle(fontSize: 12, fontFeatures: [FontFeature.tabularFigures()]),
+      ),
     ],
   );
 
@@ -192,7 +194,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                   decoration: BoxDecoration(
-                    color: DownloadColors(context).surface,
+                    color: AppColors(context).surface,
                     borderRadius: BorderRadius.circular(12),
                     boxShadow: [BoxShadow(color: CupertinoColors.black.withValues(alpha: 0.12), blurRadius: 16)],
                   ),
@@ -200,7 +202,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                     '已复制',
                     style: TextStyle(
                       fontSize: 15,
-                      color: DownloadColors(context).label,
+                      color: AppColors(context).label,
                       decoration: TextDecoration.none,
                     ),
                   ),
@@ -221,160 +223,308 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   }
 
   Widget _row(BuildContext context, String label, String value, {bool copyable = false}) => ConstrainedBox(
-    constraints: const BoxConstraints(minHeight: 36),
+    constraints: const BoxConstraints(minHeight: 30),
     child: Row(
       children: [
         SizedBox(
-          width: MediaQuery.textScalerOf(context).scale(120),
+          width: MediaQuery.textScalerOf(context).scale(64),
           child: Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: DownloadColors(context).secondary),
+            style: TextStyle(color: AppColors(context).secondary, fontSize: 14, fontWeight: FontWeight.w500),
           ),
         ),
-        const SizedBox(width: 12),
-        Expanded(child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          ),
+        ),
         if (copyable)
           CupertinoButton(
             padding: EdgeInsets.zero,
-            minimumSize: const Size(44, 36),
-            foregroundColor: DownloadColors(context).secondary,
-            onPressed: () => _copyValue(value),
+            minimumSize: const Size(44, 30),
+            foregroundColor: AppColors(context).secondary,
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              _copyValue(value);
+            },
             child: Icon(CupertinoIcons.doc_on_doc, size: 18, semanticLabel: '复制$label'),
           ),
       ],
     ),
   );
 
+  Future<void> _playFile(TaskFile file) async {
+    final String? error = await LocalVideoPlayer.open(context, file, taskKey: widget.task.key);
+    if (!mounted) return;
+    if (error == null) {
+      setState(_loadDetail);
+    } else {
+      await _showError(error);
+    }
+  }
+
+  Widget? _fileAction(TaskFile file) {
+    final TaskKey? key = widget.task.key;
+    final int? done = file.totalDone;
+    if (key == null ||
+        key.keyType != kKeyTypeBt ||
+        !DownloadWrapperBinding.supportsFilePriority ||
+        file.fileIndex < 0 ||
+        file.prioritize != 0 ||
+        done == null ||
+        done >= file.totalSize) {
+      return null;
+    }
+    return CupertinoButton(
+      padding: EdgeInsets.zero,
+      onPressed: _busy
+          ? null
+          : () async {
+              HapticFeedback.mediumImpact();
+              final OperationResult result = DownloadWrapperBinding.setFilePriority(key, file.fileIndex, 4);
+              if (result.code != DwReason.none && mounted) {
+                await _showError(result.message.isEmpty ? '无法加入下载' : result.message);
+              }
+            },
+      child: const Icon(CupertinoIcons.arrow_down_circle, semanticLabel: '加入下载'),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final task = widget.task;
+    final colors = AppColors(context);
+    final Color themeColor = colors.action;
+    final DownloadTask task = widget.task;
+    final TaskSnapshot? detail = _detail;
+    final String name = detail?.name ?? task.name;
+    final String magnetLink = detail?.magnetLink ?? '';
+    final String path = detail?.savePath ?? task.savePath;
+    final bool isDirectory = detail?.isDirectory ?? task.isDirectory;
+    final String iconKind = isDirectory ? 'folder' : FileIcon.kindForExtension(detail?.extension ?? task.extension);
+    final int totalSize = detail?.totalSize ?? task.totalSize;
+    final int totalDone = detail?.totalDone ?? task.totalDone;
+    final TaskStatus status = _currentStatus(task);
+    final bool completed = status == TaskStatus.completed;
+    final int downloadRate = status == TaskStatus.downloading ? (detail?.downloadRate ?? task.downloadRate) : -1;
+    final int uploadRate = status == TaskStatus.downloading ? (detail?.uploadRate ?? task.uploadRate) : -1;
+    final bool paused = status == TaskStatus.paused;
+    final firstMp4 = _files.where((file) => !file.isDirectory && file.name.toLowerCase().endsWith('.mp4')).firstOrNull;
+    final double progress = detail?.progress ?? task.progress;
+    final String progressPercent = progress.isFinite && progress >= 0
+        ? '${(progress.clamp(0.0, 1.0) * 100).toStringAsFixed(1)}%'
+        : '--';
     return CupertinoPageScaffold(
-      backgroundColor: DownloadColors(context).panel,
+      backgroundColor: AppColors(context).panel,
       navigationBar: const CupertinoNavigationBar(middle: Text('任务详情')),
       child: SafeArea(
         child: ListenableBuilder(
           listenable: task,
-          builder: (context, _) => ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  FileIcon.tile(task.fullPath, DownloadColors(context), size: 52),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [Text(task.name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600))],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 24),
-              Semantics(
-                label: '下载进度 ${task.progressPercent}',
-                child: CupertinoLinearActivityIndicator(
-                  progress: task.progress.isFinite ? task.progress.clamp(0.0, 1.0) : 0,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '${FormatUtil.size(task.totalDone)} / ${FormatUtil.size(task.totalSize)} · ${task.progressPercent}',
-                style: const TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 24),
-              Container(
-                decoration: BoxDecoration(
-                  color: DownloadColors(context).surface,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Wrap(
-                  alignment: WrapAlignment.spaceEvenly,
+          builder: (context, _) => CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                sliver: SliverList.list(
                   children: [
-                    _control(CupertinoIcons.play, '播放', null),
-                    if (task.isDownloading || task.isPaused)
-                      _control(
-                        task.isPaused ? CupertinoIcons.arrow_down_circle : CupertinoIcons.pause,
-                        task.isPaused ? '继续' : '暂停',
-                        _busy ? null : _toggleDownload,
-                      ),
-                    _control(CupertinoIcons.trash, '删除', _busy ? null : _deleteTask, destructive: true),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  for (final (index, title) in ['详情', '文件'].indexed)
-                    Semantics(
-                      selected: _selectedTab == index,
-                      child: CupertinoButton(
-                        minimumSize: const Size(64, 44),
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        onPressed: () => setState(() => _selectedTab = index),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              title,
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: _selectedTab == index ? FontWeight.w600 : FontWeight.w400,
-                                color: _selectedTab == index
-                                    ? CupertinoTheme.of(context).primaryColor
-                                    : DownloadColors(context).secondary,
-                              ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 52,
+                          height: 52,
+                          child: Center(
+                            child: FaIcon(
+                              FileIcon.fontAwesome(iconKind),
+                              size: 42,
+                              color: colors.fileIconColor(iconKind),
                             ),
-                            const SizedBox(height: 8),
-                            Container(
-                              height: 2,
-                              width: 32,
-                              color: _selectedTab == index
-                                  ? CupertinoTheme.of(context).primaryColor
-                                  : CupertinoColors.transparent,
-                            ),
-                          ],
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [Text(name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600))],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (!completed) ...[
+                      const SizedBox(height: 24),
+                      Semantics(
+                        label: '下载进度 $progressPercent',
+                        child: CupertinoLinearActivityIndicator(
+                          color: themeColor,
+                          progress: progress.isFinite ? progress.clamp(0.0, 1.0) : 0,
                         ),
                       ),
+                      const SizedBox(height: 8),
+                      TaskStatusRow(
+                        status: status,
+                        size: '${FormatUtil.size(totalDone)} / ${FormatUtil.size(totalSize)}',
+                        downloadRate: status == TaskStatus.downloading ? downloadRate : null,
+                        percent: progressPercent,
+                      ),
+                    ],
+                    const SizedBox(height: 24),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: AppColors(context).surface,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceEvenly,
+                        children: [
+                          _control(
+                            CupertinoIcons.play,
+                            '播放',
+                            _busy || firstMp4 == null
+                                ? null
+                                : () {
+                                    if (_selectedTab != 1) setState(() => _selectedTab = 1);
+                                    unawaited(_playFile(firstMp4));
+                                  },
+                          ),
+                          if (task.key != null &&
+                              task.key?.keyType != kKeyTypeLocal &&
+                              (status == TaskStatus.downloading || paused))
+                            _control(
+                              paused ? CupertinoIcons.play_circle : CupertinoIcons.pause_circle,
+                              paused ? '继续' : '暂停',
+                              _busy ? null : _toggleDownload,
+                            ),
+                          _control(CupertinoIcons.trash, '删除', _busy ? null : _deleteTask, destructive: true),
+                        ],
+                      ),
                     ),
-                ],
-              ),
-              Container(height: 0.5, color: DownloadColors(context).separator),
-              const SizedBox(height: 12),
-              if (_selectedTab == 0) ...[
-                _row(context, '名称', task.name, copyable: true),
-                _row(context, '保存路径', task.fullPath, copyable: true),
-                _row(context, '任务大小', FormatUtil.size(task.totalSize)),
-                _row(context, '已下载', FormatUtil.size(task.totalDone)),
-                _row(context, '最大下载速度', FormatUtil.speed(_maxDownloadRate.round())),
-                _row(context, '最大上传速度', FormatUtil.speed(_maxUploadRate.round())),
-                _row(
-                  context,
-                  '剩余时间',
-                  task.totalSize < 0 || task.totalDone < 0 || !task.isDownloading
-                      ? '--'
-                      : FormatUtil.eta(remainingBytes: task.totalSize - task.totalDone, bytesPerSec: task.downloadRate),
-                ),
-                _row(context, '任务状态', task.taskStatus.description),
-                const SizedBox(height: 12),
-                DownloadSpeedChart(samples: _samples, uploadSamples: _uploadSamples, color: CupertinoColors.systemBlue),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 24,
-                  runSpacing: 8,
-                  children: [
-                    _legend(CupertinoColors.systemBlue, '下载', _mockDownloadRate),
-                    _legend(CupertinoColors.systemGreen, '上传', _mockUploadRate),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        for (final (index, title) in ['详情', '文件'].indexed)
+                          Semantics(
+                            selected: _selectedTab == index,
+                            child: CupertinoButton(
+                              minimumSize: const Size(64, 44),
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              onPressed: () {
+                                if (_selectedTab == index) return;
+                                HapticFeedback.selectionClick();
+                                setState(() => _selectedTab = index);
+                              },
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    title,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: _selectedTab == index ? FontWeight.w600 : FontWeight.w500,
+                                      color: _selectedTab == index ? themeColor : AppColors(context).secondary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Container(
+                                    height: 2,
+                                    width: 32,
+                                    color: _selectedTab == index ? themeColor : CupertinoColors.transparent,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    Container(height: 0.5, color: AppColors(context).separator),
+                    const SizedBox(height: 12),
+                    if (_selectedTab == 0) ...[
+                      _row(context, '名称', name, copyable: true),
+                      _row(context, '保存路径', path, copyable: true),
+                      if (magnetLink.startsWith('magnet:')) _row(context, '链接', magnetLink, copyable: true),
+                      if (!completed) ...[
+                        _row(context, '任务大小', FormatUtil.size(totalSize)),
+                        _row(context, '已下载', FormatUtil.size(totalDone)),
+                      ],
+                      _row(context, '下载速度', FormatUtil.speed(downloadRate)),
+                      _row(context, '上传速度', FormatUtil.speed(uploadRate)),
+                      _row(
+                        context,
+                        '剩余时间',
+                        totalSize < 0 || totalDone < 0 || status != TaskStatus.downloading
+                            ? '--'
+                            : FormatUtil.eta(remainingBytes: totalSize - totalDone, bytesPerSec: downloadRate),
+                      ),
+                      _row(context, '任务状态', status.description),
+                      const SizedBox(height: 12),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: AppColors(context).surface,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 16,
+                                runSpacing: 6,
+                                children: [
+                                  _legend(colors.downloadData, '下载', status == TaskStatus.downloading ? downloadRate : null),
+                                  _legend(
+                                    colors.uploadData,
+                                    '上传',
+                                    status == TaskStatus.downloading ? uploadRate : null,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              DownloadSpeedChart(
+                                samples: detail?.downloadRateHistory ?? const [],
+                                uploadSamples: detail?.uploadRateHistory ?? const [],
+                                capacity: _sampleCapacity,
+                                color: colors.downloadData,
+                                uploadColor: colors.uploadData,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 8),
-              ] else
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 48),
-                  child: Center(
-                    child: Text('文件列表待接入', style: TextStyle(fontSize: 15, color: DownloadColors(context).secondary)),
+              ),
+              if (_selectedTab == 1)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                  sliver: SliverFillRemaining(
+                    hasScrollBody: _detailError == null && _files.isNotEmpty,
+                    child: switch (_detailError) {
+                      final String error => Center(
+                        child: CupertinoButton(
+                          onPressed: () {
+                            HapticFeedback.mediumImpact();
+                            setState(_loadDetail);
+                          },
+                          child: Text('$error，点按重试'),
+                        ),
+                      ),
+                      null when _files.isEmpty => const Center(child: Text('暂无文件')),
+                      null => TorrentFilePage(
+                        files: _files,
+                        fileTrailingBuilder: _fileAction,
+                        onFileTap: (file) {
+                          if (FileIcon.kindOf(file.name) != 'video') return;
+                          HapticFeedback.mediumImpact();
+                          unawaited(_playFile(file));
+                        },
+                      ),
+                    },
                   ),
                 ),
             ],

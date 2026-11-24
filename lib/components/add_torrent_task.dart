@@ -2,8 +2,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../engine/models/task_file.dart';
 import '../utils/format_util.dart';
-import 'download_colors.dart';
-import 'torrent_file_details.dart';
+import '../utils/app_colors.dart';
+import '../torrent_file_page.dart';
 
 class AddTorrentTask extends StatefulWidget {
   const AddTorrentTask({
@@ -60,11 +60,12 @@ class _AddTorrentTaskState extends State<AddTorrentTask> {
 
   @override
   Widget build(BuildContext context) {
-    final DownloadColors colors = DownloadColors(context);
+    final AppColors colors = AppColors(context);
     final List<TorrentFileNode> roots = TorrentFileNode.buildTree(widget.files);
     final TorrentFileNode? root = roots.length == 1 ? roots.single : null;
     final int selectedSize = _selected.fold(0, (sum, file) => sum + file.totalSize);
     final int? available = widget.availableBytes;
+    final bool canDownload = _selected.isNotEmpty && widget.onDownload != null && !_submitting;
     return PopScope(
       canPop: !_submitting,
       child: Padding(
@@ -113,9 +114,8 @@ class _AddTorrentTaskState extends State<AddTorrentTask> {
               ),
             const SizedBox(height: 12),
             Expanded(
-              child: TorrentFileDetails(
+              child: TorrentFilePage(
                 files: widget.files,
-                roots: roots,
                 selected: _selected,
                 onSelectionChanged: _submitting ? null : (selection) => setState(() => _selected = selection),
               ),
@@ -166,13 +166,14 @@ class _AddTorrentTaskState extends State<AddTorrentTask> {
                 const SizedBox(width: 12),
                 CupertinoButton(
                   color: colors.action,
-                  disabledColor: colors.disabled,
-                  onPressed: _selected.isEmpty || widget.onDownload == null || _submitting ? null : _submit,
+                  foregroundColor: canDownload ? colors.onFilledAction : colors.onMutedSurface,
+                  disabledColor: colors.mutedSurface,
+                  onPressed: canDownload ? _submit : null,
                   child: _submitting
-                      ? const CupertinoActivityIndicator(color: CupertinoColors.white)
+                      ? CupertinoActivityIndicator(color: colors.onMutedSurface)
                       : const Text(
                           '开始下载',
-                          style: TextStyle(color: CupertinoColors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                         ),
                 ),
               ],
