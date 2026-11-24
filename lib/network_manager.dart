@@ -44,6 +44,7 @@ class NetworkManager {
   NetworkType get currentType => _currentType;
 
   /// 当前是否放行下载
+  int? _syncedNativeType;
   bool _allowed = true;
   bool get allowed => _allowed;
 
@@ -76,18 +77,23 @@ class NetworkManager {
 
   /// 网络类型变更处理
   void _onConnectivityChanged(List<ConnectivityResult> results) {
-    final newType = _classify(results);
-    if (newType == _currentType) return;
-    _currentType = newType;
+    _currentType = _classify(results);
+    _syncDownloadPolicy();
+  }
 
-    final shouldAllow = _shouldAllowDownload(newType);
-    if (shouldAllow == _allowed) return;
-    _allowed = shouldAllow;
+  void _syncDownloadPolicy() {
+    _allowed = _shouldAllowDownload(_currentType);
+    final int nativeType = _toNativeType(_currentType, _allowed);
+    if (_syncedNativeType == nativeType) return;
 
-    // 下发原生闸门：传递网络类型（0=无网络, 1=WiFi, 2=移动数据）
-    DownloadWrapperBinding.setNetworkType(_toNativeType(newType, shouldAllow));
+    final int code = DownloadWrapperBinding.setNetworkType(nativeType);
+    if (code != 0) {
+      LogManager.instance.e('[NETWORK] 网络策略下发失败 type=${_currentType.name} code=$code');
+      return;
+    }
+    _syncedNativeType = nativeType;
     LogManager.instance.i(
-      '[NETWORK] 网络变更 type=${newType.name} allowed=$shouldAllow',
+      '[NETWORK] 网络策略已同步 type=${_currentType.name} allowed=$_allowed network_type=$nativeType',
     );
   }
 
@@ -130,15 +136,7 @@ class NetworkManager {
   /// 用户偏好变更时重新评估（由 SettingsManager 调用）
   void reevaluate() {
     if (_isDesktop) return;
-    final shouldAllow = _shouldAllowDownload(_currentType);
-    if (shouldAllow == _allowed) return;
-    _allowed = shouldAllow;
-    DownloadWrapperBinding.setNetworkType(
-      _toNativeType(_currentType, shouldAllow),
-    );
-    LogManager.instance.i(
-      '[NETWORK] 偏好变更重新评估 type=${_currentType.name} allowed=$shouldAllow',
-    );
+    _syncDownloadPolicy();
   }
 
   bool get _isDesktop =>

@@ -1,7 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
-import 'download_colors.dart';
+import '../utils/app_colors.dart';
 
 /// 添加任务弹窗和对话框共用的标题栏。
 class AddTaskHeader extends StatelessWidget {
@@ -9,7 +9,7 @@ class AddTaskHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final DownloadColors colors = DownloadColors(context);
+    final AppColors colors = AppColors(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       child: Row(
@@ -18,7 +18,7 @@ class AddTaskHeader extends StatelessWidget {
             width: 64,
             child: CupertinoButton(
               padding: EdgeInsets.zero,
-              foregroundColor: colors.action,
+              foregroundColor: colors.actionLabel,
               onPressed: () {
                 HapticFeedback.mediumImpact();
                 Navigator.maybePop(context);

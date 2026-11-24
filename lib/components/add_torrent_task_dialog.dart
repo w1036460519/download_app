@@ -1,6 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
-import 'download_colors.dart';
+import '../utils/app_colors.dart';
 import 'add_task_header.dart';
 import 'add_torrent_task.dart';
 
@@ -25,7 +25,7 @@ class AddTorrentTaskDialog extends StatelessWidget {
           height: 680,
           child: CupertinoPopupSurface(
             child: ColoredBox(
-              color: DownloadColors(context).panel,
+              color: AppColors(context).elevatedSurface,
               child: Column(
                 children: [
                   const AddTaskHeader(),

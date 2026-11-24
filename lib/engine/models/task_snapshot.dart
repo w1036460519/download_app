@@ -26,8 +26,10 @@ const int kKeyTypeLocal = _kProtocolLocal;
 class TaskKey {
   /// 所属客户端标识，对应 client_id。
   final String clientId;
+
   /// 任务协议编码，0 为 HTTP，1 为 BT，2 为本地文件。
   final int keyType;
+
   /// 任务标识，对应 task_id。HTTP 使用 URL，BT 使用 info hash。
   final String naturalKey;
 
@@ -49,42 +51,74 @@ class TaskKey {
 class TaskSnapshot {
   /// 由客户端、协议和任务标识组成的复合键。
   final TaskKey key;
+
   /// 任务保存目录，对应 save_path。
   final String savePath;
+
   /// 任务名称，对应 name。
   final String name;
-  /// 任务在磁盘上的完整路径，尚未确定时为空。
-  final String fullPath;
+
+  /// BT 任务的磁力链接，对应 magnet_link。
+  final String magnetLink;
+
+  /// 对应 Wrapper 的 file_type 和 ext。
+  final bool isDirectory;
+  final String extension;
+
   /// 任务状态，由 wrapper 的 status 解码得到。
   final TaskStatus status;
+
   /// 任务总大小，单位为字节，未知时为 -1。
   final int totalSize;
+
   /// 任务已下载的字节数。
   final int totalDone;
+
   /// 实时下载速率，单位为字节每秒，缺失时为 -1。
   final int downloadRate;
+
   /// 实时上传速率，单位为字节每秒，缺失时为 -1。
   final int uploadRate;
+
+  /// 已保存的下载和上传速率样本，单位为字节每秒。
+  final List<double> downloadRateHistory;
+  final List<double> uploadRateHistory;
+
   /// 任务创建时间，单位为 Unix 毫秒。
   final int createdAtMs;
+
   /// 软删除标记，进度回调中为 true 时移除任务。
   final bool isDelete;
+
+  /// 任务最近一次同步的时间，单位为 Unix 毫秒。
+  final int modifiedAtMs;
 
   const TaskSnapshot({
     required this.key,
     required this.savePath,
     required this.name,
-    required this.fullPath,
+    this.magnetLink = '',
+    this.isDirectory = true,
+    this.extension = '',
     required this.status,
     required this.totalSize,
     required this.totalDone,
     required this.downloadRate,
     required this.uploadRate,
+    this.downloadRateHistory = const [],
+    this.uploadRateHistory = const [],
     required this.createdAtMs,
     required this.isDelete,
+    this.modifiedAtMs = 0,
   });
 
   factory TaskSnapshot.fromJson(Map<String, dynamic> json) {
+    List<double> readRateHistory(String key) => (json[key] as List? ?? const [])
+        .whereType<num>()
+        .map((sample) => sample.toDouble())
+        .where((sample) => sample.isFinite && sample >= 0)
+        .toList(growable: false);
+
     return TaskSnapshot(
       key: TaskKey(
         clientId: json['client_id'] as String? ?? '',
@@ -93,13 +127,18 @@ class TaskSnapshot {
       ),
       savePath: json['save_path'] as String? ?? '',
       name: json['name'] as String? ?? '',
-      fullPath: json['full_path'] as String? ?? '',
+      magnetLink: json['magnet_link'] as String? ?? '',
+      isDirectory: json['file_type'] as bool? ?? true,
+      extension: json['ext'] as String? ?? '',
       status: TaskStatus.fromValue((json['status'] as num?)?.toInt() ?? 0),
       totalSize: (json['total_size'] as num?)?.toInt() ?? -1,
       totalDone: (json['total_done'] as num?)?.toInt() ?? 0,
       downloadRate: (json['download_rate'] as num?)?.toInt() ?? -1,
       uploadRate: (json['upload_rate'] as num?)?.toInt() ?? -1,
+      downloadRateHistory: readRateHistory('download_rate_history'),
+      uploadRateHistory: readRateHistory('upload_rate_history'),
       createdAtMs: (json['created_at'] as num?)?.toInt() ?? 0,
+      modifiedAtMs: (json['modified_at'] as num?)?.toInt() ?? 0,
       isDelete: json['is_delete'] as bool? ?? false,
     );
   }

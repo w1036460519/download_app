@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 
 import 'engine/download_wrapper_binding.dart';
@@ -34,13 +32,15 @@ class DownloadTask extends ChangeNotifier {
   // ========== 可变字段（私有存储 + 通知型 setter） ==========
 
   String _rootName = '';
-  String _fullPath = '';
+  bool _isDirectory;
+  String _extension;
   TaskStatus _taskStatus = TaskStatus.downloading;
   double _progress = -1.0;
   int _totalSize = -1;
   int _totalDone = -1;
   int _downloadRate = -1;
   int _uploadRate = -1;
+  int modifiedAtMs;
 
   /// 批量更新抑制标志：为 true 时 setter 跳过 notifyListeners
   bool _suppressNotify = false;
@@ -49,9 +49,11 @@ class DownloadTask extends ChangeNotifier {
 
   DownloadTask({
     this.key,
+    this.modifiedAtMs = 0,
     required this.savePath,
     this._rootName = '',
-    this._fullPath = '',
+    this._isDirectory = true,
+    this._extension = '',
     DateTime? createTime,
     this._taskStatus = TaskStatus.downloading,
     this._progress = -1.0,
@@ -63,8 +65,7 @@ class DownloadTask extends ChangeNotifier {
 
   // ========== 可变字段 getter / setter ==========
 
-  /// save_path 下的实际根目录名（物理路径 = savePath/rootName）
-  /// 空串 = 尚未定名（PARSED 前）。
+  /// Wrapper 返回的任务名称，元数据尚未就绪时可能为空。
   String get rootName => _rootName;
   set rootName(String v) {
     if (_rootName == v) return;
@@ -72,12 +73,13 @@ class DownloadTask extends ChangeNotifier {
     if (!_suppressNotify) notifyListeners();
   }
 
-  /// 磁盘根实体全路径（来自 wrapper Task.full_path，PARSED 后回填）
-  /// 空串 = 尚未回填，回退到 effectiveDir 拼接值。
-  String get fullPath => _fullPath.isNotEmpty ? _fullPath : effectiveDir;
-  set fullPath(String v) {
-    if (_fullPath == v) return;
-    _fullPath = v;
+  bool get isDirectory => _isDirectory;
+  String get extension => _extension;
+
+  void updateFileType({required bool isDirectory, required String extension}) {
+    if (_isDirectory == isDirectory && _extension == extension) return;
+    _isDirectory = isDirectory;
+    _extension = extension;
     if (!_suppressNotify) notifyListeners();
   }
 
@@ -172,8 +174,4 @@ class DownloadTask extends ChangeNotifier {
     final rawProgress = progress > 1.0 ? progress / 100.0 : progress;
     return '${(rawProgress * 100).toStringAsFixed(1)}%';
   }
-
-  /// 有效落盘目录：savePath / rootName（rootName 为空时回退到 name 兼容旧数据）。
-  /// 所有物理路径拼接（播放代理、文件状态判定等）统一经此获取。
-  String get effectiveDir => '$savePath${Platform.pathSeparator}$rootName';
 }

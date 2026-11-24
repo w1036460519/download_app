@@ -1,16 +1,16 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
-import 'package:flutter/services.dart';
 
 import '../engine/download_task_handler.dart';
 import '../engine/models/task_file.dart';
 import '../settings_manager.dart';
+import '../utils/app_colors.dart';
 import '../utils/format_util.dart';
 import 'add_torrent_task.dart';
 import 'add_torrent_task_dialog.dart';
 import 'add_torrent_task_popup.dart';
-import 'download_colors.dart';
+import 'multiline_input.dart';
 
 enum _TaskSource { link, file }
 
@@ -26,7 +26,6 @@ class AddTask extends StatefulWidget {
 
 class _AddTaskState extends State<AddTask> {
   final TextEditingController _controller = TextEditingController();
-  final FocusNode _focus = FocusNode();
   _TaskSource _source = _TaskSource.link;
   bool _busy = false;
   String? _message;
@@ -36,14 +35,7 @@ class _AddTaskState extends State<AddTask> {
 
   Set<String> _links = <String>{};
 
-  @override
-  void initState() {
-    super.initState();
-    _controller.addListener(_parseLinks);
-  }
-
-  void _parseLinks() {
-    final String text = _controller.text;
+  void _parseLinks(String text) {
     final Set<String> links = <String>{};
     for (final String line in text.split(RegExp(r'\r\n?|\n'))) {
       final String link = line.trim();
@@ -62,58 +54,8 @@ class _AddTaskState extends State<AddTask> {
 
   @override
   void dispose() {
-    _focus.dispose();
     _controller.dispose();
     super.dispose();
-  }
-
-  /// 删除当前行
-  void _deleteCurrentLine() {
-    final String text = _controller.text;
-    if (text.isEmpty) return;
-    final int cursor = _controller.selection.isValid
-        ? _controller.selection.extentOffset.clamp(0, text.length)
-        : text.length;
-    final int start = cursor == 0 ? 0 : text.lastIndexOf('\n', cursor - 1) + 1;
-    final int nextBreak = text.indexOf('\n', cursor);
-    int from = start;
-    final int end = nextBreak < 0 ? text.length : nextBreak + 1;
-    // 删除末行时一并移除前面的换行符。
-    if (nextBreak < 0 && from > 0) from--;
-    final String updated = text.replaceRange(from, end, '');
-    setState(() {
-      _controller.value = TextEditingValue(
-        text: updated,
-        selection: TextSelection.collapsed(offset: from),
-      );
-      _message = null;
-    });
-  }
-
-  /// 插入数据 插入换行符
-  void _insertText(String value) {
-    final String text = _controller.text;
-    final TextSelection selection = _controller.selection;
-    final int start = selection.isValid ? selection.start.clamp(0, text.length) : text.length;
-    final int end = selection.isValid ? selection.end.clamp(0, text.length) : start;
-    setState(() {
-      _controller.value = TextEditingValue(
-        text: text.replaceRange(start, end, value),
-        selection: TextSelection.collapsed(offset: start + value.length),
-      );
-      _message = null;
-    });
-  }
-
-  /// 粘贴
-  Future<void> _paste() async {
-    try {
-      final String? text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-      if (!mounted || _source != _TaskSource.link || text == null || text.isEmpty) return;
-      _insertText(text.replaceAll('\r\n', '\n').replaceAll('\r', '\n'));
-    } catch (error) {
-      if (mounted && _source == _TaskSource.link) setState(() => _message = '无法读取剪贴板：$error');
-    }
   }
 
   /// 添加链接
@@ -239,7 +181,7 @@ class _AddTaskState extends State<AddTask> {
   }
 
   Widget _buildTorrentPicker(BuildContext context) {
-    final colors = DownloadColors(context);
+    final colors = AppColors(context);
     final XFile? file = _torrentFile;
     final int? size = _torrentSize;
     final String? error = _torrentError;
@@ -317,20 +259,25 @@ class _AddTaskState extends State<AddTask> {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: ColoredBox(color: colors.separator, child: const SizedBox(height: 0.5)),
                 ),
-              CupertinoButton(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                foregroundColor: colors.action,
-                onPressed: _pickFile,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        file == null ? '选择文件' : '重新选择文件',
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  color: colors.mutedSurface,
+                  borderRadius: BorderRadius.circular(10),
+                  foregroundColor: colors.label,
+                  onPressed: _pickFile,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          file == null ? '选择文件' : '重新选择文件',
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+                        ),
                       ),
-                    ),
-                    const Icon(CupertinoIcons.chevron_right, size: 16),
-                  ],
+                      const Icon(CupertinoIcons.chevron_right, size: 16),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -350,7 +297,7 @@ class _AddTaskState extends State<AddTask> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final colors = DownloadColors(context);
+      final colors = AppColors(context);
       final Widget content = Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -359,8 +306,8 @@ class _AddTaskState extends State<AddTask> {
               width: double.infinity,
               child: CupertinoSlidingSegmentedControl<_TaskSource>(
                 groupValue: _source,
-                backgroundColor: colors.segment,
-                thumbColor: colors.selectedSegment,
+                backgroundColor: colors.recessedSurface,
+                // thumbColor: colors.action,
                 children: {
                   _TaskSource.link: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 40),
@@ -368,7 +315,7 @@ class _AddTaskState extends State<AddTask> {
                       child: Text(
                         '链接',
                         style: TextStyle(
-                          color: colors.label,
+                          color: _source == _TaskSource.link ? colors.onFilledAction : colors.onMutedSurface,
                           fontSize: 14,
                           fontWeight: _source == _TaskSource.link ? FontWeight.w600 : FontWeight.w400,
                         ),
@@ -381,7 +328,7 @@ class _AddTaskState extends State<AddTask> {
                       child: Text(
                         '文件',
                         style: TextStyle(
-                          color: colors.label,
+                          color: _source == _TaskSource.file ? colors.onFilledAction : colors.onMutedSurface,
                           fontSize: 14,
                           fontWeight: _source == _TaskSource.file ? FontWeight.w600 : FontWeight.w400,
                         ),
@@ -391,7 +338,7 @@ class _AddTaskState extends State<AddTask> {
                 },
                 onValueChanged: (source) {
                   if (source == null || source == _source) return;
-                  _focus.unfocus();
+                  FocusScope.of(context).unfocus();
                   setState(() {
                     _source = source;
                     _message = null;
@@ -402,53 +349,18 @@ class _AddTaskState extends State<AddTask> {
             const SizedBox(height: 12),
             if (_source == _TaskSource.link) ...[
               Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: colors.surface, borderRadius: BorderRadius.circular(18)),
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: CupertinoTextField(
-                          // 管理输入文本和光标选区。
-                          controller: _controller,
-                          // 管理输入框焦点，用于主动收起键盘。
-                          focusNode: _focus,
-                          // 输入为空时显示批量添加提示。
-                          placeholder: '输入或粘贴下载链接，换行批量添加',
-                          style: TextStyle(color: colors.label, fontSize: 17),
-                          placeholderStyle: TextStyle(color: colors.secondary, fontSize: 17),
-                          cursorColor: colors.action,
-                          // 填满工具栏上方的剩余空间，长文本在输入框内滚动。
-                          expands: true,
-                          maxLines: null,
-                          textAlignVertical: TextAlignVertical.top,
-                          // 由外层容器绘制输入区背景。
-                          decoration: null,
-                          // 在文字四周预留四个逻辑像素。
-                          padding: const EdgeInsets.all(4),
-                          // 使用多行输入键盘。
-                          keyboardType: TextInputType.multiline,
-                          // 将键盘操作键设为换行。
-                          textInputAction: TextInputAction.done,
-                          // 关闭自动纠错，避免改写链接。
-                          autocorrect: false,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildLinkOperator(),
-                    ],
-                  ),
+                child: MultilineInput(
+                  controller: _controller,
+                  placeholder: '输入或粘贴下载链接，换行批量添加',
+                  enabled: !_busy,
+                  onChanged: _parseLinks,
                 ),
               ),
               Row(
                 children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                    child: Text(
-                      '已解析 ${_links.length} 个链接',
-                      style: CupertinoTheme.of(context).textTheme.textStyle
-                          .copyWith(fontSize: 12, color: colors.secondary, fontWeight: FontWeight.w500),
-                    ),
+                    child: Text('已解析 ${_links.length} 个链接', style: colors.editorCaption()),
                   ),
                 ],
               ),
@@ -457,8 +369,9 @@ class _AddTaskState extends State<AddTask> {
                 width: double.infinity,
                 child: CupertinoButton(
                   color: colors.action,
+                  foregroundColor: colors.onFilledAction,
                   sizeStyle: CupertinoButtonSize.large,
-                  disabledColor: colors.action,
+                  disabledColor: colors.mutedSurface,
                   onPressed: _addLinks,
                   child: _downloadButtonContent('开始下载（${_links.length}）'),
                 ),
@@ -514,76 +427,6 @@ class _AddTaskState extends State<AddTask> {
     },
   );
 
-  Widget _downloadButtonContent(String label) => Text(
-    label,
-    style: const TextStyle(color: CupertinoColors.white, fontSize: 16, fontWeight: FontWeight.w600),
-  );
-
-  /// 链接操作
-  Widget _buildLinkOperator() {
-    final colors = DownloadColors(context);
-    return Row(
-      children: [
-        // 换行
-        CupertinoButton(
-          sizeStyle: CupertinoButtonSize.small,
-          borderRadius: const BorderRadius.all(Radius.circular(8)),
-          color: colors.segment,
-          disabledColor: colors.segment,
-          foregroundColor: colors.secondary,
-          onPressed: () => _insertText('\n'),
-          child: Text("换行", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-        ),
-        // 删除行
-        SizedBox(width: 8),
-        CupertinoButton(
-          sizeStyle: CupertinoButtonSize.small,
-          borderRadius: const BorderRadius.all(Radius.circular(8)),
-          color: colors.segment,
-          disabledColor: colors.segment,
-          foregroundColor: _controller.text.isNotEmpty ? colors.secondary : colors.disabled,
-          onPressed: _controller.text.isNotEmpty ? _deleteCurrentLine : null,
-          child: Text("删除行", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-        ),
-        // 清空
-        SizedBox(width: 8),
-        CupertinoButton(
-          sizeStyle: CupertinoButtonSize.small,
-          borderRadius: const BorderRadius.all(Radius.circular(8)),
-          color: colors.segment,
-          disabledColor: colors.segment,
-          foregroundColor: _controller.text.isNotEmpty ? colors.secondary : colors.disabled,
-          onPressed: _controller.text.isNotEmpty
-              ? () => setState(() {
-                  _controller.clear();
-                  _message = null;
-                })
-              : null,
-          child: Text("清空", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-        ),
-
-        // 粘贴
-        SizedBox(width: 8),
-        CupertinoButton(
-          sizeStyle: CupertinoButtonSize.small,
-          borderRadius: const BorderRadius.all(Radius.circular(8)),
-          color: colors.segment,
-          disabledColor: colors.segment,
-          foregroundColor: colors.secondary,
-          onPressed: _paste,
-          child: Text("粘贴", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-        ),
-        Spacer(),
-        if (MediaQuery.viewInsetsOf(context).bottom > 0)
-          CupertinoButton(
-            sizeStyle: CupertinoButtonSize.small,
-            borderRadius: const BorderRadius.all(Radius.circular(8)),
-            color: colors.segment,
-            foregroundColor: colors.secondary,
-            onPressed: _focus.unfocus,
-            child: const Icon(CupertinoIcons.keyboard_chevron_compact_down, semanticLabel: '收起键盘'),
-          ),
-      ],
-    );
-  }
+  Widget _downloadButtonContent(String label) =>
+      Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600));
 }

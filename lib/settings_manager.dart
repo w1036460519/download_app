@@ -1,5 +1,8 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+import 'package:file_selector/file_selector.dart';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -11,6 +14,38 @@ import 'package:uuid/uuid.dart';
 import 'utils/nickname_util.dart';
 import 'log_manager.dart';
 import 'network_manager.dart';
+
+enum _DirectorySource {
+  iosDocuments,
+  systemDownloads,
+  androidExternalDownloads,
+  privateDownloads,
+  macosBookmark,
+  windowsToken,
+  linuxPortal,
+  directPath,
+}
+
+class _DownloadLocation {
+  const _DownloadLocation(this.source, this.path, [this.credential]);
+
+  factory _DownloadLocation.fromJson(Map<String, dynamic> json) =>
+      _DownloadLocation(
+        _DirectorySource.values.byName(json['source'] as String),
+        json['path'] as String,
+        json['credential'] as String?,
+      );
+
+  final _DirectorySource source;
+  final String path;
+  final String? credential;
+
+  Map<String, dynamic> toJson() => {
+    'source': source.name,
+    'path': path,
+    if (credential != null) 'credential': credential,
+  };
+}
 
 /// 主题模式
 ///
@@ -112,13 +147,164 @@ class SettingsManager extends ChangeNotifier {
   /// 下载路径（空字符串 = 平台默认路径）
   String _downloadPath = '';
   String get downloadPath => _downloadPath;
-  set downloadPath(String value) {
-    if (_downloadPath == value) return;
-    _downloadPath = value;
-    _prefs?.setDownloadPath(value);
-    // 用户路径变更后清除系统路径缓存，下次解析时重新获取
-    _resolvedDownloadPath = null;
+  static const MethodChannel _directoryChannel = MethodChannel('leopard/storage');
+  final Map<String, _DownloadLocation> _downloadLocations = {};
+  final Map<String, String> _pathReplacements = {};
+  String? _selectedDownloadRoot;
+
+  Map<String, String> get pathReplacements => Map.unmodifiable(_pathReplacements);
+
+  Future<void> commitDownloadLocations() async {
+    await _saveDownloadLocations(_downloadLocations, _selectedDownloadRoot);
+    _pathReplacements.clear();
+  }
+
+  Future<void> _saveDownloadLocations(
+    Map<String, _DownloadLocation> locations,
+    String? selected,
+  ) async {
+    final store = await LocalStore.instance;
+    if (!await store.setDownloadLocations({
+      'selected': selected,
+      'locations': locations.map((id, location) => MapEntry(id, location.toJson())),
+    })) {
+      throw StateError('无法保存下载目录授权');
+    }
+  }
+
+  void _recordResolvedLocation(
+    String id,
+    _DownloadLocation location,
+    String path, {
+    String? credential,
+  }) {
+    final previous = location.path;
+    if (previous.isNotEmpty && previous != path) {
+      final existing = _pathReplacements[previous];
+      if (existing != null && existing != path) {
+        throw StateError('下载目录的路径变更存在冲突');
+      }
+      _pathReplacements[previous] = path;
+    }
+    _downloadLocations[id] = _DownloadLocation(location.source, path, credential ?? location.credential);
+  }
+
+  bool get supportsFolderSelection => Platform.isMacOS || Platform.isLinux || Platform.isWindows;
+
+  Future<bool> selectDownloadFolder() async {
+    final Map<String, String>? chosen;
+    if (Platform.isMacOS || Platform.isWindows) {
+      chosen = await _directoryChannel.invokeMapMethod<String, String>('selectFolder');
+    } else {
+      final String? path = await getDirectoryPath();
+      // Portal 路径只保存相对于 doc 的部分，启动时使用当前运行时目录还原。
+      final String? runtime = Platform.environment['XDG_RUNTIME_DIR'];
+      final String? portal = runtime == null ? null : p.join(runtime, 'doc');
+      final String? locator = path == null
+          ? null
+          : portal != null && p.isWithin(portal, path)
+          ? 'portal:${p.relative(path, from: portal)}'
+          : path;
+      chosen = path == null ? null : {'path': path, 'bookmark': locator!};
+    }
+    if (chosen == null) return false;
+    final String path = p.normalize(chosen['path']!);
+    if (!p.isAbsolute(path) || !await _ensureWritable(path, create: false)) {
+      throw StateError('所选目录不可写');
+    }
+    final credential = chosen['bookmark']!;
+    final source = Platform.isMacOS
+        ? _DirectorySource.macosBookmark
+        : Platform.isWindows
+        ? _DirectorySource.windowsToken
+        : credential.startsWith('portal:')
+        ? _DirectorySource.linuxPortal
+        : _DirectorySource.directPath;
+    String id = 'custom:${const Uuid().v4()}';
+    for (final entry in _downloadLocations.entries) {
+      final location = entry.value;
+      if (location.source == source &&
+          (location.path == path || location.credential == credential)) {
+        id = entry.key;
+        break;
+      }
+    }
+    final updated = {
+      ..._downloadLocations,
+      id: _DownloadLocation(source, path, credential),
+    };
+    await _saveDownloadLocations(updated, id);
+    _downloadLocations[id] = updated[id]!;
+    _selectedDownloadRoot = id;
+    _downloadPath = path;
     notifyListeners();
+    return true;
+  }
+
+  String? _restoreLinuxDirectory(String locator) {
+    if (!locator.startsWith('portal:')) return locator;
+    final String? runtime = Platform.environment['XDG_RUNTIME_DIR'];
+    if (runtime == null || runtime.isEmpty) return null;
+    final String root = p.join(runtime, 'doc');
+    final String path = p.normalize(p.join(root, locator.substring('portal:'.length)));
+    return p.isWithin(root, path) ? path : null;
+  }
+
+  Future<void> _restoreDownloadFolders() async {
+    final data = _prefs?.getDownloadLocations() ?? {};
+    _selectedDownloadRoot = data['selected'] as String?;
+    final locations = data['locations'] as Map<String, dynamic>? ?? {};
+    for (final entry in locations.entries) {
+      final location = _DownloadLocation.fromJson(entry.value as Map<String, dynamic>);
+      _downloadLocations[entry.key] = location;
+      if (!entry.key.startsWith('custom:')) continue;
+      String? path;
+      String? credential;
+      try {
+        if (location.source == _DirectorySource.macosBookmark) {
+          final restored = await _directoryChannel.invokeMapMethod<String, String>(
+            'restoreFolder',
+            location.credential,
+          );
+          path = restored?['path'];
+          credential = restored?['bookmark'];
+        } else {
+          path = await _resolveDirectorySource(location);
+        }
+        if (path == null || !p.isAbsolute(path) || !await _ensureWritable(path, create: false)) {
+          LogManager.instance.e('下载目录授权不可用 ${entry.key}');
+          continue;
+        }
+      } catch (error) {
+        LogManager.instance.e('无法恢复下载目录授权 ${entry.key}: $error');
+        continue;
+      }
+      final resolved = p.normalize(path);
+      _recordResolvedLocation(entry.key, location, resolved, credential: credential);
+      if (_selectedDownloadRoot == entry.key) _downloadPath = resolved;
+    }
+  }
+
+  Future<String?> _resolveDirectorySource(_DownloadLocation location) async {
+    switch (location.source) {
+      case _DirectorySource.iosDocuments:
+        return (await getApplicationDocumentsDirectory()).path;
+      case _DirectorySource.systemDownloads:
+        return (await getDownloadsDirectory())?.path;
+      case _DirectorySource.androidExternalDownloads:
+        final external = await getExternalStorageDirectory();
+        return external == null ? null : p.join(external.path, 'Downloads');
+      case _DirectorySource.privateDownloads:
+        return p.join((await resolveApplicationSupport()).path, 'Downloads');
+      case _DirectorySource.macosBookmark:
+        throw StateError('macOS 目录应通过书签恢复');
+      case _DirectorySource.windowsToken:
+        return _directoryChannel.invokeMethod<String>('restoreFolder', location.credential);
+      case _DirectorySource.linuxPortal:
+        return _restoreLinuxDirectory(location.credential!);
+      case _DirectorySource.directPath:
+        return location.path;
+    }
   }
 
   /// 系统默认下载路径缓存，避免每次打开设置都重新解析
@@ -186,7 +372,7 @@ class SettingsManager extends ChangeNotifier {
     _prefs = await LocalStore.instance;
 
     _mobileNetworkEnabled = _prefs?.getMobileNetwork();
-    _downloadPath = _prefs?.getDownloadPath() ?? '';
+    await _restoreDownloadFolders();
     _themeMode = AppThemeMode.fromString(_prefs?.getThemeMode() ?? 'system');
     _notifyOnComplete = _prefs?.getNotifyOnComplete() ?? true;
     _sortMode = TaskSortMode.fromString(_prefs?.getSortMode() ?? TaskSortMode.addedTime.name);
@@ -206,14 +392,7 @@ class SettingsManager extends ChangeNotifier {
       _prefs?.setClientId(_clientId);
     }
 
-    // 预解析下载路径：用户未配置时提前解析系统默认路径并缓存
-    if (_downloadPath.isEmpty) {
-      try {
-        await resolveDownloadPath();
-      } catch (_) {
-        // 解析失败不阻断启动，后续打开设置时会重试
-      }
-    }
+    await resolveDownloadPath();
     LogManager.instance.i('下载保存路径: ${_downloadPath.isNotEmpty ? _downloadPath : _resolvedDownloadPath ?? "未解析"}');
   }
 
@@ -226,56 +405,68 @@ class SettingsManager extends ChangeNotifier {
   }
 
   /// 尝试确保目录可写，失败返回 false。
-  Future<bool> _ensureWritable(String path) async {
+  Future<bool> _ensureWritable(String path, {bool create = true}) async {
     try {
       final dir = Directory(path);
-      if (!dir.existsSync()) await dir.create(recursive: true);
+      if (!await dir.exists()) {
+        if (!create) return false;
+        await dir.create(recursive: true);
+      }
       // 尝试写入临时文件验证可写性
-      final testFile = File(p.join(path, '.write_test'));
-      await testFile.writeAsString('');
-      await testFile.delete();
+      final Directory probe = await dir.createTemp('.write-test-');
+      try {
+        await File(p.join(probe.path, 'probe')).writeAsString('');
+      } finally {
+        await probe.delete(recursive: true);
+      }
       return true;
     } catch (_) {
       return false;
     }
   }
 
-  /// 解析最终可写下载目录。
-  ///
-  /// 按以下顺序尝试候选目录，第一个通过可写性验证的目录即被返回：
-  /// 1. 系统下载目录（[getDownloadsDirectory]）
-  /// 2. 应用外部私有目录（[getExternalStorageDirectory]，仅 Android）
-  /// 3. 应用 Documents 目录（[getApplicationDocumentsDirectory]）
-  /// 4. 应用 Support 目录（[getApplicationSupportDirectory]）
-  ///
-  /// 每个候选目录获取后都会创建目录并写入临时文件验证可写性。
-  /// 若全部候选均失败则抛出异常。
+  Future<Directory> resolveApplicationSupport() async {
+    try {
+      final Directory support = await getApplicationSupportDirectory();
+      if (!Platform.isWindows || await _ensureWritable(support.path)) return support;
+    } catch (_) {
+      if (!Platform.isWindows) rethrow;
+    }
+    final String? path = await _directoryChannel.invokeMethod<String>('localFolder');
+    if (path == null || path.isEmpty || !await _ensureWritable(path)) {
+      throw StateError('无法获取可写的应用数据目录');
+    }
+    return Directory(path);
+  }
+
+  /// 按发行平台解析可写的默认目录，失败时使用应用私有下载目录。
   Future<String> resolveDownloadPath() async {
-    // 优先返回缓存，避免重复解析
-    if (_resolvedDownloadPath != null) return _resolvedDownloadPath!;
-
-    final candidates = <Future<String?> Function()>[
-      () async => (await getDownloadsDirectory())?.path,
-      // getExternalStorageDirectory 仅支持 Android，iOS 跳过
-      if (!Platform.isIOS) () async => (await getExternalStorageDirectory())?.path,
-      () async => (await getApplicationDocumentsDirectory()).path,
-      () async => (await getApplicationSupportDirectory()).path,
+    if (_resolvedDownloadPath case final String path) return path;
+    final candidates = [
+      if (Platform.isIOS) _DirectorySource.iosDocuments,
+      if (Platform.isMacOS || Platform.isLinux) _DirectorySource.systemDownloads,
+      if (Platform.isAndroid) _DirectorySource.androidExternalDownloads,
+      _DirectorySource.privateDownloads,
     ];
-
-    for (final candidate in candidates) {
+    for (final source in candidates) {
+      final location = _downloadLocations[source.name] ?? _DownloadLocation(source, '');
+      String? path;
       try {
-        final path = await candidate();
-        if (path != null && path.isNotEmpty && await _ensureWritable(path)) {
-          _resolvedDownloadPath = path;
-          notifyListeners(); // 通知 UI 刷新
-          return path;
-        }
-      } catch (e) {
-        debugPrint('[DEBUG] 下载目录候选失败：$e');
+        path = await _resolveDirectorySource(location);
+        if (path == null || !p.isAbsolute(path) || !await _ensureWritable(path)) continue;
+      } catch (error) {
+        debugPrint('下载目录不可用 ${source.name}: $error');
+        continue;
+      }
+      final resolved = p.normalize(path);
+      _recordResolvedLocation(source.name, location, resolved);
+      if (_resolvedDownloadPath == null &&
+          (!Platform.isAndroid || source != _DirectorySource.privateDownloads)) {
+        _resolvedDownloadPath = resolved;
       }
     }
-
-    throw StateError('无法获取可写下载目录');
+    if (_resolvedDownloadPath case final String path) return path;
+    throw StateError(Platform.isAndroid ? '应用专属外部下载目录不可用' : '无法获取可写下载目录');
   }
 
   /// 检查下载路径并返回最终可用路径。

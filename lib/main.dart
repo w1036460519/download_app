@@ -1,14 +1,14 @@
 import 'dart:ui' show AppExitResponse;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter_localizations/flutter_localizations.dart' as localizations;
 
 import 'engine/download_task_handler.dart';
 import 'engine/engine_config.dart';
-import 'log_manager.dart';
 import 'home_page.dart';
+import 'log_manager.dart';
 import 'network_manager.dart';
 import 'settings_manager.dart';
+import 'utils/app_colors.dart';
 import 'utils/responsive_layout.dart';
 
 void main() async {
@@ -57,7 +57,8 @@ class _MyAppState extends State<MyApp> {
 
   Future<void> _bootstrap() async {
     // 初始化日志管理器
-    await LogManager.instance.initialize();
+    final support = await SettingsManager.instance.resolveApplicationSupport();
+    await LogManager.instance.initialize(supportDirectory: support);
 
     // 初始化设置管理器
     await SettingsManager.instance.initialize();
@@ -71,6 +72,7 @@ class _MyAppState extends State<MyApp> {
 
     // 首次下发配置到 wrapper
     if (EngineConfig.instance.apply() != 0) throw StateError('下载器初始化失败');
+    await SettingsManager.instance.commitDownloadLocations();
     await DownloadTaskHandler.instance.loadTasks();
     if (!mounted || _exiting) return;
 
@@ -97,12 +99,9 @@ class _MyAppState extends State<MyApp> {
           child: CupertinoApp(
             title: '下载管理',
             debugShowCheckedModeBanner: false,
-            localizationsDelegates: const [
-              localizations.GlobalCupertinoLocalizations.delegate,
-              GlobalCupertinoLocalizations.delegate,
-            ],
+            localizationsDelegates: const [GlobalCupertinoLocalizations.delegate],
             supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
-            theme: CupertinoThemeData(brightness: brightness),
+            theme: CupertinoThemeData(brightness: brightness, primaryColor: AppColors.primary),
             home: FutureBuilder<void>(
               future: _ready,
               builder: (context, snapshot) {

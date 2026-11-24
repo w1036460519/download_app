@@ -2,6 +2,56 @@ import Cocoa
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
+  private var authorizedFolders: [URL: URL] = [:]
+
+  private func restoreFolder(_ bookmark: Data) throws -> [String: String] {
+    var stale = false
+    let url = try URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
+                      relativeTo: nil, bookmarkDataIsStale: &stale)
+    if authorizedFolders[url] == nil {
+      guard url.startAccessingSecurityScopedResource() else {
+        throw CocoaError(.fileReadNoPermission)
+      }
+      authorizedFolders[url] = url
+    }
+    let currentBookmark = stale
+      ? try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+      : bookmark
+    return ["path": url.path, "bookmark": currentBookmark.base64EncodedString()]
+  }
+
+  private func registerStorageChannel(_ controller: FlutterViewController) {
+    let channel = FlutterMethodChannel(name: "leopard/storage", binaryMessenger: controller.engine.binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, reply in
+      guard let self = self else { return reply(FlutterMethodNotImplemented) }
+      do {
+        switch call.method {
+        case "restoreFolder":
+          guard let value = call.arguments as? String, let data = Data(base64Encoded: value) else {
+            throw CocoaError(.fileReadCorruptFile)
+          }
+          reply(try self.restoreFolder(data))
+        case "selectFolder":
+          let panel = NSOpenPanel()
+          panel.canChooseDirectories = true
+          panel.canChooseFiles = false
+          guard panel.runModal() == .OK, let url = panel.url else { return reply(nil) }
+          let data = try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil,
+                                          relativeTo: nil)
+          reply(try self.restoreFolder(data))
+        default:
+          reply(FlutterMethodNotImplemented)
+        }
+      } catch {
+        reply(FlutterError(code: "folder_access", message: error.localizedDescription, details: nil))
+      }
+    }
+  }
+
+  deinit {
+    for url in authorizedFolders.values { url.stopAccessingSecurityScopedResource() }
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -14,6 +64,7 @@ class MainFlutterWindow: NSWindow {
     self.styleMask.insert(.fullSizeContentView);
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    registerStorageChannel(flutterViewController)
 
     super.awakeFromNib()
   }

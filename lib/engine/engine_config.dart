@@ -2,15 +2,25 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
 
 import '../local_store.dart';
 
 import '../log_manager.dart';
 import '../settings_manager.dart';
 import '../task_status.dart';
-import 'default_trackers.dart';
 import 'download_wrapper_binding.dart';
+
+enum BtProxyType {
+  none('关闭'),
+  socks5('SOCKS5 代理'),
+  http('HTTP 代理');
+
+  const BtProxyType(this.label);
+  final String label;
+
+  bool get supportsCredentials => this == socks5 || this == http;
+}
 
 /// 引擎配置管理器
 ///
@@ -72,10 +82,12 @@ class EngineConfig extends ChangeNotifier {
   }
 
   /// 全局下载限速（KB/s）；0 = 不限速
+  // libtorrent 的下载速率参数使用有符号 32 位整数，单位为 B/s。
+  static const int maxDownloadRateKbps = 0x7fffffff ~/ 1024;
   int _downloadRateLimitKbps = 0;
   int get downloadRateLimitKbps => _downloadRateLimitKbps;
   set downloadRateLimitKbps(int value) {
-    final clamped = value < 0 ? 0 : value;
+    final clamped = value.clamp(0, maxDownloadRateKbps);
     if (_downloadRateLimitKbps == clamped) return;
     _downloadRateLimitKbps = clamped;
     _prefs?.setDownloadRateLimit(clamped);
@@ -93,17 +105,8 @@ class EngineConfig extends ChangeNotifier {
     _scheduleApply();
   }
 
-  /// BT 做种分享率上限（上传量 / 下载量）
-  ///
-  /// 0 = 库内默认 3.0，负值 = 永久做种。当前 UI 固定显示 3 倍只读。
-  double _seedRatioLimit = 0;
-  double get seedRatioLimit => _seedRatioLimit;
-  set seedRatioLimit(double value) {
-    if (_seedRatioLimit == value) return;
-    _seedRatioLimit = value;
-    _prefs?.setSeedRatioLimit(value);
-    _scheduleApply();
-  }
+  /// BT 做种分享倍率固定为 3 倍。
+  double get seedRatioLimit => 3;
 
   /// 是否启用做种（分享）
   bool _seedingEnabled = true;
@@ -112,6 +115,21 @@ class EngineConfig extends ChangeNotifier {
     if (_seedingEnabled == value) return;
     _seedingEnabled = value;
     _prefs?.setSeedingEnabled(value);
+    _scheduleApply();
+  }
+
+  BtProxyType _btProxyType = BtProxyType.none;
+  BtProxyType get btProxyType => _btProxyType;
+
+  void saveBtProxy(BtProxyType type, String host, int port, String username, String password) {
+    _btProxyType = type;
+    _prefs?.setBtProxyType(type.name);
+    proxyEnabled = type == BtProxyType.http;
+    proxyHost = host;
+    proxyPort = port;
+    proxyAuthEnabled = type.supportsCredentials && (username.isNotEmpty || password.isNotEmpty);
+    proxyUsername = username;
+    proxyPassword = password;
     _scheduleApply();
   }
 
@@ -175,6 +193,18 @@ class EngineConfig extends ChangeNotifier {
     _scheduleApply();
   }
 
+  List<String> _trackers = const [];
+  List<String> get trackers => _trackers;
+
+  Future<void> saveTrackers(List<String> trackers) async {
+    final List<String> updated = List<String>.unmodifiable(trackers);
+    if (listEquals(_trackers, updated)) return;
+    final LocalStore store = await LocalStore.instance;
+    if (!await store.setTrackers(updated)) throw StateError('无法保存 Tracker 设置');
+    _trackers = updated;
+    _scheduleApply();
+  }
+
   // ========== 计算属性 ==========
 
   /// 代理地址：`host:port`，未启用或配置不完整时返回 null。
@@ -189,11 +219,11 @@ class EngineConfig extends ChangeNotifier {
 
   /// 代理认证用户名：未启用认证时返回 null。
   String? get effectiveProxyUsername =>
-      (_proxyEnabled && _proxyAuthEnabled && _proxyUsername.isNotEmpty) ? _proxyUsername : null;
+      (_btProxyType.supportsCredentials && _proxyAuthEnabled && _proxyUsername.isNotEmpty) ? _proxyUsername : null;
 
   /// 代理认证密码：未启用认证时返回 null。
   String? get effectiveProxyPassword =>
-      (_proxyEnabled && _proxyAuthEnabled && _proxyPassword.isNotEmpty) ? _proxyPassword : null;
+      (_btProxyType.supportsCredentials && _proxyAuthEnabled && _proxyPassword.isNotEmpty) ? _proxyPassword : null;
 
   // ========== 初始化 ==========
 
@@ -202,21 +232,23 @@ class EngineConfig extends ChangeNotifier {
     _prefs = await LocalStore.instance;
 
     // 获取引擎工作目录
-    final appSupportDir = await getApplicationSupportDirectory();
-    _workDir = appSupportDir.path;
-    final dir = Directory(_workDir!);
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
+    final Directory appSupportDir = await SettingsManager.instance.resolveApplicationSupport();
+    final Directory dir = await Directory(p.join(appSupportDir.path, 'data')).create(recursive: true);
+    _workDir = dir.path;
 
     // 从 SharedPreferences 加载配置
+    _trackers = List<String>.unmodifiable(_prefs?.getTrackers() ?? const <String>[]);
     _maxConcurrentDownloads = _prefs?.getMaxConcurrent() ?? 5;
     _speedLimitEnabled = _prefs?.getSpeedLimitEnabled() ?? false;
-    _downloadRateLimitKbps = _prefs?.getDownloadRateLimit() ?? 0;
+    _downloadRateLimitKbps = (_prefs?.getDownloadRateLimit() ?? 0).clamp(0, maxDownloadRateKbps);
     _uploadRateLimitKbps = _prefs?.getUploadRateLimit() ?? 0;
-    _seedRatioLimit = _prefs?.getSeedRatioLimit() ?? 0;
     _seedingEnabled = _prefs?.getSeedingEnabled() ?? true;
     _proxyEnabled = _prefs?.getProxyEnabled() ?? false;
+    final String? storedProxyType = _prefs?.getBtProxyType();
+    _btProxyType = BtProxyType.values.firstWhere(
+      (type) => type.name == storedProxyType,
+      orElse: () => _proxyEnabled ? BtProxyType.http : BtProxyType.none,
+    );
     _proxyHost = _prefs?.getProxyHost() ?? '';
     _proxyPort = _prefs?.getProxyPort() ?? 0;
     _proxyAuthEnabled = _prefs?.getProxyAuthEnabled() ?? false;
@@ -253,16 +285,20 @@ class EngineConfig extends ChangeNotifier {
       defaultParts: _defaultParts,
       maxRetries: _maxRetries,
       maxConcurrentDownloads: _maxConcurrentDownloads,
-      logLevel: DwLogLevel.info,
+      logLevel: const bool.fromEnvironment('DOWNLOAD_PROGRESS_TRACE') ? DwLogLevel.debug : DwLogLevel.info,
       proxy: proxyUrl,
       proxyUsername: effectiveProxyUsername,
       proxyPassword: effectiveProxyPassword,
-      trackers: kDefaultTrackers,
+      btProxyType: _btProxyType.name,
+      btProxyHost: _proxyHost,
+      btProxyPort: _proxyPort,
+      trackers: _trackers,
       downloadRateLimit: downloadRateLimit,
       uploadRateLimit: uploadRateLimit,
-      seedRatioLimit: _seedRatioLimit,
+      seedRatioLimit: seedRatioLimit,
       workDir: _workDir,
       savePath: SettingsManager.instance.effectiveDownloadPath,
+      pathReplacements: SettingsManager.instance.pathReplacements,
     );
     if (result != 0) {
       LogManager.instance.e('引擎配置下发失败: code=$result');

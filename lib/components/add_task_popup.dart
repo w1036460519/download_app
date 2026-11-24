@@ -2,7 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'add_task.dart';
 import 'add_task_header.dart';
-import 'download_colors.dart';
+import '../utils/app_colors.dart';
 
 /// 根据键盘遮挡高度调整移动端底部弹框。
 class AddTaskPopup extends StatelessWidget {
@@ -27,7 +27,7 @@ class AddTaskPopup extends StatelessWidget {
               height: height,
               child: CupertinoPopupSurface(
                 child: ColoredBox(
-                  color: DownloadColors(context).panel,
+                  color: AppColors(context).elevatedSurface,
                   child: const Column(
                     children: [
                       AddTaskHeader(),
