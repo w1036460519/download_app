@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../engine/models/task_file.dart';
 import '../utils/format_util.dart';
@@ -53,15 +54,12 @@ class FileOperations extends StatelessWidget {
   Widget build(BuildContext context) {
     final AppColors colors = AppColors(context);
     const double sectionGap = 8;
-    final Map<FileCategory, int> counts = {for (final item in FileCategory.values) item: 0};
     final Map<FileCategory, int> sizes = {for (final item in FileCategory.values) item: 0};
     for (final TaskFile file in files) {
       final FileCategory item = FileCategory.of(file);
-      counts[item] = counts[item]! + 1;
       sizes[item] = sizes[item]! + file.totalSize;
     }
     final segments = FileCategory.values.where((item) => sizes[item]! > 0).toList();
-    const filters = <FileCategory?>[null, ...FileCategory.values];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -118,32 +116,69 @@ class FileOperations extends StatelessWidget {
           onSecondary: onSecondary,
         ),
         const SizedBox(height: sectionGap),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final FileCategory? filter in filters)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: CupertinoButton.filled(
-                    borderRadius: const BorderRadius.all(Radius.circular(8)),
-                    sizeStyle: CupertinoButtonSize.small,
-                    color: category == filter ? colors.action : colors.mutedSurface,
-                    onPressed: () => onCategoryChanged(filter),
-                    child: Text(
-                      '${filter?.label ?? '全部'} ${filter == null ? files.length : counts[filter]}',
-                      style: TextStyle(
-                        color: category == filter ? colors.onFilledAction : colors.onMutedSurface,
-                        fontSize: 14,
-                        fontWeight: category == filter ? FontWeight.w600 : FontWeight.w500,
-                      ),
-                    ),
+        FileCategoryFilters(files: files, category: category, onCategoryChanged: onCategoryChanged),
+      ],
+    );
+  }
+}
+
+class FileCategoryFilters extends StatelessWidget {
+  const FileCategoryFilters({
+    super.key,
+    required this.files,
+    required this.category,
+    required this.onCategoryChanged,
+    this.glass = false,
+  });
+
+  final List<TaskFile> files;
+  final FileCategory? category;
+  final ValueChanged<FileCategory?> onCategoryChanged;
+  final bool glass;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors(context);
+    final counts = {for (final item in FileCategory.values) item: 0};
+    for (final file in files) {
+      final item = FileCategory.of(file);
+      counts[item] = counts[item]! + 1;
+    }
+    const filters = <FileCategory?>[null, ...FileCategory.values];
+    String label(FileCategory? filter) => '${filter?.label ?? '全部'} ${filter == null ? files.length : counts[filter]}';
+    if (glass) {
+      return GlassSegmentedControl.scrollable(
+        height: 36,
+        labelPadding: const EdgeInsets.symmetric(horizontal: 12),
+        segments: [for (final filter in filters) GlassSegment(label: label(filter))],
+        selectedIndex: filters.indexOf(category),
+        onSegmentSelected: (index) => onCategoryChanged(filters[index]),
+      );
+    }
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final FileCategory? filter in filters)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: CupertinoButton.filled(
+                borderRadius: const BorderRadius.all(Radius.circular(8)),
+                sizeStyle: CupertinoButtonSize.small,
+                color: category == filter ? colors.action : colors.mutedSurface,
+                onPressed: () => onCategoryChanged(filter),
+                child: Text(
+                  '${filter?.label ?? '全部'} ${filter == null ? files.length : counts[filter]}',
+                  style: TextStyle(
+                    color: category == filter ? colors.onFilledAction : colors.onMutedSurface,
+                    fontSize: 14,
+                    fontWeight: category == filter ? FontWeight.w600 : FontWeight.w500,
                   ),
                 ),
-            ],
-          ),
-        ),
-      ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

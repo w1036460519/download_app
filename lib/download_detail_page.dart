@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData, HapticFeedback;
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'components/chart/download_speed_chart.dart';
 import 'components/delete_tasks_dialog.dart';
@@ -144,22 +145,28 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     final colors = AppColors(context);
     final enabledColor = destructive ? colors.destructive : colors.action;
     final color = action == null ? colors.disabled : enabledColor;
-    return CupertinoButton(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      minimumSize: const Size(44, 44),
-      onPressed: action == null
-          ? null
-          : () {
-              HapticFeedback.mediumImpact();
-              action();
-            },
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 20, color: color),
-          const SizedBox(width: 6),
-          Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: color)),
-        ],
+    return GlassButton.custom(
+      height: 44,
+      shape: const LiquidRoundedRectangle(borderRadius: 22),
+      label: title,
+      enabled: action != null,
+      onTap: () {
+        HapticFeedback.mediumImpact();
+        action?.call();
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 20, color: color),
+            const SizedBox(width: 6),
+            Text(
+              title,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: color),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -200,11 +207,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                   ),
                   child: Text(
                     '已复制',
-                    style: TextStyle(
-                      fontSize: 15,
-                      color: AppColors(context).label,
-                      decoration: TextDecoration.none,
-                    ),
+                    style: TextStyle(fontSize: 15, color: AppColors(context).label, decoration: TextDecoration.none),
                   ),
                 ),
               ),
@@ -319,16 +322,26 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     final String progressPercent = progress.isFinite && progress >= 0
         ? '${(progress.clamp(0.0, 1.0) * 100).toStringAsFixed(1)}%'
         : '--';
-    return CupertinoPageScaffold(
-      backgroundColor: AppColors(context).panel,
-      navigationBar: const CupertinoNavigationBar(middle: Text('任务详情')),
-      child: SafeArea(
+    final safeArea = MediaQuery.paddingOf(context);
+    final appBar = GlassAppBar(
+      title: const Text('任务详情'),
+      leading: GlassIconButton(
+        icon: const Icon(CupertinoIcons.back),
+        semanticLabel: '返回',
+        onPressed: () => Navigator.maybePop(context),
+      ),
+    );
+    return GlassScaffold(
+      backgroundColor: colors.panel,
+      appBar: appBar,
+      body: SafeArea(
+        top: false,
         child: ListenableBuilder(
           listenable: task,
           builder: (context, _) => CustomScrollView(
             slivers: [
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                padding: EdgeInsets.fromLTRB(20, safeArea.top + appBar.preferredSize.height + 20, 20, 12),
                 sliver: SliverList.list(
                   children: [
                     Row(
@@ -358,9 +371,11 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                       const SizedBox(height: 24),
                       Semantics(
                         label: '下载进度 $progressPercent',
-                        child: CupertinoLinearActivityIndicator(
+                        child: GlassProgressIndicator.linear(
                           color: themeColor,
-                          progress: progress.isFinite ? progress.clamp(0.0, 1.0) : 0,
+                          backgroundColor: colors.mutedSurface,
+                          minWidth: 0,
+                          value: progress.isFinite ? progress.clamp(0.0, 1.0) : 0,
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -372,74 +387,45 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                       ),
                     ],
                     const SizedBox(height: 24),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: AppColors(context).surface,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceEvenly,
-                        children: [
-                          _control(
-                            CupertinoIcons.play,
-                            '播放',
-                            _busy || firstMp4 == null
-                                ? null
-                                : () {
-                                    if (_selectedTab != 1) setState(() => _selectedTab = 1);
-                                    unawaited(_playFile(firstMp4));
-                                  },
-                          ),
-                          if (task.key != null &&
-                              task.key?.keyType != kKeyTypeLocal &&
-                              (status == TaskStatus.downloading || paused))
-                            _control(
-                              paused ? CupertinoIcons.play_circle : CupertinoIcons.pause_circle,
-                              paused ? '继续' : '暂停',
-                              _busy ? null : _toggleDownload,
-                            ),
-                          _control(CupertinoIcons.trash, '删除', _busy ? null : _deleteTask, destructive: true),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
-                        for (final (index, title) in ['详情', '文件'].indexed)
-                          Semantics(
-                            selected: _selectedTab == index,
-                            child: CupertinoButton(
-                              minimumSize: const Size(64, 44),
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
-                              onPressed: () {
-                                if (_selectedTab == index) return;
-                                HapticFeedback.selectionClick();
-                                setState(() => _selectedTab = index);
-                              },
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    title,
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: _selectedTab == index ? FontWeight.w600 : FontWeight.w500,
-                                      color: _selectedTab == index ? themeColor : AppColors(context).secondary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Container(
-                                    height: 2,
-                                    width: 32,
-                                    color: _selectedTab == index ? themeColor : CupertinoColors.transparent,
-                                  ),
-                                ],
-                              ),
-                            ),
+                        _control(
+                          CupertinoIcons.play,
+                          '播放',
+                          _busy || firstMp4 == null
+                              ? null
+                              : () {
+                                  if (_selectedTab != 1) setState(() => _selectedTab = 1);
+                                  unawaited(_playFile(firstMp4));
+                                },
+                        ),
+                        if (task.key != null &&
+                            task.key?.keyType != kKeyTypeLocal &&
+                            (status == TaskStatus.downloading || paused))
+                          _control(
+                            paused ? CupertinoIcons.play_circle : CupertinoIcons.pause_circle,
+                            paused ? '继续' : '暂停',
+                            _busy ? null : _toggleDownload,
                           ),
+                        _control(CupertinoIcons.trash, '删除', _busy ? null : _deleteTask, destructive: true),
                       ],
                     ),
-                    Container(height: 0.5, color: AppColors(context).separator),
+                    const SizedBox(height: 16),
+                    GlassSegmentedControl(
+                      height: 40,
+                      segments: const [
+                        GlassSegment(label: '详情'),
+                        GlassSegment(label: '文件'),
+                      ],
+                      selectedIndex: _selectedTab,
+                      onSegmentSelected: (index) {
+                        if (_selectedTab == index) return;
+                        HapticFeedback.selectionClick();
+                        setState(() => _selectedTab = index);
+                      },
+                    ),
                     const SizedBox(height: 12),
                     if (_selectedTab == 0) ...[
                       _row(context, '名称', name, copyable: true),
@@ -474,7 +460,11 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                                 spacing: 16,
                                 runSpacing: 6,
                                 children: [
-                                  _legend(colors.downloadData, '下载', status == TaskStatus.downloading ? downloadRate : null),
+                                  _legend(
+                                    colors.downloadData,
+                                    '下载',
+                                    status == TaskStatus.downloading ? downloadRate : null,
+                                  ),
                                   _legend(
                                     colors.uploadData,
                                     '上传',

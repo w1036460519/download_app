@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../utils/app_colors.dart';
 
@@ -11,6 +12,9 @@ class ListSearchBar extends StatelessWidget {
     this.secondaryLabel,
     this.onSelectAll,
     this.onSecondary,
+    this.glass = false,
+    this.glassHeight = 44,
+    this.allSelected = false,
   });
 
   final String placeholder;
@@ -18,46 +22,76 @@ class ListSearchBar extends StatelessWidget {
   final String? secondaryLabel;
   final VoidCallback? onSelectAll;
   final VoidCallback? onSecondary;
+  final bool glass;
+  final bool allSelected;
+
+  final double glassHeight;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors(context);
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: CupertinoSearchTextField(
-              placeholder: placeholder,
-              backgroundColor: colors.surface,
-              style: TextStyle(color: colors.label, fontSize: 16, fontWeight: FontWeight.w500),
-              placeholderStyle: TextStyle(
-                color: colors.secondary,
-                fontSize: 16,
-                fontWeight: FontWeight.w500,
-              ),
-              onChanged: onQueryChanged,
-            ),
-          ),
-          if (secondaryLabel != null) ...[
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: glass
+              ? GlassSearchBar(
+                  placeholder: placeholder,
+                  onChanged: onQueryChanged,
+                  height: glassHeight,
+                  surfaceStyle: GlassSurfaceStyle.glass,
+                  textStyle: TextStyle(color: colors.label, fontSize: 16, fontWeight: FontWeight.w500),
+                  placeholderStyle: TextStyle(color: colors.secondary, fontSize: 16),
+                )
+              : CupertinoSearchTextField(
+                  placeholder: placeholder,
+                  backgroundColor: colors.surface,
+                  style: TextStyle(color: colors.label, fontSize: 16, fontWeight: FontWeight.w500),
+                  placeholderStyle: TextStyle(color: colors.secondary, fontSize: 16, fontWeight: FontWeight.w500),
+                  onChanged: onQueryChanged,
+                ),
+        ),
+        if (secondaryLabel case final String label) ...[
+          const SizedBox(width: 6),
+          if (glass)
+          _action(context, allSelected ? '取消全选' : '全选', colors, allSelected ? onSecondary : onSelectAll)
+          else ...[
+            _action(context, '全选', colors, onSelectAll),
             const SizedBox(width: 6),
-            _action('全选', colors, onSelectAll),
-            const SizedBox(width: 6),
-            _action(secondaryLabel!, colors, onSecondary),
+            _action(context, label, colors, onSecondary),
           ],
         ],
-      ),
+      ],
     );
+    return glass ? SizedBox(height: glassHeight, child: row) : IntrinsicHeight(child: row);
   }
 
-  Widget _action(String label, AppColors colors, VoidCallback? callback) => CupertinoButton.filled(
-    borderRadius: const BorderRadius.all(Radius.circular(8)),
-    color: colors.mutedSurface,
-    disabledColor: colors.mutedSurface,
-    padding: const EdgeInsets.symmetric(horizontal: 8),
-    minimumSize: const Size(44, 0),
-    foregroundColor: callback == null ? colors.disabled : colors.onMutedSurface,
-    onPressed: callback,
-    child: Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
-  );
+  Widget _action(BuildContext context, String label, AppColors colors, VoidCallback? callback) {
+    const style = TextStyle(fontSize: 13, fontWeight: FontWeight.w500);
+    if (glass) {
+      return GlassButton.custom(
+        height: glassHeight,
+        shape: LiquidRoundedRectangle(borderRadius: glassHeight / 2),
+        enabled: callback != null,
+        onTap: () => callback?.call(),
+        label: label,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Center(
+            child: Text(label, style: CupertinoTheme.of(context).textTheme.textStyle),
+          ),
+        ),
+      );
+    }
+    return CupertinoButton.filled(
+      borderRadius: const BorderRadius.all(Radius.circular(8)),
+      color: colors.mutedSurface,
+      disabledColor: colors.mutedSurface,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      minimumSize: const Size(44, 0),
+      foregroundColor: callback == null ? colors.disabled : colors.onMutedSurface,
+      onPressed: callback,
+      child: Text(label, style: style),
+    );
+  }
 }

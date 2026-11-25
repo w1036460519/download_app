@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:path/path.dart' as p;
 
@@ -11,6 +12,7 @@ import 'components/file_list.dart';
 import 'components/file_list_row.dart';
 import 'components/file_operations.dart';
 import 'components/local_video_player.dart';
+import 'components/list_search_bar.dart';
 import 'components/selection_mode_button.dart';
 import 'download_task.dart';
 import 'engine/download_wrapper_binding.dart';
@@ -21,12 +23,20 @@ import 'utils/format_util.dart';
 
 /// 浏览当前下载目录，通过 Wrapper 读取每一层的直接子项。
 class FilePage extends StatefulWidget {
-  const FilePage({super.key, this.directory, this.title = '文件', this.ancestors = const [], this.onSelectModeChanged});
+  const FilePage({
+    super.key,
+    this.directory,
+    this.title = '文件',
+    this.ancestors = const [],
+    this.onSelectModeChanged,
+    this.bottomBar,
+  });
 
   final String? directory;
   final String title;
   final List<String> ancestors;
   final ValueChanged<bool>? onSelectModeChanged;
+  final GlassTabBar? bottomBar;
 
   @override
   State<FilePage> createState() => _FilePageState();
@@ -273,49 +283,108 @@ class _FilePageState extends State<FilePage> {
   }
 
   @override
-  Widget build(BuildContext context) => CupertinoPageScaffold(
-    backgroundColor: AppColors(context).panel,
-    navigationBar: CupertinoNavigationBar(
-      middle: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: SelectionModeButton(
-        selecting: _selecting,
-        onPressed: _deleting || (!_selecting && (_files.isEmpty || _error != null))
+  Widget build(BuildContext context) {
+    final safeArea = MediaQuery.paddingOf(context);
+    final hasFooter = widget.directory != null || _selecting;
+    final visible = _files
+        .where(
+          (file) =>
+              (_category == null || FileCategory.of(file) == _category) && file.name.toLowerCase().contains(_query),
+        )
+        .toList();
+    final filterHeight = 40.0 + MediaQuery.textScalerOf(context).scale(14);
+    final appBar = GlassAppBar(
+      leading: widget.directory == null ? null : const CupertinoNavigationBarBackButton(),
+      centerTitle: false,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      title: ListSearchBar(
+        glass: true,
+        placeholder: '搜索文件名',
+        onQueryChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+        secondaryLabel: _selecting ? '全不选' : null,
+        allSelected: visible.isNotEmpty && visible.every((file) => _selectedPaths.contains(file.fullPath)),
+        onSelectAll: visible.isEmpty
             ? null
-            : () => setState(() {
-                _setSelecting(!_selecting);
-                _selectedPaths.clear();
-              }),
+            : () {
+                HapticFeedback.selectionClick();
+                setState(() => _selectedPaths.addAll(visible.map((file) => file.fullPath)));
+              },
+        onSecondary: _selectedPaths.isEmpty
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                setState(_selectedPaths.clear);
+              },
       ),
-    ),
-    child: SafeArea(
-      // 主导航栏隐藏时，操作区保留底部安全距离。
-      bottom: widget.directory != null || _selecting,
-      child: Padding(
-        padding: EdgeInsets.only(top: 12, bottom: _selecting ? 0 : 4),
-        child: Column(
-          children: [
-            Expanded(
-              child: _error != null || _files.isEmpty
-                  ? FileList(
-                      itemCount: 0,
-                      itemBuilder: (_, _) => const SizedBox.shrink(),
-                      emptyMessage: _error ?? '暂无文件',
-                      onRefresh: _refreshFiles,
-                    )
-                  : _buildFileList(),
-            ),
-            if (widget.directory != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: BrowsePath([...widget.ancestors, widget.title]),
+      bottom: PreferredSize(
+        preferredSize: Size.fromHeight(filterHeight),
+        child: SizedBox(
+          height: filterHeight,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FileCategoryFilters(
+                glass: true,
+                files: _files,
+                category: _category,
+                onCategoryChanged: (value) => setState(() => _category = value),
               ),
-            if (_selecting)
-              Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: _buildSelectionBar(context)),
-          ],
+            ),
+          ),
         ),
       ),
-    ),
-  );
+      actions: [
+        SelectionModeButton(
+          selecting: _selecting,
+          onPressed: _deleting || (!_selecting && (_files.isEmpty || _error != null))
+              ? null
+              : () => setState(() {
+                  _setSelecting(!_selecting);
+                  _selectedPaths.clear();
+                }),
+        ),
+      ],
+    );
+    final topInset = safeArea.top + appBar.preferredSize.height + 12;
+    final bottomInset = hasFooter ? 4.0 : safeArea.bottom + (widget.bottomBar?.preferredSize.height ?? 0) + 8;
+    return GlassScaffold(
+      backgroundColor: AppColors(context).panel,
+      appBar: appBar,
+      bottomBar: widget.bottomBar,
+      resizeToAvoidBottomInset: true,
+      body: Column(
+        children: [
+          Expanded(
+            child: _error != null || _files.isEmpty
+                ? FileList(
+                    itemCount: 0,
+                    itemBuilder: (_, _) => const SizedBox.shrink(),
+                    emptyMessage: _error ?? '暂无文件',
+                    onRefresh: _refreshFiles,
+                    topInset: topInset,
+                    bottomInset: bottomInset,
+                  )
+                : _buildFileList(visible, topInset: topInset, bottomInset: bottomInset),
+          ),
+          if (hasFooter)
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.directory != null) BrowsePath([...widget.ancestors, widget.title]),
+                    if (_selecting) _buildSelectionBar(context),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Future<void> _refreshFiles() async {
     if (!mounted || _deleting) return;
@@ -342,90 +411,56 @@ class _FilePageState extends State<FilePage> {
     );
   }
 
-  Widget _buildFileList() {
-    final List<TaskFile> visible = _files
-        .where(
-          (file) =>
-              (_category == null || FileCategory.of(file) == _category) && file.name.toLowerCase().contains(_query),
-        )
-        .toList();
+  Widget _buildFileList(List<TaskFile> visible, {required double topInset, required double bottomInset}) {
     return IgnorePointer(
       ignoring: _deleting,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: FileOperations(
-              files: _files,
-              category: _category,
-              onQueryChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
-              onCategoryChanged: (value) => setState(() => _category = value),
-              secondaryLabel: _selecting ? '全不选' : null,
-              onSelectAll: visible.isEmpty
-                  ? null
-                  : () {
-                      HapticFeedback.selectionClick();
-                      setState(() => _selectedPaths.addAll(visible.map((file) => file.fullPath)));
-                    },
-              onSecondary: _selectedPaths.isEmpty
-                  ? null
-                  : () {
-                      HapticFeedback.selectionClick();
-                      setState(_selectedPaths.clear);
-                    },
-            ),
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: FileList(
-              fullWidth: true,
-              itemCount: visible.length,
-              onRefresh: _refreshFiles,
-              itemBuilder: (_, index) {
-                final TaskFile file = visible[index];
-                final info = _directoryInfo[file.fullPath];
-                final bool checked = _selectedPaths.contains(file.fullPath);
-                void toggle() {
-                  HapticFeedback.selectionClick();
-                  setState(() {
-                    if (!_selectedPaths.remove(file.fullPath)) _selectedPaths.add(file.fullPath);
-                  });
-                }
+      child: FileList(
+        fullWidth: true,
+        itemCount: visible.length,
+        onRefresh: _refreshFiles,
+        topInset: topInset,
+        bottomInset: bottomInset,
+        itemBuilder: (_, index) {
+          final TaskFile file = visible[index];
+          final info = _directoryInfo[file.fullPath];
+          final bool checked = _selectedPaths.contains(file.fullPath);
+          void toggle() {
+            HapticFeedback.selectionClick();
+            setState(() {
+              if (!_selectedPaths.remove(file.fullPath)) _selectedPaths.add(file.fullPath);
+            });
+          }
 
-                return FileListRow(
-                  key: ValueKey(file.fullPath),
-                  fullWidth: true,
-                  name: file.name,
-                  file: file,
-                  isDirectory: file.isDirectory,
-                  metadata: file.isDirectory
-                      ? (info == null ? null : '${info.count} 项 · ${FormatUtil.size(info.bytes)}')
-                      : FormatUtil.size(file.totalSize),
-                  showProgress: !_selecting && file.taskId != null,
-                  checked: checked,
-                  onToggle: _selecting ? toggle : null,
-                  onLongPress: _selecting
-                      ? null
-                      : () {
-                          HapticFeedback.mediumImpact();
-                          setState(() {
-                            _setSelecting(true);
-                            _selectedPaths.add(file.fullPath);
-                          });
-                        },
-                  onTap: _selecting
-                      ? toggle
-                      : file.isDirectory
-                      ? () => _openDirectory(file)
-                      : FileIcon.kindOf(file.name) == 'video'
-                      ? () => _playFile(file)
-                      : null,
-                );
-              },
-            ),
-          ),
-        ],
+          return FileListRow(
+            key: ValueKey(file.fullPath),
+            fullWidth: true,
+            name: file.name,
+            file: file,
+            isDirectory: file.isDirectory,
+            metadata: file.isDirectory
+                ? (info == null ? null : '${info.count} 项 · ${FormatUtil.size(info.bytes)}')
+                : FormatUtil.size(file.totalSize),
+            showProgress: !_selecting && file.taskId != null,
+            checked: checked,
+            onToggle: _selecting ? toggle : null,
+            onLongPress: _selecting
+                ? null
+                : () {
+                    HapticFeedback.mediumImpact();
+                    setState(() {
+                      _setSelecting(true);
+                      _selectedPaths.add(file.fullPath);
+                    });
+                  },
+            onTap: _selecting
+                ? toggle
+                : file.isDirectory
+                ? () => _openDirectory(file)
+                : FileIcon.kindOf(file.name) == 'video'
+                ? () => _playFile(file)
+                : null,
+          );
+        },
       ),
     );
   }

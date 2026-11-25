@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../engine/download_task_handler.dart';
 import '../engine/models/task_file.dart';
@@ -259,25 +260,20 @@ class _AddTaskState extends State<AddTask> {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: ColoredBox(color: colors.separator, child: const SizedBox(height: 0.5)),
                 ),
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: CupertinoButton(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  color: colors.mutedSurface,
-                  borderRadius: BorderRadius.circular(10),
-                  foregroundColor: colors.label,
-                  onPressed: _pickFile,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          file == null ? '选择文件' : '重新选择文件',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
-                        ),
+              CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                foregroundColor: colors.label,
+                onPressed: _pickFile,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        file == null ? '选择文件' : '重新选择文件',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
                       ),
-                      const Icon(CupertinoIcons.chevron_right, size: 16),
-                    ],
-                  ),
+                    ),
+                    const Icon(CupertinoIcons.chevron_right, size: 16),
+                  ],
                 ),
               ),
             ],
@@ -302,49 +298,24 @@ class _AddTaskState extends State<AddTask> {
         padding: const EdgeInsets.all(12),
         child: Column(
           children: [
-            SizedBox(
-              width: double.infinity,
-              child: CupertinoSlidingSegmentedControl<_TaskSource>(
-                groupValue: _source,
-                backgroundColor: colors.recessedSurface,
-                // thumbColor: colors.action,
-                children: {
-                  _TaskSource.link: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 40),
-                    child: Center(
-                      child: Text(
-                        '链接',
-                        style: TextStyle(
-                          color: _source == _TaskSource.link ? colors.onFilledAction : colors.onMutedSurface,
-                          fontSize: 14,
-                          fontWeight: _source == _TaskSource.link ? FontWeight.w600 : FontWeight.w400,
-                        ),
-                      ),
-                    ),
-                  ),
-                  _TaskSource.file: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 40),
-                    child: Center(
-                      child: Text(
-                        '文件',
-                        style: TextStyle(
-                          color: _source == _TaskSource.file ? colors.onFilledAction : colors.onMutedSurface,
-                          fontSize: 14,
-                          fontWeight: _source == _TaskSource.file ? FontWeight.w600 : FontWeight.w400,
-                        ),
-                      ),
-                    ),
-                  ),
-                },
-                onValueChanged: (source) {
-                  if (source == null || source == _source) return;
-                  FocusScope.of(context).unfocus();
-                  setState(() {
-                    _source = source;
-                    _message = null;
-                  });
-                },
-              ),
+            GlassSegmentedControl(
+              height: GlassDefaults.heightButton,
+              selectedTextStyle: const TextStyle(fontSize: 17),
+              unselectedTextStyle: const TextStyle(fontSize: 17),
+              segments: const [
+                GlassSegment(label: '链接'),
+                GlassSegment(label: '文件'),
+              ],
+              selectedIndex: _source.index,
+              onSegmentSelected: (index) {
+                final source = _TaskSource.values[index];
+                if (_busy || source == _source) return;
+                FocusScope.of(context).unfocus();
+                setState(() {
+                  _source = source;
+                  _message = null;
+                });
+              },
             ),
             const SizedBox(height: 12),
             if (_source == _TaskSource.link) ...[
@@ -367,12 +338,13 @@ class _AddTaskState extends State<AddTask> {
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
-                child: CupertinoButton(
-                  color: colors.action,
-                  foregroundColor: colors.onFilledAction,
-                  sizeStyle: CupertinoButtonSize.large,
-                  disabledColor: colors.mutedSurface,
-                  onPressed: _addLinks,
+                child: GlassButton.custom(
+                  height: 48,
+                  shape: const LiquidRoundedRectangle(borderRadius: 24),
+                  style: GlassButtonStyle.prominent,
+                  tintColor: colors.action,
+                  enabled: !_busy,
+                  onTap: _addLinks,
                   child: _downloadButtonContent('开始下载（${_links.length}）'),
                 ),
               ),
