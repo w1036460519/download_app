@@ -1,10 +1,11 @@
 import 'dart:ui' show AppExitResponse;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'engine/download_task_handler.dart';
 import 'engine/engine_config.dart';
-import 'home_page.dart';
+import 'pages/home_page.dart';
 import 'log_manager.dart';
 import 'network_manager.dart';
 import 'settings_manager.dart';
@@ -13,7 +14,8 @@ import 'utils/responsive_layout.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MyApp());
+  await LiquidGlassWidgets.initialize();
+  runApp(LiquidGlassWidgets.wrap(child: const MyApp()));
 }
 
 class MyApp extends StatefulWidget {

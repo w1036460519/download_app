@@ -23,6 +23,7 @@ class FileListRow extends StatelessWidget {
     this.trailing,
     this.onToggle,
     this.checked,
+    this.fullWidth = false,
   });
 
   static const double _iconWidth = 45;
@@ -45,6 +46,7 @@ class FileListRow extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onToggle;
   final bool? checked;
+  final bool fullWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -66,18 +68,14 @@ class FileListRow extends StatelessWidget {
         : null;
     final TextStyle metadataStyle = colors.itemMetadataStyle;
     final Widget row = Padding(
-      padding: EdgeInsetsDirectional.fromSTEB(_startPadding(depth), 7, 10, 7),
+      padding: fullWidth
+          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 8)
+          : EdgeInsetsDirectional.fromSTEB(_startPadding(depth), 7, 10, 7),
       child: Row(
         children: [
           SizedBox(
-            width: _iconWidth,
-            child: Center(
-              child: FaIcon(
-                icon,
-                size: 36,
-                color: colors.fileIconColor(iconKind),
-              ),
-            ),
+            width: fullWidth ? 36 : _iconWidth,
+            child: Center(child: FaIcon(icon, size: 36, color: colors.fileIconColor(iconKind))),
           ),
           const SizedBox(width: _iconGap),
           Expanded(
@@ -114,20 +112,22 @@ class FileListRow extends StatelessWidget {
               ],
             ),
           ),
-          trailing ??
-              SizedBox(
-                width: 20,
-                child: isDirectory
-                    ? Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: Icon(
-                          expanded ? CupertinoIcons.chevron_down : CupertinoIcons.chevron_right,
-                          size: 12,
-                          color: colors.secondary,
-                        ),
-                      )
-                    : null,
-              ),
+          if (fullWidth && (onToggle != null || trailing != null || isDirectory)) const SizedBox(width: _iconGap),
+          if (!fullWidth || (onToggle == null && (trailing != null || isDirectory)))
+            trailing ??
+                SizedBox(
+                  width: 20,
+                  child: isDirectory
+                      ? Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: Icon(
+                            expanded ? CupertinoIcons.chevron_down : CupertinoIcons.chevron_right,
+                            size: 12,
+                            color: colors.secondary,
+                          ),
+                        )
+                      : null,
+                ),
           if (onToggle != null)
             ListSelectionCheckbox(
               value: checked,
@@ -139,6 +139,9 @@ class FileListRow extends StatelessWidget {
       ),
     );
     if (onTap == null && onLongPress == null) return row;
+    if (fullWidth) {
+      return _InteractiveFileRow(selected: checked == true, onTap: onTap, onLongPress: onLongPress, child: row);
+    }
     return Semantics(
       button: true,
       child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, onLongPress: onLongPress, child: row),
@@ -177,4 +180,43 @@ class FileListRow extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _InteractiveFileRow extends StatefulWidget {
+  const _InteractiveFileRow({required this.selected, this.onTap, this.onLongPress, required this.child});
+
+  final bool selected;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final Widget child;
+
+  @override
+  State<_InteractiveFileRow> createState() => _InteractiveFileRowState();
+}
+
+class _InteractiveFileRowState extends State<_InteractiveFileRow> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors(context);
+    final selected = widget.selected ? colors.action.withValues(alpha: 0.14) : CupertinoColors.transparent;
+    final overlay = _pressed ? Color.alphaBlend(colors.pressedOverlay, selected) : selected;
+    return Semantics(
+      button: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(color: overlay),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
 }

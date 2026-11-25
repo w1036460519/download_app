@@ -69,6 +69,9 @@ class AppColors {
   Color get mutedSurface => _color(0xFFE3E3E8, 0xFF38383A);
   Color get onMutedSurface => _color(0xFF626268, 0xFFAEAEB2);
 
+  /// 交互按下时覆盖内容的中性灰，随系统外观切换。
+  Color get pressedOverlay => CupertinoColors.systemGrey.resolveFrom(_context).withValues(alpha: 0.32);
+
   /// 凹陷区域的底色，选中块使用主题主色。
   Color get recessedSurface => _color(0xFFE3E3E8, 0xFF252527);
   Color get separator => _color(0xFFDCDCE0, 0xFF48484A);

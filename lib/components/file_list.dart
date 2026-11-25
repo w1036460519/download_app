@@ -11,6 +11,7 @@ class FileList extends StatelessWidget {
     required this.itemBuilder,
     this.depthAt,
     this.onRefresh,
+    this.fullWidth = false,
     this.emptyMessage = '没有匹配的文件',
   });
 
@@ -18,6 +19,7 @@ class FileList extends StatelessWidget {
   final IndexedWidgetBuilder itemBuilder;
   final int Function(int index)? depthAt;
   final Future<void> Function()? onRefresh;
+  final bool fullWidth;
   final String emptyMessage;
 
   @override
@@ -35,6 +37,8 @@ class FileList extends StatelessWidget {
         if (refresh != null) CupertinoSliverRefreshControl(onRefresh: refresh),
         if (itemCount == 0)
           SliverFillRemaining(hasScrollBody: false, child: empty)
+        else if (fullWidth)
+          SliverList.builder(itemCount: itemCount, itemBuilder: itemBuilder)
         else
           SliverList.separated(
             itemCount: itemCount,
@@ -46,7 +50,7 @@ class FileList extends StatelessWidget {
           ),
       ],
     );
-    if (itemCount == 0) return list;
+    if (itemCount == 0 || fullWidth) return list;
     return ClipRRect(
       borderRadius: BorderRadius.circular(14),
       child: ColoredBox(color: colors.surface, child: list),

@@ -291,7 +291,7 @@ class _FilePageState extends State<FilePage> {
       // 主导航栏隐藏时，操作区保留底部安全距离。
       bottom: widget.directory != null || _selecting,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(20, 12, 20, _selecting ? 0 : 4),
+        padding: EdgeInsets.only(top: 12, bottom: _selecting ? 0 : 4),
         child: Column(
           children: [
             Expanded(
@@ -304,8 +304,13 @@ class _FilePageState extends State<FilePage> {
                     )
                   : _buildFileList(),
             ),
-            if (widget.directory != null) BrowsePath([...widget.ancestors, widget.title]),
-            if (_selecting) _buildSelectionBar(context),
+            if (widget.directory != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: BrowsePath([...widget.ancestors, widget.title]),
+              ),
+            if (_selecting)
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: _buildSelectionBar(context)),
           ],
         ),
       ),
@@ -349,28 +354,32 @@ class _FilePageState extends State<FilePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          FileOperations(
-            files: _files,
-            category: _category,
-            onQueryChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
-            onCategoryChanged: (value) => setState(() => _category = value),
-            secondaryLabel: _selecting ? '全不选' : null,
-            onSelectAll: visible.isEmpty
-                ? null
-                : () {
-                    HapticFeedback.selectionClick();
-                    setState(() => _selectedPaths.addAll(visible.map((file) => file.fullPath)));
-                  },
-            onSecondary: _selectedPaths.isEmpty
-                ? null
-                : () {
-                    HapticFeedback.selectionClick();
-                    setState(_selectedPaths.clear);
-                  },
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: FileOperations(
+              files: _files,
+              category: _category,
+              onQueryChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+              onCategoryChanged: (value) => setState(() => _category = value),
+              secondaryLabel: _selecting ? '全不选' : null,
+              onSelectAll: visible.isEmpty
+                  ? null
+                  : () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _selectedPaths.addAll(visible.map((file) => file.fullPath)));
+                    },
+              onSecondary: _selectedPaths.isEmpty
+                  ? null
+                  : () {
+                      HapticFeedback.selectionClick();
+                      setState(_selectedPaths.clear);
+                    },
+            ),
           ),
           const SizedBox(height: 8),
           Expanded(
             child: FileList(
+              fullWidth: true,
               itemCount: visible.length,
               onRefresh: _refreshFiles,
               itemBuilder: (_, index) {
@@ -385,6 +394,8 @@ class _FilePageState extends State<FilePage> {
                 }
 
                 return FileListRow(
+                  key: ValueKey(file.fullPath),
+                  fullWidth: true,
                   name: file.name,
                   file: file,
                   isDirectory: file.isDirectory,
@@ -444,10 +455,7 @@ class _FilePageState extends State<FilePage> {
             child: Container(
               constraints: const BoxConstraints(minHeight: _buttonHeight),
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(20),
-              ),
+              decoration: BoxDecoration(color: colors.panel, borderRadius: BorderRadius.circular(20)),
               child: Align(
                 alignment: Alignment.center,
                 widthFactor: 1,
