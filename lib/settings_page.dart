@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter, HapticFeedback;
 
 import 'utils/app_colors.dart';
@@ -9,7 +10,9 @@ import 'settings_manager.dart';
 
 /// Cupertino 分组设置表单，不依赖 Glass 或 Material 组件。
 class SettingsBody extends StatefulWidget {
-  const SettingsBody({super.key});
+  const SettingsBody({super.key, this.scrollPadding = EdgeInsets.zero});
+
+  final EdgeInsets scrollPadding;
 
   @override
   State<SettingsBody> createState() => _SettingsBodyState();
@@ -26,6 +29,7 @@ class _SettingsBodyState extends State<SettingsBody> {
       color: AppColors(context).panel,
       child: LayoutBuilder(
         builder: (context, constraints) => SingleChildScrollView(
+          padding: widget.scrollPadding,
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           child: Align(
             alignment: Alignment.topCenter,
@@ -113,9 +117,7 @@ class _SettingsBodyState extends State<SettingsBody> {
       title,
       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w400, color: AppColors(context).secondary),
     ),
-    footer: footer == null
-        ? null
-        : Text(footer, style: TextStyle(fontSize: 13, color: AppColors(context).secondary)),
+    footer: footer == null ? null : Text(footer, style: TextStyle(fontSize: 13, color: AppColors(context).secondary)),
     backgroundColor: AppColors(context).panel,
     decoration: BoxDecoration(color: AppColors(context).surface, borderRadius: BorderRadius.circular(14)),
     separatorColor: AppColors(context).separator,
@@ -264,19 +266,38 @@ class _SettingsBodyState extends State<SettingsBody> {
 }
 
 class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key, this.embedded = false});
+  const SettingsPage({super.key, this.embedded = false, this.bottomBar});
+
+  final GlassTabBar? bottomBar;
 
   /// 主导航已占据底部空间，嵌入时不再重复预留底部安全区。
   final bool embedded;
 
   @override
-  Widget build(BuildContext context) => CupertinoPageScaffold(
-    backgroundColor: AppColors(context).panel,
-    navigationBar: CupertinoNavigationBar(
-      middle: const Text('设置'),
+  Widget build(BuildContext context) {
+    if (bottomBar case final GlassTabBar tabs) {
+      const appBar = GlassAppBar(title: Text('设置'));
+      final safeArea = MediaQuery.paddingOf(context);
+      return GlassScaffold(
+        backgroundColor: AppColors(context).panel,
+        appBar: appBar,
+        bottomBar: tabs,
+        body: SettingsBody(
+          scrollPadding: EdgeInsets.only(
+            top: safeArea.top + appBar.preferredSize.height,
+            bottom: safeArea.bottom + tabs.preferredSize.height,
+          ),
+        ),
+      );
+    }
+    return CupertinoPageScaffold(
       backgroundColor: AppColors(context).panel,
-      automaticBackgroundVisibility: false,
-    ),
-    child: SafeArea(bottom: !embedded, child: const SettingsBody()),
-  );
+      navigationBar: CupertinoNavigationBar(
+        middle: const Text('设置'),
+        backgroundColor: AppColors(context).panel,
+        automaticBackgroundVisibility: false,
+      ),
+      child: SafeArea(bottom: !embedded, child: const SettingsBody()),
+    );
+  }
 }

@@ -1,6 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
-import '../utils/app_colors.dart';
 import 'add_task_header.dart';
 import 'add_torrent_task.dart';
 
@@ -20,27 +20,27 @@ class AddTorrentTaskPopup extends StatelessWidget {
     child: Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SizedBox.expand(
-        child: CupertinoPopupSurface(
-          child: ColoredBox(
-            color: AppColors(context).elevatedSurface,
-            child: SafeArea(
-              top: false,
-              child: Column(
-                children: [
-                  const AddTaskHeader(),
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) => SingleChildScrollView(
-                        physics: constraints.maxHeight < 460 ? null : const NeverScrollableScrollPhysics(),
-                        child: SizedBox(
-                          height: constraints.maxHeight < 460 ? 460 : constraints.maxHeight,
-                          child: content,
-                        ),
+        child: GlassContainer(
+          shape: const LiquidRoundedSuperellipse(borderRadius: 24),
+          useOwnLayer: true,
+          clipBehavior: Clip.antiAlias,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                const AddTaskHeader(),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => SingleChildScrollView(
+                      physics: constraints.maxHeight < 460 ? null : const NeverScrollableScrollPhysics(),
+                      child: SizedBox(
+                        height: constraints.maxHeight < 460 ? 460 : constraints.maxHeight,
+                        child: content,
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

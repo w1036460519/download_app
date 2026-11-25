@@ -12,6 +12,8 @@ class FileList extends StatelessWidget {
     this.depthAt,
     this.onRefresh,
     this.fullWidth = false,
+    this.topInset = 0,
+    this.bottomInset = 0,
     this.emptyMessage = '没有匹配的文件',
   });
 
@@ -20,6 +22,8 @@ class FileList extends StatelessWidget {
   final int Function(int index)? depthAt;
   final Future<void> Function()? onRefresh;
   final bool fullWidth;
+  final double topInset;
+  final double bottomInset;
   final String emptyMessage;
 
   @override
@@ -29,14 +33,21 @@ class FileList extends StatelessWidget {
       child: Text(emptyMessage, style: TextStyle(color: colors.secondary, fontSize: 13)),
     );
     final refresh = onRefresh;
-    if (itemCount == 0 && refresh == null) return empty;
+    if (itemCount == 0 && refresh == null && topInset == 0 && bottomInset == 0) return empty;
 
     final list = CustomScrollView(
       physics: refresh == null ? null : const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       slivers: [
+        if (topInset > 0) SliverToBoxAdapter(child: SizedBox(height: topInset)),
         if (refresh != null) CupertinoSliverRefreshControl(onRefresh: refresh),
         if (itemCount == 0)
-          SliverFillRemaining(hasScrollBody: false, child: empty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: bottomInset),
+              child: empty,
+            ),
+          )
         else if (fullWidth)
           SliverList.builder(itemCount: itemCount, itemBuilder: itemBuilder)
         else
@@ -48,6 +59,7 @@ class FileList extends StatelessWidget {
               child: SizedBox(height: 0.5, child: ColoredBox(color: colors.separator)),
             ),
           ),
+        if (itemCount > 0 && bottomInset > 0) SliverToBoxAdapter(child: SizedBox(height: bottomInset)),
       ],
     );
     if (itemCount == 0 || fullWidth) return list;

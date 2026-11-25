@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../utils/app_colors.dart';
 
@@ -14,18 +15,7 @@ class AddTaskHeader extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       child: Row(
         children: [
-          SizedBox(
-            width: 64,
-            child: CupertinoButton(
-              padding: EdgeInsets.zero,
-              foregroundColor: colors.actionLabel,
-              onPressed: () {
-                HapticFeedback.mediumImpact();
-                Navigator.maybePop(context);
-              },
-              child: const Text('取消', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
-            ),
-          ),
+          const SizedBox(width: 64),
           Expanded(
             child: Text(
               '添加任务',
@@ -33,7 +23,20 @@ class AddTaskHeader extends StatelessWidget {
               style: TextStyle(color: colors.label, fontSize: 17, fontWeight: FontWeight.w600),
             ),
           ),
-          const SizedBox(width: 64),
+          SizedBox(
+            width: 64,
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: GlassIconButton(
+                icon: const Icon(CupertinoIcons.xmark),
+                semanticLabel: '取消',
+                onPressed: () {
+                  HapticFeedback.mediumImpact();
+                  Navigator.maybePop(context);
+                },
+              ),
+            ),
+          ),
         ],
       ),
     );

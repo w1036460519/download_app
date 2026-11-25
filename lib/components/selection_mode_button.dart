@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../utils/app_colors.dart';
 
@@ -15,37 +16,23 @@ class SelectionModeButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors(context);
     final action = onPressed;
-    final entryColor = action == null ? colors.disabled : colors.secondary;
-    return SizedBox(
-      width: 36,
-      height: 36,
-      child: CupertinoButton(
-        padding: EdgeInsets.zero,
-        minimumSize: const Size.square(36),
-        borderRadius: BorderRadius.circular(18),
-        color: selecting ? colors.action : null,
-        disabledColor: selecting ? colors.mutedSurface : CupertinoColors.transparent,
-        foregroundColor: action == null
-            ? colors.disabled
-            : selecting
-            ? colors.onFilledAction
-            : entryColor,
-        onPressed: action == null
-            ? null
-            : () {
-                HapticFeedback.mediumImpact();
-                action();
-              },
-        child: selecting
-            ? const Icon(CupertinoIcons.checkmark, size: 18, semanticLabel: '完成')
-            : SvgPicture.asset(
-                'assets/icons/copy-check.svg',
-                width: 26,
-                height: 26,
-                colorFilter: ColorFilter.mode(entryColor, BlendMode.srcIn),
-                semanticsLabel: '选择',
-              ),
-      ),
+    return GlassButton.custom(
+      width: 44,
+      height: 44,
+      label: selecting ? '退出选择模式' : '选择',
+      enabled: action != null,
+      onTap: () {
+        HapticFeedback.mediumImpact();
+        action?.call();
+      },
+      child: selecting
+          ? Icon(CupertinoIcons.xmark, size: 22, color: colors.label)
+          : SvgPicture.asset(
+              'assets/icons/copy-check.svg',
+              width: 26,
+              height: 26,
+              colorFilter: ColorFilter.mode(colors.secondary, BlendMode.srcIn),
+            ),
     );
   }
 }

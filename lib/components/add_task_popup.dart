@@ -1,8 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'add_task.dart';
 import 'add_task_header.dart';
-import '../utils/app_colors.dart';
 
 /// 根据键盘遮挡高度调整移动端底部弹框。
 class AddTaskPopup extends StatelessWidget {
@@ -25,15 +25,15 @@ class AddTaskPopup extends StatelessWidget {
             padding: EdgeInsets.only(bottom: keyboardHeight),
             child: SizedBox(
               height: height,
-              child: CupertinoPopupSurface(
-                child: ColoredBox(
-                  color: AppColors(context).elevatedSurface,
-                  child: const Column(
-                    children: [
-                      AddTaskHeader(),
-                      Expanded(child: AddTask(avoidBottomInset: true)),
-                    ],
-                  ),
+              child: GlassContainer(
+                shape: const LiquidRoundedSuperellipse(borderRadius: 24),
+                useOwnLayer: true,
+                clipBehavior: Clip.antiAlias,
+                child: const Column(
+                  children: [
+                    AddTaskHeader(),
+                    Expanded(child: AddTask(avoidBottomInset: true)),
+                  ],
                 ),
               ),
             ),

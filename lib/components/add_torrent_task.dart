@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../engine/models/task_file.dart';
 import '../utils/format_util.dart';
@@ -164,16 +165,18 @@ class _AddTorrentTaskState extends State<AddTorrentTask> {
                   ),
                 ),
                 const SizedBox(width: 12),
-                CupertinoButton(
-                  color: colors.action,
-                  foregroundColor: canDownload ? colors.onFilledAction : colors.onMutedSurface,
-                  disabledColor: colors.mutedSurface,
-                  onPressed: canDownload ? _submit : null,
+                GlassButton.custom(
+                  height: 48,
+                  shape: const LiquidRoundedRectangle(borderRadius: 24),
+                  style: GlassButtonStyle.prominent,
+                  tintColor: colors.action,
+                  enabled: canDownload,
+                  onTap: _submit,
                   child: _submitting
                       ? CupertinoActivityIndicator(color: colors.onMutedSurface)
-                      : const Text(
-                          '开始下载',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                      : const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 16),
+                          child: Text('开始下载', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                         ),
                 ),
               ],

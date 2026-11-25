@@ -104,6 +104,9 @@ class _MyAppState extends State<MyApp> {
             localizationsDelegates: const [GlobalCupertinoLocalizations.delegate],
             supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
             theme: CupertinoThemeData(brightness: brightness, primaryColor: AppColors.primary),
+            // liquid_glass_widgets 仍从 Flutter SDK 读取 Cupertino 主题和本地化。
+            // ignore: deprecated_member_use
+            builder: (context, child) => CupertinoUiCompatibilityBridge(child: child!),
             home: FutureBuilder<void>(
               future: _ready,
               builder: (context, snapshot) {
