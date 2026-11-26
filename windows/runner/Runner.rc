@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "download_app" "\0"
+            VALUE "FileDescription", "轻取" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "download_app" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
             VALUE "OriginalFilename", "download_app.exe" "\0"
-            VALUE "ProductName", "download_app" "\0"
+            VALUE "ProductName", "轻取" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

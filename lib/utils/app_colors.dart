@@ -62,6 +62,9 @@ class AppColors {
   /// 选中整行时使用的浅染色背景。
   Color get selectedControl => Color.alphaBlend(action.withValues(alpha: 0.14), panel);
 
+  /// 多选列表的整行背景，保留文字和图标的原色。
+  Color get selectedRowFill => CupertinoColors.systemFill.resolveFrom(_context);
+
   /// 禁用操作的文字和图标。
   Color get disabled => _color(0xFFB0B0B6, 0xFF636366);
 

@@ -23,7 +23,7 @@ enum TaskStatus {
   paused(1, '暂停'),
 
   /// 已完成（终态）
-  completed(2, '已完成'),
+  completed(2, '完成'),
 
   /// 错误（终态）
   error(3, '失败'),

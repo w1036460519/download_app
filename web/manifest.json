@@ -1,6 +1,6 @@
 {
-    "name": "download_app",
-    "short_name": "download_app",
+    "name": "轻取",
+    "short_name": "轻取",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#F9832B",

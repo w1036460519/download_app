@@ -349,7 +349,7 @@ class _FilePageState extends State<FilePage> {
     final topInset = safeArea.top + appBar.preferredSize.height + 12;
     final bottomInset = hasFooter ? 4.0 : safeArea.bottom + (widget.bottomBar?.preferredSize.height ?? 0) + 8;
     return GlassScaffold(
-      backgroundColor: AppColors(context).panel,
+      backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
       appBar: appBar,
       bottomBar: widget.bottomBar,
       resizeToAvoidBottomInset: true,
@@ -490,7 +490,10 @@ class _FilePageState extends State<FilePage> {
             child: Container(
               constraints: const BoxConstraints(minHeight: _buttonHeight),
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(color: colors.panel, borderRadius: BorderRadius.circular(20)),
+              decoration: BoxDecoration(
+                color: CupertinoColors.systemBackground.resolveFrom(context),
+                borderRadius: BorderRadius.circular(20),
+              ),
               child: Align(
                 alignment: Alignment.center,
                 widthFactor: 1,

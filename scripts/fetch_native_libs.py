@@ -194,27 +194,36 @@ def sync_from_local(app_root: Path, dist_dir: Path, targets: list[dict[str, str]
         log("OK", f"已同步 {target['dest']}（本地 dist）")
 
 
-def sync_from_release(app_root: Path, platform: str, tag: str | None, token: str | None,
+def find_wrapper_release(tag: str | None, token: str | None) -> dict:
+    releases_url = f"https://api.github.com/repos/{WRAPPER_REPO}/releases"
+    if tag:
+        if not tag.startswith("wrapper-v"):
+            raise RuntimeError(f"需要 Wrapper Release tag（wrapper-v…），收到 {tag}")
+        return json.loads(gh_api(f"{releases_url}/tags/{tag}", token))
+
+    # 同一个仓库还发布 libtorrent 等依赖，仓库的 latest 不一定属于 Wrapper。
+    page = 1
+    while True:
+        releases = json.loads(gh_api(f"{releases_url}?per_page=100&page={page}", token))
+        for release in releases:
+            if (release["tag_name"].startswith("wrapper-v")
+                    and not release["draft"] and not release["prerelease"]):
+                return release
+        if len(releases) < 100:
+            raise RuntimeError("未找到已发布的 Wrapper Release（wrapper-v…）")
+        page += 1
+
+
+def sync_from_release(app_root: Path, release: dict, token: str | None,
                       targets: list[dict[str, str]]) -> None:
-    """Release 模式：每次执行都下载最新 Release 资产并覆盖安装。"""
-    release_url = (
-        f"https://api.github.com/repos/{WRAPPER_REPO}/releases/tags/{tag}"
-        if tag else
-        f"https://api.github.com/repos/{WRAPPER_REPO}/releases/latest"
-    )
-    try:
-        release = json.loads(gh_api(release_url, token))
-    except (RuntimeError, json.JSONDecodeError) as e:
-        log("ERROR", str(e))
-        sys.exit(1)
+    """下载指定 Wrapper Release 的资产并覆盖安装。"""
     assets = {a["name"]: a for a in release.get("assets", [])}
-    log("INFO", f"Release: {release.get('tag_name', tag)}")
+    tag = release["tag_name"]
 
     for target in targets:
-        asset_name = next(
-            (name for name in assets if name.endswith(f"-{target['asset']}.tar.gz")), None)
-        if asset_name is None:
-            log("ERROR", f"Release 中未找到资产 *-{target['asset']}.tar.gz")
+        asset_name = f"{tag}-{target['asset']}.tar.gz"
+        if asset_name not in assets:
+            log("ERROR", f"Release {tag} 中未找到资产 {asset_name}")
             sys.exit(1)
 
         # 下载资产（优先走 API octet-stream 端点，闭源私有仓库同样可用）
@@ -256,7 +265,7 @@ def main() -> None:
     parser.add_argument("--local", nargs="?", const="", metavar="DIR",
                         help="调试模式：从本地 wrapper dist 目录复制覆盖（默认取 "
                              "../download_wrapper/dist，可指定其他目录）")
-    parser.add_argument("--tag", help="钉住 Release tag（默认 latest）")
+    parser.add_argument("--tag", help="钉住 Wrapper Release tag（默认最新正式 Wrapper Release）")
     parser.add_argument("--token", help="GitHub token（默认走环境变量 / gh CLI）")
     args = parser.parse_args()
 
@@ -277,6 +286,12 @@ def main() -> None:
         if token is None:
             log("INFO", "未配置 token，按公开仓库匿名访问")
         log("INFO", "模式: release")
+        try:
+            release = find_wrapper_release(args.tag, token)
+        except (RuntimeError, json.JSONDecodeError) as e:
+            log("ERROR", str(e))
+            sys.exit(1)
+        log("INFO", f"Release: {release['tag_name']}")
     else:
         log("INFO", f"模式: local")
 
@@ -292,7 +307,7 @@ def main() -> None:
             local_dir = Path(args.local) if args.local else app_root.parent / "download_wrapper" / "dist"
             sync_from_local(app_root, local_dir, targets)
         else:
-            sync_from_release(app_root, platform, args.tag, token, targets)
+            sync_from_release(app_root, release, token, targets)
 
 
 if __name__ == "__main__":
