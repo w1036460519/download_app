@@ -32,7 +32,6 @@ dependencies:
     sdk: flutter
 
   cupertino_ui: 1.1.7
-  cupertino_icons: ^1.0.9
   flutter_localizations:
     sdk: flutter
   ffi: ^2.2.0
@@ -65,12 +64,12 @@ dev_dependencies:
 
 # icons_launcher 配置（6 平台：Android/iOS/macOS/Web/Linux/Windows）
 icons_launcher:
-  image_path: "assets/app_icon.png"
+  image_path: "assets/qingqu_app_icon.png"
   platforms:
     android:
       enable: true
-      adaptive_background_color: "#F9832B"
-      adaptive_foreground_image: "assets/app_icon.png"
+      adaptive_background_color: "#03032E"
+      adaptive_foreground_image: "assets/qingqu_app_icon.png"
     ios:
       enable: true
     web:

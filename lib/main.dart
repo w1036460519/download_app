@@ -5,9 +5,9 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'engine/download_task_handler.dart';
 import 'engine/engine_config.dart';
-import 'pages/home_page.dart';
 import 'log_manager.dart';
 import 'network_manager.dart';
+import 'pages/home_page.dart';
 import 'settings_manager.dart';
 import 'utils/app_colors.dart';
 import 'utils/responsive_layout.dart';
@@ -58,6 +58,15 @@ class _MyAppState extends State<MyApp> {
   }
 
   Future<void> _bootstrap() async {
+    try {
+      await _initialize();
+    } catch (error, stackTrace) {
+      debugPrint('下载器初始化失败：$error\n$stackTrace');
+      rethrow;
+    }
+  }
+
+  Future<void> _initialize() async {
     // 初始化日志管理器
     final support = await SettingsManager.instance.resolveApplicationSupport();
     await LogManager.instance.initialize(supportDirectory: support);
@@ -99,7 +108,7 @@ class _MyAppState extends State<MyApp> {
         };
         return ScreenTypeProvider(
           child: CupertinoApp(
-            title: '下载管理',
+            title: '轻取',
             debugShowCheckedModeBanner: false,
             localizationsDelegates: const [GlobalCupertinoLocalizations.delegate],
             supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
@@ -114,7 +123,12 @@ class _MyAppState extends State<MyApp> {
                   return CupertinoPageScaffold(
                     child: Center(
                       child: CupertinoButton(
-                        onPressed: () => setState(() => _ready = _bootstrap()),
+                        onPressed: () {
+                          final ready = _bootstrap();
+                          setState(() {
+                            _ready = ready;
+                          });
+                        },
                         child: const Text('下载器初始化失败，点击重试'),
                       ),
                     ),

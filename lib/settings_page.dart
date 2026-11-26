@@ -26,7 +26,7 @@ class _SettingsBodyState extends State<SettingsBody> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([_engine, _settings]),
     builder: (context, _) => ColoredBox(
-      color: AppColors(context).panel,
+      color: CupertinoColors.systemBackground.resolveFrom(context),
       child: LayoutBuilder(
         builder: (context, constraints) => SingleChildScrollView(
           padding: widget.scrollPadding,
@@ -118,8 +118,11 @@ class _SettingsBodyState extends State<SettingsBody> {
       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w400, color: AppColors(context).secondary),
     ),
     footer: footer == null ? null : Text(footer, style: TextStyle(fontSize: 13, color: AppColors(context).secondary)),
-    backgroundColor: AppColors(context).panel,
-    decoration: BoxDecoration(color: AppColors(context).surface, borderRadius: BorderRadius.circular(14)),
+    backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
+    decoration: BoxDecoration(
+      color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
+      borderRadius: BorderRadius.circular(14),
+    ),
     separatorColor: AppColors(context).separator,
     children: children,
   );
@@ -279,7 +282,7 @@ class SettingsPage extends StatelessWidget {
       const appBar = GlassAppBar(title: Text('设置'));
       final safeArea = MediaQuery.paddingOf(context);
       return GlassScaffold(
-        backgroundColor: AppColors(context).panel,
+        backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
         appBar: appBar,
         bottomBar: tabs,
         body: SettingsBody(
@@ -291,10 +294,10 @@ class SettingsPage extends StatelessWidget {
       );
     }
     return CupertinoPageScaffold(
-      backgroundColor: AppColors(context).panel,
+      backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
       navigationBar: CupertinoNavigationBar(
         middle: const Text('设置'),
-        backgroundColor: AppColors(context).panel,
+        backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
         automaticBackgroundVisibility: false,
       ),
       child: SafeArea(bottom: !embedded, child: const SettingsBody()),
