@@ -87,23 +87,11 @@ final class LocalStore {
 
   Future<bool> setTrackers(List<String> value) => _preferences.setStringList(_trackers, value);
 
-  static const _maxConcurrent = 'max_concurrent_downloads';
+  static const _seedRatioLimit = 'seed_ratio_limit';
 
-  int? getMaxConcurrent() => _preferences.getInt(_maxConcurrent);
+  int? getSeedRatioLimit() => _preferences.getInt(_seedRatioLimit);
 
-  Future<bool> setMaxConcurrent(int value) => _preferences.setInt(_maxConcurrent, value);
-
-  static const _speedLimitEnabled = 'speed_limit_enabled';
-
-  bool? getSpeedLimitEnabled() => _preferences.getBool(_speedLimitEnabled);
-
-  Future<bool> setSpeedLimitEnabled(bool value) => _preferences.setBool(_speedLimitEnabled, value);
-
-  static const _downloadRateLimit = 'download_rate_limit_kbps';
-
-  int? getDownloadRateLimit() => _preferences.getInt(_downloadRateLimit);
-
-  Future<bool> setDownloadRateLimit(int value) => _preferences.setInt(_downloadRateLimit, value);
+  Future<bool> setSeedRatioLimit(int value) => _preferences.setInt(_seedRatioLimit, value);
 
   static const _uploadRateLimit = 'upload_rate_limit_kbps';
 

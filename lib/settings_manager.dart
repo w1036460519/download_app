@@ -29,12 +29,11 @@ enum _DirectorySource {
 class _DownloadLocation {
   const _DownloadLocation(this.source, this.path, [this.credential]);
 
-  factory _DownloadLocation.fromJson(Map<String, dynamic> json) =>
-      _DownloadLocation(
-        _DirectorySource.values.byName(json['source'] as String),
-        json['path'] as String,
-        json['credential'] as String?,
-      );
+  factory _DownloadLocation.fromJson(Map<String, dynamic> json) => _DownloadLocation(
+    _DirectorySource.values.byName(json['source'] as String),
+    json['path'] as String,
+    json['credential'] as String?,
+  );
 
   final _DirectorySource source;
   final String path;
@@ -159,10 +158,7 @@ class SettingsManager extends ChangeNotifier {
     _pathReplacements.clear();
   }
 
-  Future<void> _saveDownloadLocations(
-    Map<String, _DownloadLocation> locations,
-    String? selected,
-  ) async {
+  Future<void> _saveDownloadLocations(Map<String, _DownloadLocation> locations, String? selected) async {
     final store = await LocalStore.instance;
     if (!await store.setDownloadLocations({
       'selected': selected,
@@ -172,12 +168,7 @@ class SettingsManager extends ChangeNotifier {
     }
   }
 
-  void _recordResolvedLocation(
-    String id,
-    _DownloadLocation location,
-    String path, {
-    String? credential,
-  }) {
+  void _recordResolvedLocation(String id, _DownloadLocation location, String path, {String? credential}) {
     final previous = location.path;
     if (previous.isNotEmpty && previous != path) {
       final existing = _pathReplacements[previous];
@@ -223,16 +214,12 @@ class SettingsManager extends ChangeNotifier {
     String id = 'custom:${const Uuid().v4()}';
     for (final entry in _downloadLocations.entries) {
       final location = entry.value;
-      if (location.source == source &&
-          (location.path == path || location.credential == credential)) {
+      if (location.source == source && (location.path == path || location.credential == credential)) {
         id = entry.key;
         break;
       }
     }
-    final updated = {
-      ..._downloadLocations,
-      id: _DownloadLocation(source, path, credential),
-    };
+    final updated = {..._downloadLocations, id: _DownloadLocation(source, path, credential)};
     await _saveDownloadLocations(updated, id);
     _downloadLocations[id] = updated[id]!;
     _selectedDownloadRoot = id;
@@ -326,7 +313,7 @@ class SettingsManager extends ChangeNotifier {
   }
 
   /// 主题模式
-  AppThemeMode _themeMode = AppThemeMode.system;
+  AppThemeMode _themeMode = AppThemeMode.dark;
   AppThemeMode get themeMode => _themeMode;
   set themeMode(AppThemeMode value) {
     if (_themeMode == value) return;
@@ -371,9 +358,14 @@ class SettingsManager extends ChangeNotifier {
   Future<void> initialize() async {
     _prefs = await LocalStore.instance;
 
+    final savedTheme = AppThemeMode.fromString(_prefs?.getThemeMode() ?? 'dark');
+    if (_themeMode != savedTheme) {
+      _themeMode = savedTheme;
+      notifyListeners();
+    }
+
     _mobileNetworkEnabled = _prefs?.getMobileNetwork();
     await _restoreDownloadFolders();
-    _themeMode = AppThemeMode.fromString(_prefs?.getThemeMode() ?? 'system');
     _notifyOnComplete = _prefs?.getNotifyOnComplete() ?? true;
     _sortMode = TaskSortMode.fromString(_prefs?.getSortMode() ?? TaskSortMode.addedTime.name);
     _sortAscending = _prefs?.getSortAscending() ?? false;
@@ -451,18 +443,21 @@ class SettingsManager extends ChangeNotifier {
     for (final source in candidates) {
       final location = _downloadLocations[source.name] ?? _DownloadLocation(source, '');
       String? path;
+      String? downloadPath;
       try {
         path = await _resolveDirectorySource(location);
-        if (path == null || !p.isAbsolute(path) || !await _ensureWritable(path)) continue;
+        if (path == null || !p.isAbsolute(path)) continue;
+        downloadPath = source == _DirectorySource.iosDocuments ? p.join(path, 'download') : path;
+        if (!await _ensureWritable(downloadPath)) continue;
       } catch (error) {
         debugPrint('下载目录不可用 ${source.name}: $error');
         continue;
       }
       final resolved = p.normalize(path);
+      // 保留 Documents 根目录用于识别 iOS 沙盒路径变化。
       _recordResolvedLocation(source.name, location, resolved);
-      if (_resolvedDownloadPath == null &&
-          (!Platform.isAndroid || source != _DirectorySource.privateDownloads)) {
-        _resolvedDownloadPath = resolved;
+      if (_resolvedDownloadPath == null && (!Platform.isAndroid || source != _DirectorySource.privateDownloads)) {
+        _resolvedDownloadPath = p.normalize(downloadPath);
       }
     }
     if (_resolvedDownloadPath case final String path) return path;

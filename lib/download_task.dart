@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'engine/download_wrapper_binding.dart';
 import 'task_status.dart';
+import 'utils/format_util.dart';
 
 export 'engine/download_wrapper_binding.dart' show TaskKey, kKeyTypeHttp, kKeyTypeBt, kKeyTypeLocal;
 
@@ -170,8 +171,7 @@ class DownloadTask extends ChangeNotifier {
 
   /// 获取进度百分比字符串；未知时返回空字符串
   String get progressPercent {
-    if (progress < 0) return '';
     final rawProgress = progress > 1.0 ? progress / 100.0 : progress;
-    return '${(rawProgress * 100).toStringAsFixed(1)}%';
+    return FormatUtil.taskProgress(rawProgress, unknown: '');
   }
 }

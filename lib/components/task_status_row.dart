@@ -1,8 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../task_status.dart';
-import '../utils/format_util.dart';
 import '../utils/app_colors.dart';
+import '../utils/format_util.dart';
 
 /// 任务列表和详情共用的状态、大小和进度信息行。
 class TaskStatusRow extends StatelessWidget {
@@ -39,8 +39,8 @@ class TaskStatusRow extends StatelessWidget {
                     constraints: BoxConstraints(maxWidth: left.maxWidth / 2),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: accent.withValues(alpha: 0.12),
-                        border: Border.all(color: accent),
+                        // color: accent.withValues(alpha: 0.12),
+                        // border: Border.all(color: accent),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Padding(
@@ -50,7 +50,7 @@ class TaskStatusRow extends StatelessWidget {
                           semanticsLabel: statusLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: detailStyle.copyWith(color: accent, fontSize: 11, fontWeight: FontWeight.w500),
+                          style: detailStyle.copyWith(color: accent, fontSize: 12, fontWeight: FontWeight.w500),
                         ),
                       ),
                     ),

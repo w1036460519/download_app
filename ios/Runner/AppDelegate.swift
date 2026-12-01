@@ -12,5 +12,21 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let channel = FlutterMethodChannel(
+      name: "leopard/disk_space",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    channel.setMethodCallHandler { call, reply in
+      guard call.method == "availableBytes" else {
+        reply(FlutterMethodNotImplemented)
+        return
+      }
+      guard let path = call.arguments as? String else {
+        reply(nil)
+        return
+      }
+      let attributes = try? FileManager.default.attributesOfFileSystem(forPath: path)
+      reply(attributes?[.systemFreeSize] as? NSNumber)
+    }
   }
 }

@@ -60,39 +60,9 @@ class EngineConfig extends ChangeNotifier {
 
   // ========== 配置字段 ==========
 
-  /// 并发下载数（1-10，默认 5）
-  int _maxConcurrentDownloads = 5;
-  int get maxConcurrentDownloads => _maxConcurrentDownloads;
-  set maxConcurrentDownloads(int value) {
-    final clamped = value.clamp(1, 10);
-    if (_maxConcurrentDownloads == clamped) return;
-    _maxConcurrentDownloads = clamped;
-    _prefs?.setMaxConcurrent(clamped);
-    _scheduleApply();
-  }
-
-  /// 限速开关
-  bool _speedLimitEnabled = false;
-  bool get speedLimitEnabled => _speedLimitEnabled;
-  set speedLimitEnabled(bool value) {
-    if (_speedLimitEnabled == value) return;
-    _speedLimitEnabled = value;
-    _prefs?.setSpeedLimitEnabled(value);
-    _scheduleApply();
-  }
-
-  /// 全局下载限速（KB/s）；0 = 不限速
-  // libtorrent 的下载速率参数使用有符号 32 位整数，单位为 B/s。
-  static const int maxDownloadRateKbps = 0x7fffffff ~/ 1024;
-  int _downloadRateLimitKbps = 0;
-  int get downloadRateLimitKbps => _downloadRateLimitKbps;
-  set downloadRateLimitKbps(int value) {
-    final clamped = value.clamp(0, maxDownloadRateKbps);
-    if (_downloadRateLimitKbps == clamped) return;
-    _downloadRateLimitKbps = clamped;
-    _prefs?.setDownloadRateLimit(clamped);
-    _scheduleApply();
-  }
+  /// 隐藏设置项后统一使用 20 个并发下载和不限下载速度。
+  static const int _maxConcurrentDownloads = 20;
+  static const int _downloadRateLimit = 0;
 
   /// 全局上传限速（KB/s，仅 BT 做种生效）；0 = 不限速
   int _uploadRateLimitKbps = 0;
@@ -105,8 +75,16 @@ class EngineConfig extends ChangeNotifier {
     _scheduleApply();
   }
 
-  /// BT 做种分享倍率固定为 3 倍。
-  double get seedRatioLimit => 3;
+  /// BT 做种分享倍率，默认 3 倍。
+  int _seedRatioLimit = 3;
+  int get seedRatioLimit => _seedRatioLimit;
+  set seedRatioLimit(int value) {
+    final ratio = value.clamp(3, 10);
+    if (_seedRatioLimit == ratio) return;
+    _seedRatioLimit = ratio;
+    _prefs?.setSeedRatioLimit(ratio);
+    _scheduleApply();
+  }
 
   /// 是否启用做种（分享）
   bool _seedingEnabled = true;
@@ -238,9 +216,7 @@ class EngineConfig extends ChangeNotifier {
 
     // 从 SharedPreferences 加载配置
     _trackers = List<String>.unmodifiable(_prefs?.getTrackers() ?? const <String>[]);
-    _maxConcurrentDownloads = _prefs?.getMaxConcurrent() ?? 5;
-    _speedLimitEnabled = _prefs?.getSpeedLimitEnabled() ?? false;
-    _downloadRateLimitKbps = (_prefs?.getDownloadRateLimit() ?? 0).clamp(0, maxDownloadRateKbps);
+    _seedRatioLimit = (_prefs?.getSeedRatioLimit() ?? 3).clamp(3, 10);
     _uploadRateLimitKbps = _prefs?.getUploadRateLimit() ?? 0;
     _seedingEnabled = _prefs?.getSeedingEnabled() ?? true;
     _proxyEnabled = _prefs?.getProxyEnabled() ?? false;
@@ -276,8 +252,7 @@ class EngineConfig extends ChangeNotifier {
   ///
   /// @return 0=成功，非 0=库内返回的错误码。
   int apply() {
-    // 限速在设置层以 KB/s 存储，C 层统一为 B/s。
-    final downloadRateLimit = _downloadRateLimitKbps > 0 ? _downloadRateLimitKbps * 1024 : 0;
+    // 上传限速在设置层以 KB/s 存储，C 层统一为 B/s。
     final uploadRateLimit = _uploadRateLimitKbps > 0 ? _uploadRateLimitKbps * 1024 : 0;
 
     final int result = DownloadWrapperBinding.setConfig(
@@ -293,9 +268,9 @@ class EngineConfig extends ChangeNotifier {
       btProxyHost: _proxyHost,
       btProxyPort: _proxyPort,
       trackers: _trackers,
-      downloadRateLimit: downloadRateLimit,
+      downloadRateLimit: _downloadRateLimit,
       uploadRateLimit: uploadRateLimit,
-      seedRatioLimit: seedRatioLimit,
+      seedRatioLimit: seedRatioLimit.toDouble(),
       workDir: _workDir,
       savePath: SettingsManager.instance.effectiveDownloadPath,
       pathReplacements: SettingsManager.instance.pathReplacements,

@@ -23,14 +23,11 @@ class AppColors {
   Color _color(int light, int dark) => Color(_dark ? dark : light);
 
   /// 页面底色。
-  Color get panel => _dark
-      ? const Color(0xFF1C1C1E)
-      : CupertinoColors.systemGroupedBackground.resolveFrom(_context);
+  Color get panel => _dark ? const Color(0xFF1C1C1E) : CupertinoColors.systemGroupedBackground.resolveFrom(_context);
 
   /// 列表、卡片和详情区块。
-  Color get surface => _dark
-      ? const Color(0xFF2C2C2E)
-      : CupertinoColors.secondarySystemGroupedBackground.resolveFrom(_context);
+  Color get surface =>
+      _dark ? const Color(0xFF2C2C2E) : CupertinoColors.secondarySystemBackground.resolveFrom(_context);
 
   /// 需要实底的自绘面板。系统对话框和 Glass 继续使用各自的材质。
   Color get elevatedSurface => _color(0xFFFFFFFF, 0xFF3A3A3C);
@@ -42,7 +39,7 @@ class AppColors {
 
   TextStyle get itemMetadataStyle => TextStyle(
     color: secondary,
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: FontWeight.w400,
     fontFeatures: const [FontFeature.tabularFigures()],
   );
@@ -56,6 +53,7 @@ class AppColors {
   /// 与白色内容配套的实心操作色。
   Color get filledAction => _dark ? _blue700 : _blue800;
   Color get onFilledAction => CupertinoColors.white;
+
   /// 小字号操作文字的蓝色，适合页面底色和浅色按钮底。
   Color get actionLabel => _dark ? _blue300 : _blue900;
 
@@ -86,6 +84,7 @@ class AppColors {
 
   /// 可交互控件的轮廓，例如未选中的勾选框。
   Color get controlOutline => _color(0xFF828288, 0xFF88888D);
+
   /// 传输速率曲线与各自图例共用的颜色。
   Color get downloadData => action;
   Color get uploadData => _color(0xFF23813E, 0xFF30D158);
@@ -115,9 +114,8 @@ class AppColors {
   Color get fileIconBackground => fileTileBackground(fileIcon);
   Color get success => _color(0xFF137A39, 0xFF68D98D);
 
-  Color get imageAccent => _dark
-      ? CupertinoColors.systemMint.resolveFrom(_context)
-      : CupertinoColors.systemMint.highContrastColor;
+  Color get imageAccent =>
+      _dark ? CupertinoColors.systemMint.resolveFrom(_context) : CupertinoColors.systemMint.highContrastColor;
 
   Color get videoAccent => action;
 

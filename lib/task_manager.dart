@@ -20,26 +20,30 @@ class TaskManager extends ChangeNotifier {
 
   /// 有序的 TaskKey 列表（按 createTime 倒序）
   final List<TaskKey> _orderedKeys = [];
-  final Map<TaskKey, VoidCallback> _statusListeners = {};
+  final Map<TaskKey, VoidCallback> _taskListeners = {};
 
-  // 只有状态变化才重算列表筛选。速度和进度由各行自行刷新。
-  void _observeStatus(TaskKey key, DownloadTask task) {
+  // 状态、名称和大小影响筛选或排序。速度和进度由各行自行刷新。
+  void _observeTask(TaskKey key, DownloadTask task) {
     TaskStatus status = task.taskStatus;
+    var name = task.name;
+    var size = task.totalSize;
     void onChanged() {
-      if (status == task.taskStatus) return;
+      if (status == task.taskStatus && name == task.name && size == task.totalSize) return;
       status = task.taskStatus;
+      name = task.name;
+      size = task.totalSize;
       notifyListeners();
     }
 
-    _statusListeners[key] = onChanged;
+    _taskListeners[key] = onChanged;
     task.addListener(onChanged);
   }
 
   void _clearRecords() {
-    for (final entry in _statusListeners.entries) {
+    for (final entry in _taskListeners.entries) {
       _taskMap[entry.key]?.removeListener(entry.value);
     }
-    _statusListeners.clear();
+    _taskListeners.clear();
     _taskMap.clear();
     _orderedKeys.clear();
   }
@@ -62,33 +66,35 @@ class TaskManager extends ChangeNotifier {
 
   // ========== 数据操作 ==========
 
-  /// 添加单个任务（插入到列表头部，保持倒序）
+  /// 按创建时间插入单个任务。
   void addTask(DownloadTask task) {
-    if (task.key == null) return;
-    // 已存在则跳过，避免重复添加
-    if (_taskMap.containsKey(task.key)) return;
-    _taskMap[task.key!] = task;
-    _orderedKeys.insert(0, task.key!);
-    _observeStatus(task.key!, task);
+    final key = task.key;
+    if (key == null || _taskMap.containsKey(key)) return;
+    final index = _orderedKeys.indexWhere((existing) => !_taskMap[existing]!.createTime.isAfter(task.createTime));
+    _taskMap[key] = task;
+    _orderedKeys.insert(index == -1 ? _orderedKeys.length : index, key);
+    _observeTask(key, task);
     notifyListeners();
   }
 
-  /// 批量加载任务（从快照加载时使用，保持倒序排列）
+  /// 从快照加载任务，并按创建时间倒序排列。
   void loadAll(List<DownloadTask> taskList) {
     _clearRecords();
     for (final task in taskList) {
-      if (task.key != null && !_taskMap.containsKey(task.key)) {
-        _taskMap[task.key!] = task;
-        _orderedKeys.add(task.key!);
-        _observeStatus(task.key!, task);
+      final key = task.key;
+      if (key != null && !_taskMap.containsKey(key)) {
+        _taskMap[key] = task;
+        _orderedKeys.add(key);
+        _observeTask(key, task);
       }
     }
+    _orderedKeys.sort((left, right) => _taskMap[right]!.createTime.compareTo(_taskMap[left]!.createTime));
     notifyListeners();
   }
 
   /// 删除任务
   void removeTask(TaskKey key) {
-    final VoidCallback? listener = _statusListeners.remove(key);
+    final VoidCallback? listener = _taskListeners.remove(key);
     final DownloadTask? task = _taskMap.remove(key);
     if (listener != null) task?.removeListener(listener);
     _orderedKeys.remove(key);

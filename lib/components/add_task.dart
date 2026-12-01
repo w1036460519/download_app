@@ -1,6 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../engine/download_task_handler.dart';
@@ -148,15 +147,12 @@ class _AddTaskState extends State<AddTask> {
     final file = _torrentFile;
     if (!mounted || file == null || files == null || files.isEmpty || ModalRoute.of(context)?.isCurrent != true) return;
     final parsedFiles = files;
+    final settings = SettingsManager.instance;
+    final isDesktop = settings.isDesktop;
     final content = AddTorrentTask(
       name: file.name,
       files: parsedFiles,
-      saveLocation: switch (defaultTargetPlatform) {
-        TargetPlatform.macOS ||
-        TargetPlatform.windows ||
-        TargetPlatform.linux => SettingsManager.instance.effectiveDownloadPath,
-        _ => null,
-      },
+      saveLocation: isDesktop ? settings.effectiveDownloadPath : null,
       onDownload: (selected) {
         final indexes = selected.map((file) => file.fileIndex).toSet();
         final allSelected = selected.length == parsedFiles.length;
@@ -169,12 +165,9 @@ class _AddTaskState extends State<AddTask> {
         );
       },
     );
-    final added = await switch (defaultTargetPlatform) {
-      TargetPlatform.macOS ||
-      TargetPlatform.windows ||
-      TargetPlatform.linux => AddTorrentTaskDialog.show(context, content),
-      _ => AddTorrentTaskPopup.show(context, content),
-    };
+    final added = await (isDesktop
+        ? AddTorrentTaskDialog.show(context, content)
+        : AddTorrentTaskPopup.show(context, content));
     if (!mounted) return;
     if (added == true && ModalRoute.of(context)?.isCurrent == true) {
       Navigator.pop(context, true);
@@ -299,7 +292,7 @@ class _AddTaskState extends State<AddTask> {
         child: Column(
           children: [
             GlassSegmentedControl(
-              height: GlassDefaults.heightButton,
+              height: 44,
               selectedTextStyle: const TextStyle(fontSize: 17),
               unselectedTextStyle: const TextStyle(fontSize: 17),
               segments: const [
@@ -339,8 +332,8 @@ class _AddTaskState extends State<AddTask> {
               SizedBox(
                 width: double.infinity,
                 child: GlassButton.custom(
-                  height: 48,
-                  shape: const LiquidRoundedRectangle(borderRadius: 24),
+                  height: 44,
+                  shape: const LiquidRoundedRectangle(borderRadius: 22),
                   style: GlassButtonStyle.prominent,
                   tintColor: colors.action,
                   enabled: !_busy,

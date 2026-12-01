@@ -1,18 +1,18 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
-import 'package:flutter/services.dart' show FilteringTextInputFormatter, HapticFeedback;
 
-import 'utils/app_colors.dart';
-import 'components/proxy_settings.dart';
 import 'components/tracker_settings.dart';
 import 'engine/engine_config.dart';
 import 'settings_manager.dart';
+import 'utils/app_colors.dart';
 
-/// Cupertino 分组设置表单，不依赖 Glass 或 Material 组件。
+/// 分组设置表单。
 class SettingsBody extends StatefulWidget {
-  const SettingsBody({super.key, this.scrollPadding = EdgeInsets.zero});
+  const SettingsBody({super.key, this.scrollPadding = EdgeInsets.zero, this.keyboardInset = 0});
 
   final EdgeInsets scrollPadding;
+  final double keyboardInset;
 
   @override
   State<SettingsBody> createState() => _SettingsBodyState();
@@ -21,6 +21,57 @@ class SettingsBody extends StatefulWidget {
 class _SettingsBodyState extends State<SettingsBody> {
   final SettingsManager _settings = SettingsManager.instance;
   final EngineConfig _engine = EngineConfig.instance;
+
+  late BtProxyType _proxyType;
+  late bool _proxyOn;
+  late final TextEditingController _proxyHost;
+  late final TextEditingController _proxyPort;
+  late final TextEditingController _proxyUsername;
+  late final TextEditingController _proxyPassword;
+  String? _proxyError;
+
+  String get _savedProxyPort => _engine.proxyPort > 0 ? '${_engine.proxyPort}' : '';
+
+  bool get _proxyHasChanges =>
+      (_proxyOn ? _proxyType : BtProxyType.none) != _engine.btProxyType ||
+      _proxyOn &&
+          (_proxyHost.text != _engine.proxyHost ||
+              _proxyPort.text != _savedProxyPort ||
+              _proxyUsername.text != _engine.proxyUsername ||
+              _proxyPassword.text != _engine.proxyPassword);
+
+  @override
+  void initState() {
+    super.initState();
+    _proxyOn = _engine.btProxyType != BtProxyType.none;
+    _proxyType = _proxyOn ? _engine.btProxyType : BtProxyType.http;
+    _proxyHost = TextEditingController(text: _engine.proxyHost);
+    _proxyPort = TextEditingController(text: _savedProxyPort);
+    _proxyUsername = TextEditingController(text: _engine.proxyUsername);
+    _proxyPassword = TextEditingController(text: _engine.proxyPassword);
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_proxyOn || widget.keyboardInset <= oldWidget.keyboardInset) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.keyboardInset == 0) return;
+      final focused = FocusManager.instance.primaryFocus?.context;
+      if (focused != null && focused.mounted) {
+        Scrollable.ensureVisible(focused, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _proxyHost.dispose();
+    _proxyPort.dispose();
+    _proxyUsername.dispose();
+    _proxyPassword.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -40,44 +91,44 @@ class _SettingsBodyState extends State<SettingsBody> {
                   _section('外观', [
                     CupertinoListTile(
                       title: const Text('主题'),
-                      additionalInfo: Text(switch (_settings.themeMode) {
-                        AppThemeMode.system => '跟随系统',
-                        AppThemeMode.light => '浅色',
-                        AppThemeMode.dark => '深色',
-                      }),
-                      trailing: const CupertinoListTileChevron(),
-                      onTap: _chooseTheme,
+                      trailing: _menu(
+                        '主题',
+                        _settings.themeMode,
+                        AppThemeMode.values,
+                        (mode) => switch (mode) {
+                          AppThemeMode.system => '跟随系统',
+                          AppThemeMode.light => '浅色',
+                          AppThemeMode.dark => '深色',
+                        },
+                        (mode) => _settings.themeMode = mode,
+                        icon: (mode) => Icon(
+                          switch (mode) {
+                            AppThemeMode.system => CupertinoIcons.device_desktop,
+                            AppThemeMode.light => CupertinoIcons.sun_max,
+                            AppThemeMode.dark => CupertinoIcons.moon,
+                          },
+                          size: 18,
+                          color: AppColors(context).label,
+                        ),
+                      ),
                     ),
                   ]),
-                  _section('下载', [
-                    CupertinoListTile(
-                      title: const Text('同时下载数'),
-                      additionalInfo: Text('${_engine.maxConcurrentDownloads}'),
-                      trailing: const CupertinoListTileChevron(),
-                      onTap: _chooseConcurrentDownloads,
-                    ),
-                    CupertinoListTile(
-                      title: const Text('下载限速'),
-                      additionalInfo: Text(
-                        _engine.downloadRateLimitKbps == 0 ? '不限速' : '${_engine.downloadRateLimitKbps} KB/s',
-                      ),
-                      trailing: const CupertinoListTileChevron(),
-                      onTap: _chooseDownloadRateLimit,
-                    ),
-                    if (_settings.isDesktop)
-                      CupertinoListTile(
-                        title: const Text('下载位置'),
-                        subtitle: Text(_settings.effectiveDownloadPath, maxLines: 2, overflow: TextOverflow.ellipsis),
-                        trailing: _settings.supportsFolderSelection ? const CupertinoListTileChevron() : null,
-                        onTap: _settings.supportsFolderSelection ? _pickFolder : null,
-                      ),
-                    if (_settings.isMobile)
-                      _toggle(
-                        '允许移动网络下载',
-                        _settings.mobileNetworkEnabled ?? false,
-                        (v) => _settings.mobileNetworkEnabled = v,
-                      ),
-                  ], footer: '同时下载数为 1–10。'),
+                  if (_settings.isDesktop || _settings.isMobile)
+                    _section('下载', [
+                      if (_settings.isDesktop)
+                        CupertinoListTile(
+                          title: const Text('下载位置'),
+                          subtitle: Text(_settings.effectiveDownloadPath, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          trailing: _settings.supportsFolderSelection ? const CupertinoListTileChevron() : null,
+                          onTap: _settings.supportsFolderSelection ? _pickFolder : null,
+                        ),
+                      if (_settings.isMobile)
+                        _toggle(
+                          '允许使用移动网络',
+                          _settings.mobileNetworkEnabled ?? false,
+                          (v) => _settings.mobileNetworkEnabled = v,
+                        ),
+                    ]),
                   _section('BT', [
                     CupertinoListTile(
                       title: const Text('Tracker'),
@@ -89,19 +140,49 @@ class _SettingsBodyState extends State<SettingsBody> {
                     ),
                     CupertinoListTile(
                       title: const Text('分享倍率'),
-                      additionalInfo: Text('${_engine.seedRatioLimit.toStringAsFixed(0)} 倍'),
+                      trailing: _menu(
+                        '分享倍率',
+                        _engine.seedRatioLimit,
+                        const [3, 4, 5, 6, 7, 8, 9, 10],
+                        (ratio) => '$ratio 倍',
+                        (ratio) => _engine.seedRatioLimit = ratio,
+                      ),
                     ),
                   ]),
                   _section('代理', [
-                    CupertinoListTile(
-                      title: const Text('代理类型'),
-                      additionalInfo: Text(_engine.btProxyType.label),
-                      trailing: const CupertinoListTileChevron(),
-                      onTap: () =>
-                          Navigator.of(context)
-                              .push<void>(CupertinoPageRoute<void>(builder: (_) => ProxySettings(engine: _engine))),
-                    ),
-                  ]),
+                    _toggle('启用代理', _proxyOn, _toggleProxy),
+                    if (_proxyOn) ...[
+                      CupertinoListTile(
+                        title: const Text('代理类型'),
+                        trailing: SizedBox(
+                          width: 148,
+                          child: GlassSegmentedControl(
+                            segments: const [
+                              GlassSegment(label: 'HTTP'),
+                              GlassSegment(label: 'SOCKS5'),
+                            ],
+                            selectedIndex: _proxyType == BtProxyType.http ? 0 : 1,
+                            onSegmentSelected: (index) => setState(() {
+                              _proxyType = index == 0 ? BtProxyType.http : BtProxyType.socks5;
+                              _proxyError = null;
+                            }),
+                          ),
+                        ),
+                      ),
+                      _proxyField('服务器', _proxyHost, placeholder: '127.0.0.1'),
+                      _proxyField('端口', _proxyPort, placeholder: '80', number: true),
+                      _proxyField('用户名', _proxyUsername, placeholder: '用户名'),
+                      _proxyField('密码', _proxyPassword, placeholder: '密码', secret: true),
+                    ],
+                    if (_proxyHasChanges)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          CupertinoButton(onPressed: _cancelProxyEdit, child: const Text('取消')),
+                          CupertinoButton(onPressed: _saveProxy, child: const Text('保存')),
+                        ],
+                      ),
+                  ], footer: _proxyError),
                   const SizedBox(height: 24),
                 ],
               ),
@@ -129,126 +210,102 @@ class _SettingsBodyState extends State<SettingsBody> {
 
   Widget _toggle(String title, bool value, ValueChanged<bool> onChanged) => CupertinoListTile(
     title: Text(title),
-    trailing: CupertinoSwitch(value: value, activeTrackColor: AppColors(context).action, onChanged: onChanged),
+    trailing: GlassSwitch(
+      value: value,
+      activeColor: AppColors(context).action,
+      semanticLabel: title,
+      onChanged: onChanged,
+    ),
   );
 
-  Future<void> _chooseDownloadRateLimit() async {
-    var input = _engine.downloadRateLimitKbps.toString();
-    final result = await showCupertinoDialog<int>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          final limit = int.tryParse(input);
-          final valid = limit != null && limit >= 0 && limit <= EngineConfig.maxDownloadRateKbps;
-          return CupertinoAlertDialog(
-            title: const Text('下载限速'),
-            content: Column(
-              children: [
-                const Text('仅用于 BT 下载。单位为 KB/s，输入 0 表示不限速。'),
-                CupertinoTextFormFieldRow(
-                  initialValue: input,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  onChanged: (value) => setDialogState(() => input = value),
-                ),
-                if (limit != null && limit > EngineConfig.maxDownloadRateKbps)
-                  Text('最大 ${EngineConfig.maxDownloadRateKbps} KB/s'),
-              ],
-            ),
-            actions: [
-              CupertinoDialogAction(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-              CupertinoDialogAction(
-                onPressed: valid ? () => Navigator.pop(context, limit) : null,
-                child: const Text('完成'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    if (result != null && mounted) _engine.downloadRateLimitKbps = result;
+  Widget _menu<T>(
+    String title,
+    T selected,
+    List<T> options,
+    String Function(T) label,
+    ValueChanged<T> onChanged, {
+    Widget Function(T)? icon,
+  }) => GlassPullDownButton(
+    icon: icon?.call(selected) ?? const Icon(CupertinoIcons.chevron_down),
+    label: label(selected),
+    semanticLabel: '$title，${label(selected)}',
+    buttonHeight: 36,
+    items: [
+      for (final option in options)
+        GlassMenuItem(
+          title: label(option),
+          icon: icon?.call(option),
+          isSelected: option == selected,
+          onTap: () => onChanged(option),
+        ),
+    ],
+  );
+
+  void _toggleProxy(bool enabled) {
+    setState(() {
+      _proxyOn = enabled;
+      _proxyError = null;
+    });
+    if (!enabled) FocusScope.of(context).unfocus();
   }
 
-  Future<void> _chooseConcurrentDownloads() async {
-    FocusScope.of(context).unfocus();
-    var selected = _engine.maxConcurrentDownloads.clamp(1, 10);
-    final controller = FixedExtentScrollController(initialItem: selected - 1);
-    try {
-      final result = await showCupertinoModalPopup<int>(
-        context: context,
-        builder: (context) => Container(
-          color: AppColors(context).elevatedSurface,
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    CupertinoButton(
-                      foregroundColor: AppColors(context).label,
-                      onPressed: () {
-                        HapticFeedback.mediumImpact();
-                        Navigator.pop(context);
-                      },
-                      child: Text('取消', style: TextStyle(color: AppColors(context).label)),
-                    ),
-                    const Expanded(
-                      child: Center(
-                        child: Text('同时下载数', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                      ),
-                    ),
-                    CupertinoButton(onPressed: () => Navigator.pop(context, selected), child: const Text('完成')),
-                  ],
-                ),
-                SizedBox(
-                  height: 216,
-                  child: CupertinoPicker(
-                    scrollController: controller,
-                    itemExtent: MediaQuery.textScalerOf(context).scale(36),
-                    onSelectedItemChanged: (index) => selected = index + 1,
-                    children: [for (var count = 1; count <= 10; count++) Center(child: Text('$count'))],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+  void _saveProxy() {
+    if (!_proxyOn) {
+      _engine.saveBtProxy(
+        BtProxyType.none,
+        _engine.proxyHost,
+        _engine.proxyPort,
+        _engine.proxyUsername,
+        _engine.proxyPassword,
       );
-      if (result != null && mounted) _engine.maxConcurrentDownloads = result;
-    } finally {
-      controller.dispose();
+      _cancelProxyEdit();
+      return;
     }
+    final host = _proxyHost.text.trim();
+    final port = int.tryParse(_proxyPort.text);
+    if (host.isEmpty || port == null || port < 1 || port > 65535) {
+      setState(() => _proxyError = '请输入服务器地址和 1–65535 之间的端口');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    if (_proxyHost.text != host) _proxyHost.text = host;
+    if (_proxyPort.text != '$port') _proxyPort.text = '$port';
+    setState(() => _proxyError = null);
+    _engine.saveBtProxy(_proxyType, host, port, _proxyUsername.text, _proxyPassword.text);
   }
 
-  Future<void> _chooseTheme() async {
-    final mode = await showCupertinoModalPopup<AppThemeMode>(
-      context: context,
-      builder: (context) => CupertinoActionSheet(
-        title: const Text('主题'),
-        actions: [
-          for (final mode in AppThemeMode.values)
-            CupertinoActionSheetAction(
-              isDefaultAction: mode == _settings.themeMode,
-              onPressed: () => Navigator.pop(context, mode),
-              child: Text(switch (mode) {
-                AppThemeMode.system => '跟随系统',
-                AppThemeMode.light => '浅色',
-                AppThemeMode.dark => '深色',
-              }),
-            ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () {
-            HapticFeedback.mediumImpact();
-            Navigator.pop(context);
-          },
-          child: Text('取消', style: TextStyle(color: AppColors(context).label)),
-        ),
-      ),
-    );
-    if (mode != null && mounted) _settings.themeMode = mode;
+  void _cancelProxyEdit() {
+    FocusScope.of(context).unfocus();
+    _proxyHost.text = _engine.proxyHost;
+    _proxyPort.text = _savedProxyPort;
+    _proxyUsername.text = _engine.proxyUsername;
+    _proxyPassword.text = _engine.proxyPassword;
+    setState(() {
+      _proxyOn = _engine.btProxyType != BtProxyType.none;
+      _proxyType = _proxyOn ? _engine.btProxyType : BtProxyType.http;
+      _proxyError = null;
+    });
   }
+
+  Widget _proxyField(
+    String title,
+    TextEditingController controller, {
+    required String placeholder,
+    bool number = false,
+    bool secret = false,
+  }) => CupertinoTextFormFieldRow(
+    prefix: Text(title),
+    placeholder: placeholder,
+    controller: controller,
+    textAlign: TextAlign.end,
+    autocorrect: false,
+    enableSuggestions: false,
+    obscureText: secret,
+    keyboardType: number && !_settings.isIOS ? TextInputType.number : TextInputType.text,
+    textInputAction: TextInputAction.done,
+    onChanged: (_) => setState(() => _proxyError = null),
+    inputFormatters: number ? [FilteringTextInputFormatter.digitsOnly] : null,
+  );
 
   Future<void> _pickFolder() async {
     try {
@@ -269,38 +326,28 @@ class _SettingsBodyState extends State<SettingsBody> {
 }
 
 class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key, this.embedded = false, this.bottomBar});
+  const SettingsPage({super.key, this.bottomBar});
 
   final GlassTabBar? bottomBar;
 
-  /// 主导航已占据底部空间，嵌入时不再重复预留底部安全区。
-  final bool embedded;
-
   @override
   Widget build(BuildContext context) {
-    if (bottomBar case final GlassTabBar tabs) {
-      const appBar = GlassAppBar(title: Text('设置'));
-      final safeArea = MediaQuery.paddingOf(context);
-      return GlassScaffold(
-        backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
-        appBar: appBar,
-        bottomBar: tabs,
-        body: SettingsBody(
-          scrollPadding: EdgeInsets.only(
-            top: safeArea.top + appBar.preferredSize.height,
-            bottom: safeArea.bottom + tabs.preferredSize.height,
-          ),
-        ),
-      );
-    }
-    return CupertinoPageScaffold(
+    const appBar = GlassAppBar(title: Text('设置'));
+    final safeArea = MediaQuery.paddingOf(context);
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final tabs = keyboardInset > 0 ? null : bottomBar;
+    return GlassScaffold(
       backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
-      navigationBar: CupertinoNavigationBar(
-        middle: const Text('设置'),
-        backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
-        automaticBackgroundVisibility: false,
+      appBar: appBar,
+      bottomBar: tabs,
+      resizeToAvoidBottomInset: true,
+      body: SettingsBody(
+        keyboardInset: keyboardInset,
+        scrollPadding: EdgeInsets.only(
+          top: safeArea.top + appBar.preferredSize.height,
+          bottom: safeArea.bottom + (tabs?.preferredSize.height ?? 0),
+        ),
       ),
-      child: SafeArea(bottom: !embedded, child: const SettingsBody()),
     );
   }
 }

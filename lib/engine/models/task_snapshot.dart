@@ -80,6 +80,13 @@ class TaskSnapshot {
   /// 实时上传速率，单位为字节每秒，缺失时为 -1。
   final int uploadRate;
 
+  /// 下载阶段记录到的峰值速率，单位为字节每秒。
+  final int maxDownloadRate;
+  final int maxUploadRate;
+
+  /// 完成事件时间，单位为 Unix 毫秒，未记录时为 0。
+  final int completedAtMs;
+
   /// 已保存的下载和上传速率样本，单位为字节每秒。
   final List<double> downloadRateHistory;
   final List<double> uploadRateHistory;
@@ -105,6 +112,9 @@ class TaskSnapshot {
     required this.totalDone,
     required this.downloadRate,
     required this.uploadRate,
+    this.maxDownloadRate = -1,
+    this.maxUploadRate = -1,
+    this.completedAtMs = 0,
     this.downloadRateHistory = const [],
     this.uploadRateHistory = const [],
     required this.createdAtMs,
@@ -114,9 +124,7 @@ class TaskSnapshot {
 
   factory TaskSnapshot.fromJson(Map<String, dynamic> json) {
     List<double> readRateHistory(String key) => (json[key] as List? ?? const [])
-        .whereType<num>()
-        .map((sample) => sample.toDouble())
-        .where((sample) => sample.isFinite && sample >= 0)
+        .map((sample) => sample is num && sample.isFinite && sample >= 0 ? sample.toDouble() : -1.0)
         .toList(growable: false);
 
     return TaskSnapshot(
@@ -135,6 +143,9 @@ class TaskSnapshot {
       totalDone: (json['total_done'] as num?)?.toInt() ?? 0,
       downloadRate: (json['download_rate'] as num?)?.toInt() ?? -1,
       uploadRate: (json['upload_rate'] as num?)?.toInt() ?? -1,
+      maxDownloadRate: (json['max_download_rate'] as num?)?.toInt() ?? -1,
+      maxUploadRate: (json['max_upload_rate'] as num?)?.toInt() ?? -1,
+      completedAtMs: (json['completed_at'] as num?)?.toInt() ?? 0,
       downloadRateHistory: readRateHistory('download_rate_history'),
       uploadRateHistory: readRateHistory('upload_rate_history'),
       createdAtMs: (json['created_at'] as num?)?.toInt() ?? 0,

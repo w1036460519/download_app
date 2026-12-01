@@ -2,6 +2,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import 'list_selection_checkbox.dart';
+
 /// 返回是否同时删除文件，取消时返回 null。
 Future<bool?> confirmTaskDeletion(BuildContext context, int taskCount) {
   assert(taskCount > 0);
@@ -17,19 +19,23 @@ Future<bool?> confirmTaskDeletion(BuildContext context, int taskCount) {
           setState(() => deleteFiles = value);
         }
 
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          excludeFromSemantics: true,
-          onTap: () => selectFiles(!deleteFiles),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Semantics(
-                label: '同时删除文件',
-                child: CupertinoCheckbox(value: deleteFiles, onChanged: (value) => selectFiles(value ?? false)),
-              ),
-              const Flexible(child: ExcludeSemantics(child: Text('同时删除文件'))),
-            ],
+        return Semantics(
+          checked: deleteFiles,
+          child: CupertinoButton(
+            minimumSize: const Size(44, 44),
+            padding: EdgeInsets.zero,
+            onPressed: () => selectFiles(!deleteFiles),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: [
+                ListSelectionIcon(
+                  value: deleteFiles,
+                  activeColor: CupertinoColors.systemBlue.resolveFrom(context),
+                ),
+                Flexible(child: Text('同时删除文件', style: DefaultTextStyle.of(context).style)),
+              ],
+            ),
           ),
         );
       },

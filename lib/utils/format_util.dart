@@ -8,6 +8,13 @@ class FormatUtil {
   /// 未知值占位符
   static const String unknownText = '--';
 
+  /// 将进度比例换算成百分比，舍去一位小数之后的数字。
+  static String taskProgress(double progress, {String unknown = unknownText}) {
+    if (!progress.isFinite || progress < 0) return unknown;
+    final tenths = (progress * 1000).truncate();
+    return '${tenths ~/ 10}.${tenths % 10}%';
+  }
+
   static const int _kb = 1024;
   static const int _mb = 1024 * 1024;
   static const int _gb = 1024 * 1024 * 1024;

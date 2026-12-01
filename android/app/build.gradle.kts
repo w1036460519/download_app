@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.download_app"
+    namespace = "com.wanglianjiang.downloadApp"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.download_app"
+        applicationId = "com.wanglianjiang.downloadApp"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         // native 依赖（curl getifaddrs=API24、boost.asio aligned_alloc=API28）

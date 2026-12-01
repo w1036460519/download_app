@@ -2,19 +2,19 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData, HapticFeedback;
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import 'components/mobile_download_confirmation.dart';
 import 'components/chart/download_speed_chart.dart';
 import 'components/delete_tasks_dialog.dart';
-import 'utils/app_colors.dart';
 import 'components/local_video_player.dart';
 import 'components/task_status_row.dart';
-import 'torrent_file_page.dart';
 import 'download_task.dart';
 import 'engine/download_task_handler.dart';
 import 'engine/download_wrapper_binding.dart';
 import 'task_status.dart';
+import 'torrent_file_page.dart';
+import 'utils/app_colors.dart';
 import 'utils/file_icon.dart';
 import 'utils/format_util.dart';
 
@@ -28,7 +28,6 @@ class DownloadDetailPage extends StatefulWidget {
 }
 
 class _DownloadDetailPageState extends State<DownloadDetailPage> {
-  static const int _sampleCapacity = 60;
   TaskSnapshot? _detail;
   int _selectedTab = 0;
   bool _busy = false;
@@ -101,6 +100,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     try {
       final task = widget.task;
       final bool paused = _currentStatus(task) == TaskStatus.paused;
+      if (paused && (!await confirmMobileDownload(context) || !mounted)) return;
       final String? error = paused
           ? await DownloadTaskHandler.instance.resumeTask(task)
           : await DownloadTaskHandler.instance.pauseTask(task);
@@ -170,18 +170,6 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       ),
     );
   }
-
-  Widget _legend(Color color, String label, int? rate) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(width: 16, height: 3, color: CupertinoDynamicColor.resolve(color, context)),
-      const SizedBox(width: 6),
-      Text(
-        rate == null ? label : '$label ${FormatUtil.speed(rate)}',
-        style: const TextStyle(fontSize: 12, fontFeatures: [FontFeature.tabularFigures()]),
-      ),
-    ],
-  );
 
   Future<void> _copyValue(String value) async {
     try {
@@ -273,30 +261,56 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   }
 
   Widget? _fileAction(TaskFile file) {
-    final TaskKey? key = widget.task.key;
     final int? done = file.totalDone;
+    if (done == null || done >= file.totalSize) return null;
+    final key = widget.task.key;
     if (key == null ||
         key.keyType != kKeyTypeBt ||
         !DownloadWrapperBinding.supportsFilePriority ||
         file.fileIndex < 0 ||
-        file.prioritize != 0 ||
-        done == null ||
-        done >= file.totalSize) {
+        file.prioritize == null) {
       return null;
     }
-    return CupertinoButton(
-      padding: EdgeInsets.zero,
-      onPressed: _busy
-          ? null
-          : () async {
-              HapticFeedback.mediumImpact();
-              final OperationResult result = DownloadWrapperBinding.setFilePriority(key, file.fileIndex, 4);
-              if (result.code != DwReason.none && mounted) {
-                await _showError(result.message.isEmpty ? '无法加入下载' : result.message);
-              }
-            },
-      child: const Icon(CupertinoIcons.arrow_down_circle, semanticLabel: '加入下载'),
+
+    final selected = file.prioritize! > 0;
+    return SizedBox.square(
+      dimension: 44,
+      child: CupertinoButton(
+        padding: EdgeInsets.zero,
+        onPressed: _busy ? null : () => _updateFileSelection(key, file.fileIndex, selected: !selected),
+        child: Icon(
+          selected ? CupertinoIcons.nosign : CupertinoIcons.arrow_down_circle,
+          color: selected ? AppColors(context).secondary : null,
+          semanticLabel: selected ? '取消下载' : '加入下载',
+        ),
+      ),
     );
+  }
+
+  Future<void> _updateFileSelection(TaskKey key, int index, {required bool selected}) async {
+    HapticFeedback.mediumImpact();
+    final indexes = {
+      for (final file in _files)
+        if (file.fileIndex >= 0 && (file.prioritize ?? 4) > 0) file.fileIndex,
+    };
+    if (selected) {
+      indexes.add(index);
+    } else {
+      indexes.remove(index);
+    }
+
+    // Wrapper 将空索引列表解释为下载全部文件。
+    if (indexes.isEmpty) {
+      await _showError('至少保留一个下载文件。');
+      return;
+    }
+
+    final result = DownloadWrapperBinding.setFilePriority(key, indexes.toList()..sort());
+    if (result.code == DwReason.none) {
+      setState(_loadDetail);
+    } else {
+      await _showError(result.message.isEmpty ? '无法更新下载文件' : result.message);
+    }
   }
 
   @override
@@ -314,15 +328,21 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     final int totalDone = detail?.totalDone ?? task.totalDone;
     final TaskStatus status = _currentStatus(task);
     final bool completed = status == TaskStatus.completed;
-    final int downloadRate = status == TaskStatus.downloading ? (detail?.downloadRate ?? task.downloadRate) : -1;
-    final int uploadRate = status == TaskStatus.downloading ? (detail?.uploadRate ?? task.uploadRate) : -1;
+    final bool downloading = status == TaskStatus.downloading;
+    final int downloadRate = downloading
+        ? (detail?.downloadRate ?? task.downloadRate)
+        : (detail?.maxDownloadRate ?? -1);
+    final int uploadRate = downloading ? (detail?.uploadRate ?? task.uploadRate) : (detail?.maxUploadRate ?? -1);
+    final int completedAtMs = detail?.completedAtMs ?? 0;
     final bool paused = status == TaskStatus.paused;
-    final firstMp4 = _files.where((file) => !file.isDirectory && file.name.toLowerCase().endsWith('.mp4')).firstOrNull;
+    final playableFiles = _files.where(LocalVideoPlayer.supportsFile);
+    final firstPlayable =
+        playableFiles.where((file) => file.name.toLowerCase().endsWith('.mp4')).firstOrNull ??
+        playableFiles.firstOrNull;
     final double progress = detail?.progress ?? task.progress;
-    final String progressPercent = progress.isFinite && progress >= 0
-        ? '${(progress.clamp(0.0, 1.0) * 100).toStringAsFixed(1)}%'
-        : '--';
+    final progressPercent = FormatUtil.taskProgress(progress);
     final safeArea = MediaQuery.paddingOf(context);
+    final detailStyle = colors.itemMetadataStyle;
     final appBar = GlassAppBar(
       title: const Text('任务详情'),
       leading: GlassIconButton(
@@ -332,7 +352,6 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       ),
     );
     return GlassScaffold(
-      backgroundColor: colors.panel,
       appBar: appBar,
       body: SafeArea(
         top: false,
@@ -344,31 +363,20 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                 padding: EdgeInsets.fromLTRB(20, safeArea.top + appBar.preferredSize.height + 20, 20, 12),
                 sliver: SliverList.list(
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: 52,
-                          height: 52,
-                          child: Center(
-                            child: FaIcon(
-                              FileIcon.fontAwesome(iconKind),
-                              size: 42,
-                              color: colors.fileIconColor(iconKind),
-                            ),
-                          ),
+                    CupertinoListTile(
+                      padding: EdgeInsets.zero,
+                      leadingSize: 44,
+                      leadingToTitle: 8,
+                      leading: Center(child: FileIcon.build(iconKind, colors, size: 42)),
+                      title: Builder(
+                        builder: (context) => DefaultTextStyle(
+                          style: DefaultTextStyle.of(context).style,
+                          child: Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
                         ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [Text(name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600))],
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                     if (!completed) ...[
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 10),
                       Semantics(
                         label: '下载进度 $progressPercent',
                         child: GlassProgressIndicator.linear(
@@ -392,20 +400,15 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                       runSpacing: 8,
                       children: [
                         _control(
-                          CupertinoIcons.play,
+                          CupertinoIcons.video_camera,
                           '播放',
-                          _busy || firstMp4 == null
-                              ? null
-                              : () {
-                                  if (_selectedTab != 1) setState(() => _selectedTab = 1);
-                                  unawaited(_playFile(firstMp4));
-                                },
+                          _busy || firstPlayable == null ? null : () => unawaited(_playFile(firstPlayable)),
                         ),
                         if (task.key != null &&
                             task.key?.keyType != kKeyTypeLocal &&
                             (status == TaskStatus.downloading || paused))
                           _control(
-                            paused ? CupertinoIcons.play_circle : CupertinoIcons.pause_circle,
+                            paused ? CupertinoIcons.play : CupertinoIcons.pause,
                             paused ? '继续' : '暂停',
                             _busy ? null : _toggleDownload,
                           ),
@@ -431,19 +434,24 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                       _row(context, '名称', name, copyable: true),
                       _row(context, '保存路径', path, copyable: true),
                       if (magnetLink.startsWith('magnet:')) _row(context, '链接', magnetLink, copyable: true),
-                      if (!completed) ...[
-                        _row(context, '任务大小', FormatUtil.size(totalSize)),
-                        _row(context, '已下载', FormatUtil.size(totalDone)),
-                      ],
-                      _row(context, '下载速度', FormatUtil.speed(downloadRate)),
-                      _row(context, '上传速度', FormatUtil.speed(uploadRate)),
-                      _row(
-                        context,
-                        '剩余时间',
-                        totalSize < 0 || totalDone < 0 || status != TaskStatus.downloading
-                            ? '--'
-                            : FormatUtil.eta(remainingBytes: totalSize - totalDone, bytesPerSec: downloadRate),
-                      ),
+                      _row(context, '任务大小', FormatUtil.size(totalSize)),
+                      if (!completed) _row(context, '已下载', FormatUtil.size(totalDone)),
+                      _row(context, downloading ? '下载速度' : '最大下载速度', FormatUtil.speed(downloadRate)),
+                      _row(context, downloading ? '上传速度' : '最大上传速度', FormatUtil.speed(uploadRate)),
+                      if (downloading)
+                        _row(
+                          context,
+                          '剩余时间',
+                          totalSize < 0 || totalDone < 0
+                              ? '--'
+                              : FormatUtil.eta(remainingBytes: totalSize - totalDone, bytesPerSec: downloadRate),
+                        ),
+                      if (completed && completedAtMs > 0)
+                        _row(
+                          context,
+                          '完成时间',
+                          DateTime.fromMillisecondsSinceEpoch(completedAtMs).toString().split('.').first,
+                        ),
                       _row(context, '任务状态', status.description),
                       const SizedBox(height: 12),
                       DecoratedBox(
@@ -453,34 +461,12 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                         ),
                         child: Padding(
                           padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Wrap(
-                                spacing: 16,
-                                runSpacing: 6,
-                                children: [
-                                  _legend(
-                                    colors.downloadData,
-                                    '下载',
-                                    status == TaskStatus.downloading ? downloadRate : null,
-                                  ),
-                                  _legend(
-                                    colors.uploadData,
-                                    '上传',
-                                    status == TaskStatus.downloading ? uploadRate : null,
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              DownloadSpeedChart(
-                                samples: detail?.downloadRateHistory ?? const [],
-                                uploadSamples: detail?.uploadRateHistory ?? const [],
-                                capacity: _sampleCapacity,
-                                color: colors.downloadData,
-                                uploadColor: colors.uploadData,
-                              ),
-                            ],
+                          child: DownloadSpeedChart(
+                            samples: detail?.downloadRateHistory ?? const [],
+                            uploadSamples: detail?.uploadRateHistory ?? const [],
+                            completed: completed,
+                            color: CupertinoColors.systemBlue.resolveFrom(context),
+                            uploadColor: CupertinoColors.systemGreen.resolveFrom(context),
                           ),
                         ),
                       ),
@@ -509,7 +495,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                         files: _files,
                         fileTrailingBuilder: _fileAction,
                         onFileTap: (file) {
-                          if (FileIcon.kindOf(file.name) != 'video') return;
+                          if (!LocalVideoPlayer.supportsFile(file)) return;
                           HapticFeedback.mediumImpact();
                           unawaited(_playFile(file));
                         },

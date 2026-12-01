@@ -74,6 +74,7 @@ class TorrentFilePage extends StatefulWidget {
     super.key,
     required this.files,
     this.selected = const {},
+    this.showSelectionCount = false,
     this.onSelectionChanged,
     this.fileTrailingBuilder,
     this.onFileTap,
@@ -81,6 +82,7 @@ class TorrentFilePage extends StatefulWidget {
 
   final List<TaskFile> files;
   final Set<TaskFile> selected;
+  final bool showSelectionCount;
   final ValueChanged<Set<TaskFile>>? onSelectionChanged;
   final Widget? Function(TaskFile file)? fileTrailingBuilder;
   final ValueChanged<TaskFile>? onFileTap;
@@ -169,14 +171,18 @@ class _TorrentFilePageState extends State<TorrentFilePage> {
           final (:node, :depth) = rows[index];
           final TaskFile? file = node.file;
           final descendants = node.files;
-          final int selectedCount = selectable ? descendants.where(widget.selected.contains).length : 0;
+          final int selectedCount = selectable || widget.showSelectionCount
+              ? descendants.where(widget.selected.contains).length
+              : 0;
           final bool expanded = file == null && _isExpanded(node.path);
           return FileListRow(
             name: node.name,
             file: file,
-            metadata: file == null
-                ? '${descendants.length} 项 · ${FormatUtil.size(node.size)}'
-                : FormatUtil.size(node.size),
+            metadata: file != null
+                ? FormatUtil.size(node.size)
+                : widget.showSelectionCount
+                ? '${FormatUtil.size(node.size)} · $selectedCount/${descendants.length} 项'
+                : '${descendants.length} 项 · ${FormatUtil.size(node.size)}',
             depth: depth,
             isDirectory: file == null,
             expanded: expanded,

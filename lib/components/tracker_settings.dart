@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../engine/engine_config.dart';
 import '../utils/app_colors.dart';
@@ -80,17 +81,27 @@ class _TrackerSettingsState extends State<TrackerSettings> {
     final AppColors colors = AppColors(context);
     // Scaffold 避让键盘后会消耗子树中的底部 viewInsets。
     final bool keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
-    return CupertinoPageScaffold(
-      backgroundColor: colors.panel,
-      navigationBar: CupertinoNavigationBar(
-        middle: const Text('Tracker'),
-        trailing: CupertinoButton(
-          padding: EdgeInsets.zero,
-          onPressed: _saving || _invalid > 0 ? null : _save,
-          child: _saving ? const CupertinoActivityIndicator() : const Text('保存'),
+    return GlassScaffold(
+      backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
+      extendBody: false,
+      resizeToAvoidBottomInset: true,
+      appBar: GlassAppBar(
+        title: const Text('Tracker'),
+        leading: GlassIconButton(
+          icon: const Icon(CupertinoIcons.back),
+          semanticLabel: '返回',
+          onPressed: () => Navigator.of(context).maybePop(),
         ),
+        actions: [
+          GlassIconButton(
+            icon: _saving ? const CupertinoActivityIndicator() : const Icon(CupertinoIcons.check_mark),
+            semanticLabel: '保存',
+            onPressed: _saving || _invalid > 0 ? null : _save,
+          ),
+        ],
       ),
-      child: SafeArea(
+      body: SafeArea(
+        top: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
