@@ -18,7 +18,7 @@ class AddTaskPopup extends StatelessWidget {
       builder: (context, constraints) {
         final double keyboardHeight = MediaQuery.viewInsetsOf(context).bottom.clamp(0.0, constraints.maxHeight);
         final double availableHeight = constraints.maxHeight - keyboardHeight;
-        final double height = (constraints.maxHeight * 0.6).clamp(0.0, availableHeight);
+        final double height = (constraints.maxHeight * 0.7).clamp(0.0, availableHeight);
         return Align(
           alignment: Alignment.bottomCenter,
           child: Padding(

@@ -118,6 +118,7 @@ class _AddTorrentTaskState extends State<AddTorrentTask> {
               child: TorrentFilePage(
                 files: widget.files,
                 selected: _selected,
+                showSelectionCount: true,
                 onSelectionChanged: _submitting ? null : (selection) => setState(() => _selected = selection),
               ),
             ),

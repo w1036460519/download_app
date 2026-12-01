@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:path/path.dart' as p;
 
@@ -26,14 +27,17 @@ class FileIcon {
     // PDF
     'pdf': 'pdf',
     // 文档演示
-    'doc': 'presentation', 'docx': 'presentation', 'pages': 'presentation',
+    'doc': 'document', 'docx': 'document', 'pages': 'document',
     'ppt': 'presentation', 'pptx': 'presentation', 'key': 'presentation',
     // 表格
     'xls': 'spreadsheet', 'xlsx': 'spreadsheet', 'csv': 'spreadsheet',
     'numbers': 'spreadsheet',
     // 压缩包
     'zip': 'archive', 'rar': 'archive', '7z': 'archive', 'tar': 'archive',
-    'gz': 'archive', 'bz2': 'archive', 'xz': 'archive', 'dmg': 'archive',
+    'gz': 'archive', 'bz2': 'archive', 'xz': 'archive',
+    // 安装包
+    'dmg': 'installer', 'pkg': 'installer', 'apk': 'installer', 'exe': 'installer',
+    'msi': 'installer', 'deb': 'installer', 'rpm': 'installer', 'app': 'installer',
     // 代码
     'dart': 'code', 'java': 'code', 'kt': 'code', 'swift': 'code',
     'c': 'code', 'cpp': 'code', 'h': 'code', 'hpp': 'code',
@@ -46,8 +50,6 @@ class FileIcon {
     'iso': 'iso', 'img': 'iso',
     // BT 种子
     'torrent': 'torrent',
-    // 混合文件夹
-    'app': 'app',
   };
 
   /// 返回图标类别，供不同的图标组件共用文件扩展名映射。
@@ -63,7 +65,7 @@ class FileIcon {
   }
 
   /// 任务列表与文件列表共用的 Font Awesome 图标映射。
-  static FaIconData fontAwesome(String kind, {bool expanded = false}) => switch (kind) {
+  static FaIconData _fontAwesome(String kind, {bool expanded = false}) => switch (kind) {
     'folder' => expanded ? FontAwesomeIcons.solidFolderOpen : FontAwesomeIcons.solidFolder,
     'image' => FontAwesomeIcons.solidImage,
     'video' => FontAwesomeIcons.solidCirclePlay,
@@ -74,12 +76,22 @@ class FileIcon {
     'spreadsheet' => FontAwesomeIcons.tableCells,
     'archive' => FontAwesomeIcons.boxArchive,
     'code' => FontAwesomeIcons.code,
-    'webpage' => FontAwesomeIcons.internetExplorer,
     'iso' => FontAwesomeIcons.compactDisc,
     'torrent' => FontAwesomeIcons.link,
-    'app' => FontAwesomeIcons.solidWindowMaximize,
     _ => FontAwesomeIcons.solidFile,
   };
+
+  /// 文件列表与任务视图共用的图标，SVG 保留素材自身的配色。
+  static Widget build(String kind, AppColors colors, {required double size, bool expanded = false}) {
+    const svgKinds = {
+      'archive', 'document', 'image', 'installer', 'music',
+      'presentation', 'spreadsheet', 'text', 'unknown', 'video', 'webpage',
+    };
+    if (svgKinds.contains(kind)) {
+      return SvgPicture.asset('assets/icons/file_types/$kind.svg', width: size, height: size);
+    }
+    return FaIcon(_fontAwesome(kind, expanded: expanded), size: size, color: colors.fileIconColor(kind));
+  }
 
   /// 下载任务和详情页共用的双色文件图标卡片。
   static Widget tile(String path, AppColors colors, {double size = 44}) {
@@ -90,7 +102,7 @@ class FileIcon {
       height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(color: colors.fileTileBackground(accent), borderRadius: BorderRadius.circular(8)),
-      child: FaIcon(fontAwesome(kind), size: size * 24 / 44, color: accent),
+      child: build(kind, colors, size: size * 24 / 44),
     );
   }
 }

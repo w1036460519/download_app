@@ -1,6 +1,8 @@
 import 'dart:ui' show AppExitResponse;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+// ignore: deprecated_member_use
+import 'package:flutter_localizations/flutter_localizations.dart' show GlobalMaterialLocalizations;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'engine/download_task_handler.dart';
@@ -15,7 +17,16 @@ import 'utils/responsive_layout.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await LiquidGlassWidgets.initialize();
-  runApp(LiquidGlassWidgets.wrap(child: const MyApp()));
+  runApp(
+    LiquidGlassWidgets.wrap(
+      adaptiveConfig: const GlassAdaptiveScopeConfig(
+        minQuality: GlassQuality.standard,
+        maxQuality: GlassQuality.premium,
+      ),
+      adaptiveQuality: true,
+      child: const MyApp(),
+    ),
+  );
 }
 
 class MyApp extends StatefulWidget {
@@ -110,7 +121,12 @@ class _MyAppState extends State<MyApp> {
           child: CupertinoApp(
             title: '轻取',
             debugShowCheckedModeBanner: false,
-            localizationsDelegates: const [GlobalCupertinoLocalizations.delegate],
+            localizationsDelegates: const [
+              GlobalCupertinoLocalizations.delegate,
+              // Chewie 的 Material 菜单通过 Navigator 打开独立路由。
+              // ignore: deprecated_member_use
+              GlobalMaterialLocalizations.delegate,
+            ],
             supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
             theme: CupertinoThemeData(brightness: brightness, primaryColor: AppColors.primary),
             // liquid_glass_widgets 仍从 Flutter SDK 读取 Cupertino 主题和本地化。

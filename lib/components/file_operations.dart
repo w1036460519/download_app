@@ -4,6 +4,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import '../engine/models/task_file.dart';
 import '../utils/format_util.dart';
 import '../utils/app_colors.dart';
+import '../utils/file_icon.dart';
 import 'list_search_bar.dart';
 
 enum FileCategory {
@@ -15,17 +16,19 @@ enum FileCategory {
 
   final String label;
 
-  Color color(AppColors colors) => switch (this) {
-    video => colors.videoAccent,
-    image => colors.imageAccent,
-    other => colors.otherAccent,
+  Color get color => switch (this) {
+    video => const Color(0xFF1296DB),
+    image => const Color(0xFFFFC757),
+    other => const Color(0xFFCCCCCC),
   };
 
   static FileCategory of(TaskFile file) {
-    final String extension = file.name.split('.').last.toLowerCase();
-    if (const {'mp4', 'mkv', 'mov', 'avi', 'webm', 'm4v', 'ts'}.contains(extension)) return video;
-    if (const {'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'bmp', 'svg'}.contains(extension)) return image;
-    return other;
+    if (file.isDirectory) return other;
+    return switch (FileIcon.kindOf(file.name)) {
+      'video' => video,
+      'image' => image,
+      _ => other,
+    };
   }
 }
 
@@ -68,15 +71,15 @@ class FileOperations extends StatelessWidget {
           child: SizedBox(
             height: 4,
             child: ColoredBox(
-              color: colors.mutedSurface,
+              color: segments.isEmpty ? colors.mutedSurface : CupertinoColors.transparent,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   for (int index = 0; index < segments.length; index++) ...[
-                    if (index > 0) SizedBox(width: 2, child: ColoredBox(color: colors.panel)),
+                    if (index > 0) const SizedBox(width: 2),
                     Expanded(
                       flex: sizes[segments[index]]!,
-                      child: ColoredBox(color: segments[index].color(colors)),
+                      child: ColoredBox(color: segments[index].color),
                     ),
                   ],
                 ],
@@ -95,7 +98,7 @@ class FileOperations extends StatelessWidget {
                   children: [
                     TextSpan(
                       text: '● ',
-                      style: TextStyle(color: category.color(colors)),
+                      style: TextStyle(color: category.color),
                     ),
                     TextSpan(
                       text: '${category.label} ${FormatUtil.size(sizes[category]!)}',
@@ -149,6 +152,9 @@ class FileCategoryFilters extends StatelessWidget {
     if (glass) {
       return GlassSegmentedControl.scrollable(
         height: 36,
+        borderRadius: 8,
+        selectedTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+        unselectedTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
         labelPadding: const EdgeInsets.symmetric(horizontal: 12),
         segments: [for (final filter in filters) GlassSegment(label: label(filter))],
         selectedIndex: filters.indexOf(category),

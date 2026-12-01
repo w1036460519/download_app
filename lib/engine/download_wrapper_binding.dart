@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:download_app/task_status.dart';
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'models/dw_result.dart';
 import 'models/task_file.dart';
@@ -115,12 +116,13 @@ class DownloadWrapperBinding {
       // Windows
       Abi.windowsX64 => 'download-windows-x64.dll',
       Abi.windowsArm64 => 'download-windows-arm64.dll',
-      // Android：仅支持 arm64（真机）和 x64（模拟器）
+      // Android：按进程 ABI 选择，真机和模拟器可以使用同一架构。
       Abi.androidArm64 => 'download-android-arm64.so',
       Abi.androidX64 => 'download-android-x64.so',
       _ => throw UnsupportedError('Unsupported ABI: ${Abi.current()}'),
     };
 
+    debugPrint('[DownloadWrapper] libName=$libName');
     try {
       return DynamicLibrary.open(libName);
     } catch (_) {
@@ -436,14 +438,8 @@ class DownloadWrapperBinding {
   /// 与 resume_data，无需再由上层重建参数结构。
   static OperationResult resumeTask(TaskKey key) => _toResult(_callAction(_dwResumeTask, _identity(key)), key);
 
-  static OperationResult setFilePriority(TaskKey key, int fileIndex, int priority) => _toResult(
-    _callAction(_dwSetFilePriority, {
-      ..._identity(key),
-      'file_indexes': [fileIndex],
-      'file_priority': priority,
-    }),
-    key,
-  );
+  static OperationResult setFilePriority(TaskKey key, List<int> fileIndexes) =>
+      _toResult(_callAction(_dwSetFilePriority, {..._identity(key), 'file_indexes': fileIndexes}), key);
 
   static bool get supportsFilePriority => _dwSetFilePriority != null;
 

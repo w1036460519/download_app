@@ -1,10 +1,10 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:lottie/lottie.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../utils/app_colors.dart';
 
-/// 任务和文件列表共用的圆形勾选框。
-class ListSelectionCheckbox extends StatefulWidget {
+/// 文件列表的圆形勾选框，图标样式与任务列表一致。
+class ListSelectionCheckbox extends StatelessWidget {
   const ListSelectionCheckbox({
     super.key,
     required this.value,
@@ -19,93 +19,47 @@ class ListSelectionCheckbox extends StatefulWidget {
   final bool tristate;
 
   @override
-  State<ListSelectionCheckbox> createState() => _ListSelectionCheckboxState();
+  Widget build(BuildContext context) {
+    final checkbox = CupertinoCheckbox(
+      shape: const CircleBorder(),
+      tapTargetSize: const Size(44, 20),
+      value: value,
+      tristate: tristate,
+      activeColor: activeColor,
+      side: BorderSide(color: AppColors(context).controlOutline, width: 1.5),
+      onChanged: onChanged,
+    );
+
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        // 由原控件保留点击、键盘操作和无障碍语义。
+        Opacity(opacity: 0, alwaysIncludeSemantics: true, child: checkbox),
+        IgnorePointer(
+          child: ListSelectionIcon(value: value, activeColor: activeColor),
+        ),
+      ],
+    );
+  }
 }
 
-class _ListSelectionCheckboxState extends State<ListSelectionCheckbox> with SingleTickerProviderStateMixin {
-  static const _asset = 'assets/icons/checkmark.circle.fill.json';
+/// 列表与对话框共用的三态勾选图标。
+class ListSelectionIcon extends StatelessWidget {
+  const ListSelectionIcon({super.key, required this.value, required this.activeColor});
 
-  late final _controller = AnimationController(vsync: this, value: widget.value == true ? 1 : 0);
-  late final _composition = AssetLottie(_asset).load();
-
-  @override
-  void didUpdateWidget(covariant ListSelectionCheckbox oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.value == widget.value) return;
-
-    final target = widget.value == true ? 1.0 : 0.0;
-    if (_controller.duration == null ||
-        oldWidget.value == null ||
-        widget.value == null ||
-        MediaQuery.disableAnimationsOf(context)) {
-      _controller.value = target;
-    } else if (widget.value == true) {
-      _controller.forward();
-    } else {
-      _controller.reverse();
-    }
-  }
+  final bool? value;
+  final Color activeColor;
 
   @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Transform.scale(
-    scale: 1.25,
-    transformHitTests: false,
-    child: FutureBuilder<LottieComposition>(
-      future: _composition,
-      builder: (context, snapshot) {
-        final composition = snapshot.data;
-        final showAnimation = composition != null && widget.value != null;
-        final colors = AppColors(context);
-        // 只替换可见图层的颜色，保留遮罩和原始关键帧。
-        final delegates = LottieDelegates(
-          values: [
-            ValueDelegate.color(const ['Blue Fill', 'Fill'], value: widget.activeColor),
-            ValueDelegate.strokeColor(const [
-              'Empty Ring',
-              'Stroke',
-            ], value: colors.controlOutline),
-          ],
-        );
-        // 保留原控件的点击区域、键盘交互和三态语义。
-        return Stack(
-          alignment: Alignment.center,
-          children: [
-            Opacity(
-              opacity: showAnimation ? 0 : 1,
-              alwaysIncludeSemantics: true,
-              child: CupertinoCheckbox(
-                shape: const CircleBorder(),
-                tapTargetSize: const Size(44, 20),
-                value: widget.value,
-                tristate: widget.tristate,
-                activeColor: widget.activeColor,
-                side: BorderSide(color: colors.controlOutline, width: 1.5),
-                onChanged: widget.onChanged,
-              ),
-            ),
-            if (showAnimation)
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: Center(
-                    child: Lottie(
-                      composition: composition,
-                      controller: _controller..duration = composition.duration,
-                      delegates: delegates,
-                      width: 23,
-                      height: 23,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        );
+  Widget build(BuildContext context) {
+    return FaIcon(
+      switch (value) {
+        true => FontAwesomeIcons.solidCircleCheck,
+        false => FontAwesomeIcons.circle,
+        null => FontAwesomeIcons.circleMinus,
       },
-    ),
-  );
+      size: 20,
+      color: value == false ? CupertinoColors.systemGrey.resolveFrom(context) : activeColor,
+    );
+  }
 }

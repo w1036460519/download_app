@@ -1,9 +1,9 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../engine/models/task_file.dart';
 import '../utils/file_icon.dart';
 import '../utils/app_colors.dart';
+import 'file_segment_bar.dart';
 import 'list_selection_checkbox.dart';
 import 'middle_ellipsis_text.dart';
 
@@ -19,11 +19,9 @@ class FileListRow extends StatelessWidget {
     this.expanded = false,
     this.showProgress = false,
     this.onTap,
-    this.onLongPress,
     this.trailing,
     this.onToggle,
     this.checked,
-    this.fullWidth = false,
   });
 
   static const double _iconWidth = 45;
@@ -42,18 +40,15 @@ class FileListRow extends StatelessWidget {
   final bool expanded;
   final bool showProgress;
   final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
   final Widget? trailing;
   final VoidCallback? onToggle;
   final bool? checked;
-  final bool fullWidth;
 
   @override
   Widget build(BuildContext context) {
     final AppColors colors = AppColors(context);
     final String kind = FileIcon.kindOf(name);
     final String iconKind = isDirectory ? 'folder' : (kind == 'folder' ? 'unknown' : kind);
-    final icon = FileIcon.fontAwesome(iconKind, expanded: expanded);
     final TaskFile? entry = file;
     final int? downloaded = entry?.totalDone;
     final bool progress =
@@ -68,14 +63,12 @@ class FileListRow extends StatelessWidget {
         : null;
     final TextStyle metadataStyle = colors.itemMetadataStyle;
     final Widget row = Padding(
-      padding: fullWidth
-          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 8)
-          : EdgeInsetsDirectional.fromSTEB(_startPadding(depth), 7, 10, 7),
+      padding: EdgeInsetsDirectional.fromSTEB(_startPadding(depth), 7, 10, 7),
       child: Row(
         children: [
           SizedBox(
-            width: fullWidth ? 36 : _iconWidth,
-            child: Center(child: FaIcon(icon, size: 36, color: colors.fileIconColor(iconKind))),
+            width: _iconWidth,
+            child: Center(child: FileIcon.build(iconKind, colors, size: 36, expanded: expanded)),
           ),
           const SizedBox(width: _iconGap),
           Expanded(
@@ -104,7 +97,7 @@ class FileListRow extends StatelessWidget {
                             style: metadataStyle,
                             maxLines: 1,
                           ),
-                          Expanded(child: _segmentBar(entry, colors)),
+                          Expanded(child: FileSegmentBar(file: entry)),
                         ],
                       ],
                     ),
@@ -112,111 +105,34 @@ class FileListRow extends StatelessWidget {
               ],
             ),
           ),
-          if (fullWidth && (onToggle != null || trailing != null || isDirectory)) const SizedBox(width: _iconGap),
-          if (!fullWidth || (onToggle == null && (trailing != null || isDirectory)))
-            trailing ??
-                SizedBox(
-                  width: 20,
-                  child: isDirectory
-                      ? Align(
-                          alignment: AlignmentDirectional.centerEnd,
-                          child: Icon(
-                            expanded ? CupertinoIcons.chevron_down : CupertinoIcons.chevron_right,
-                            size: 12,
-                            color: colors.secondary,
-                          ),
-                        )
-                      : null,
-                ),
+          trailing ??
+              SizedBox(
+                width: 20,
+                child: isDirectory
+                    ? Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: Icon(
+                          expanded ? CupertinoIcons.chevron_down : CupertinoIcons.chevron_right,
+                          size: 12,
+                          color: colors.secondary,
+                        ),
+                      )
+                    : null,
+              ),
           if (onToggle != null)
             ListSelectionCheckbox(
               value: checked,
               tristate: true,
-              activeColor: colors.action,
+              activeColor: CupertinoColors.systemBlue.resolveFrom(context),
               onChanged: (_) => onToggle?.call(),
             ),
         ],
       ),
     );
-    if (onTap == null && onLongPress == null) return row;
-    if (fullWidth) {
-      return _InteractiveFileRow(selected: checked == true, onTap: onTap, onLongPress: onLongPress, child: row);
-    }
+    if (onTap == null) return row;
     return Semantics(
       button: true,
-      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, onLongPress: onLongPress, child: row),
-    );
-  }
-
-  Widget _segmentBar(TaskFile file, AppColors colors) => ClipRRect(
-    borderRadius: BorderRadius.circular(2),
-    child: SizedBox(
-      height: 4,
-      child: LayoutBuilder(
-        builder: (context, constraints) => Stack(
-          fit: StackFit.expand,
-          children: [
-            ColoredBox(color: colors.mutedSurface),
-            // 区间结束字节也属于该分段，绘制宽度时转换成开区间。
-            for (final FileSegment segment in file.segments)
-              if (segment.status != FileSegmentStatus.notDownloaded &&
-                  segment.end >= segment.start &&
-                  segment.start < file.totalSize &&
-                  segment.end >= 0)
-                Positioned(
-                  left: constraints.maxWidth * segment.start.clamp(0, file.totalSize) / file.totalSize,
-                  right:
-                      constraints.maxWidth *
-                      (file.totalSize - (segment.end + 1).clamp(0, file.totalSize)) /
-                      file.totalSize,
-                  top: 0,
-                  bottom: 0,
-                  child: ColoredBox(
-                    color: segment.status == FileSegmentStatus.downloaded ? colors.action : colors.error,
-                  ),
-                ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-class _InteractiveFileRow extends StatefulWidget {
-  const _InteractiveFileRow({required this.selected, this.onTap, this.onLongPress, required this.child});
-
-  final bool selected;
-  final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-  final Widget child;
-
-  @override
-  State<_InteractiveFileRow> createState() => _InteractiveFileRowState();
-}
-
-class _InteractiveFileRowState extends State<_InteractiveFileRow> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors(context);
-    final selected = widget.selected ? colors.action.withValues(alpha: 0.14) : CupertinoColors.transparent;
-    final overlay = _pressed ? Color.alphaBlend(colors.pressedOverlay, selected) : selected;
-    return Semantics(
-      button: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        onLongPress: widget.onLongPress,
-        child: DecoratedBox(
-          position: DecorationPosition.foreground,
-          decoration: BoxDecoration(color: overlay),
-          child: widget.child,
-        ),
-      ),
+      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: row),
     );
   }
 }
