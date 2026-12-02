@@ -5,7 +5,6 @@ import '../engine/models/task_file.dart';
 import '../utils/format_util.dart';
 import '../utils/app_colors.dart';
 import '../utils/file_icon.dart';
-import 'list_search_bar.dart';
 
 enum FileCategory {
   video('视频'),
@@ -32,31 +31,30 @@ enum FileCategory {
   }
 }
 
-/// 搜索、分类筛选和批量选择入口，操作范围由页面决定。
+/// 分类筛选和批量选择入口，操作范围由页面决定。
 class FileOperations extends StatelessWidget {
   const FileOperations({
     super.key,
     required this.files,
     required this.category,
-    required this.onQueryChanged,
     required this.onCategoryChanged,
     this.secondaryLabel,
+    this.glassFilters = false,
     this.onSelectAll,
     this.onSecondary,
   });
 
   final List<TaskFile> files;
   final FileCategory? category;
-  final ValueChanged<String> onQueryChanged;
   final ValueChanged<FileCategory?> onCategoryChanged;
   final String? secondaryLabel;
+  final bool glassFilters;
   final VoidCallback? onSelectAll;
   final VoidCallback? onSecondary;
 
   @override
   Widget build(BuildContext context) {
     final AppColors colors = AppColors(context);
-    const double sectionGap = 8;
     final Map<FileCategory, int> sizes = {for (final item in FileCategory.values) item: 0};
     for (final TaskFile file in files) {
       final FileCategory item = FileCategory.of(file);
@@ -111,15 +109,25 @@ class FileOperations extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 8),
-        ListSearchBar(
-          placeholder: '搜索文件名',
-          onQueryChanged: onQueryChanged,
-          secondaryLabel: secondaryLabel,
-          onSelectAll: onSelectAll,
-          onSecondary: onSecondary,
+        if (secondaryLabel case final String label) ...[
+          Wrap(
+            spacing: 6,
+            children: [
+              CupertinoButton(sizeStyle: CupertinoButtonSize.small, onPressed: onSelectAll, child: const Text('全选')),
+              CupertinoButton(sizeStyle: CupertinoButtonSize.small, onPressed: onSecondary, child: Text(label)),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: FileCategoryFilters(
+            files: files,
+            category: category,
+            onCategoryChanged: onCategoryChanged,
+            glass: glassFilters,
+          ),
         ),
-        const SizedBox(height: sectionGap),
-        FileCategoryFilters(files: files, category: category, onCategoryChanged: onCategoryChanged),
       ],
     );
   }
@@ -153,9 +161,9 @@ class FileCategoryFilters extends StatelessWidget {
       return GlassSegmentedControl.scrollable(
         height: 36,
         borderRadius: 8,
-        selectedTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+        selectedTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
         unselectedTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-        labelPadding: const EdgeInsets.symmetric(horizontal: 12),
+        labelPadding: const EdgeInsets.symmetric(horizontal: 16),
         segments: [for (final filter in filters) GlassSegment(label: label(filter))],
         selectedIndex: filters.indexOf(category),
         onSegmentSelected: (index) => onCategoryChanged(filters[index]),

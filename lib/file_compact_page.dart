@@ -510,7 +510,8 @@ class _FileCompactPageState extends State<FileCompactPage> {
     final String? error = await LocalVideoPlayer.open(
       context,
       file,
-      taskKey: file.taskId == null ? null : _tasks.byNaturalKey(file.taskId!)?.key,
+      playlist: _files.toList()..sort(_compareFiles),
+      taskKeyFor: (item) => item.taskId == null ? null : _tasks.byNaturalKey(item.taskId!)?.key,
     );
     if (!mounted) return;
     if (error == null) {

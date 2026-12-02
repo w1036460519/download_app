@@ -93,11 +93,7 @@ class TorrentFilePage extends StatefulWidget {
 
 class _TorrentFilePageState extends State<TorrentFilePage> {
   final Set<String> _expanded = {};
-  final Set<String> _searchCollapsed = {};
-  String _query = '';
   FileCategory? _category;
-
-  bool _isExpanded(String path) => _query.isEmpty ? _expanded.contains(path) : !_searchCollapsed.contains(path);
 
   void _toggleFiles(List<TaskFile> files) {
     final next = {...widget.selected};
@@ -112,15 +108,12 @@ class _TorrentFilePageState extends State<TorrentFilePage> {
   @override
   Widget build(BuildContext context) {
     final bool selectable = widget.onSelectionChanged != null;
-    final List<TaskFile> visible = widget.files
-        .where(
-          (file) =>
-              (_category == null || FileCategory.of(file) == _category) && file.name.toLowerCase().contains(_query),
-        )
-        .toList();
+    final visible = _category == null
+        ? widget.files
+        : widget.files.where((file) => FileCategory.of(file) == _category).toList();
     final roots = TorrentFileNode.buildTree(widget.files);
-    final filtered = _category == null && _query.isEmpty ? roots : TorrentFileNode.buildTree(visible);
-    // 用完整树判断是否省略顶层目录，避免搜索时改变展示层级。
+    final filtered = _category == null ? roots : TorrentFileNode.buildTree(visible);
+    // 用完整树判断是否省略顶层目录，避免分类筛选时改变展示层级。
     final displayRoots = roots.length == 1 && !roots.single.isFile && filtered.isNotEmpty
         ? filtered.single.children
         : filtered;
@@ -128,12 +121,12 @@ class _TorrentFilePageState extends State<TorrentFilePage> {
     void appendRows(List<TorrentFileNode> nodes, int depth) {
       for (final node in nodes) {
         rows.add((node: node, depth: depth));
-        if (!node.isFile && _isExpanded(node.path)) appendRows(node.children, depth + 1);
+        if (!node.isFile && _expanded.contains(node.path)) appendRows(node.children, depth + 1);
       }
     }
 
     appendRows(displayRoots, 0);
-    // 窗口较矮或键盘弹出时，搜索和筛选区域也能滚动。
+    // 窗口较矮时，筛选区域随列表滚动。
     return NestedScrollView(
       headerSliverBuilder: (context, innerBoxIsScrolled) => [
         SliverToBoxAdapter(
@@ -142,10 +135,7 @@ class _TorrentFilePageState extends State<TorrentFilePage> {
             child: FileOperations(
               files: widget.files,
               category: _category,
-              onQueryChanged: (value) => setState(() {
-                _query = value.trim().toLowerCase();
-                _searchCollapsed.clear();
-              }),
+              glassFilters: !selectable,
               onCategoryChanged: (value) => setState(() => _category = value),
               secondaryLabel: selectable ? '反选' : null,
               onSelectAll: visible.isEmpty
@@ -174,7 +164,7 @@ class _TorrentFilePageState extends State<TorrentFilePage> {
           final int selectedCount = selectable || widget.showSelectionCount
               ? descendants.where(widget.selected.contains).length
               : 0;
-          final bool expanded = file == null && _isExpanded(node.path);
+          final bool expanded = file == null && _expanded.contains(node.path);
           return FileListRow(
             name: node.name,
             file: file,
@@ -192,8 +182,7 @@ class _TorrentFilePageState extends State<TorrentFilePage> {
             onToggle: selectable ? () => _toggleFiles(descendants) : null,
             onTap: file == null
                 ? () => setState(() {
-                    final toggled = _query.isEmpty ? _expanded : _searchCollapsed;
-                    if (!toggled.remove(node.path)) toggled.add(node.path);
+                    if (!_expanded.remove(node.path)) _expanded.add(node.path);
                   })
                 : widget.onFileTap == null
                 ? null

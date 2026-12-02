@@ -1,69 +1,75 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
-import 'package:chewie/chewie.dart';
-// Chewie 1.17.4 的内置控件使用这个通知器同步显隐。
-// ignore: implementation_imports
-import 'package:chewie/src/notifiers/player_notifier.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 // ignore: deprecated_member_use
-import 'package:flutter/material.dart' as material;
+import 'package:flutter/material.dart'
+    show
+        Material,
+        MaterialType,
+        RectangularSliderTrackShape,
+        RoundSliderThumbShape,
+        Slider,
+        SliderTheme,
+        SliderThemeData;
 import 'package:flutter/services.dart';
-// ignore: deprecated_member_use
-import 'package:flutter_localizations/flutter_localizations.dart' show GlobalMaterialLocalizations;
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
-import 'package:provider/provider.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:video_player/video_player.dart';
 import 'package:volume_controller/volume_controller.dart';
 
 import '../engine/download_wrapper_binding.dart';
+import '../local_store.dart';
 import '../utils/app_colors.dart';
 
+enum _Panel { playlist, speed, settings }
+
 class LocalVideoPlayer extends StatefulWidget {
-  const LocalVideoPlayer({super.key, required this.file, required this.returnOrientation, this.taskId});
+  const LocalVideoPlayer._({
+    required this.files,
+    required this.initialIndex,
+    required this.returnOrientation,
+    required this.taskKeys,
+  });
 
-  // 临时验证直接读本地文件，切回 false 即恢复代理。
-  static const _localPlaybackOnly = true;
-
-  final TaskFile file;
-  final String? taskId;
+  final List<TaskFile> files;
+  final int initialIndex;
   final Orientation returnOrientation;
+  final List<TaskKey?> taskKeys;
 
   static bool supportsFile(TaskFile file) {
     final name = file.name.toLowerCase();
     return !file.isDirectory && (name.endsWith('.mp4') || name.endsWith('.mp3'));
   }
 
-  /// 从下载任务和目录浏览共用的播放入口打开本地文件或 BT 代理。
-  static Future<String?> open(BuildContext context, TaskFile file, {TaskKey? taskKey}) async {
+  static Future<String?> open(
+    BuildContext context,
+    TaskFile file, {
+    Iterable<TaskFile> playlist = const [],
+    TaskKey? Function(TaskFile)? taskKeyFor,
+  }) async {
     if (!Platform.isIOS && !Platform.isAndroid) return '此平台暂不支持视频播放';
     if (!supportsFile(file)) return '仅支持播放 MP4 和 MP3 文件';
-    if (file.totalSize <= 0) return '播放文件为空';
-    final bool partial = (taskKey != null || file.taskId != null) && (file.totalDone ?? 0) < file.totalSize;
-    if (partial) {
-      if (taskKey?.keyType != kKeyTypeBt || file.fileIndex < 0 || file.prioritize == 0 || file.fullPath.isEmpty) {
-        return '请先将文件加入下载';
-      }
-      if (_localPlaybackOnly && !await File(file.fullPath).exists()) return '本地文件尚未就绪';
-      if (!context.mounted) return null;
-      final String id = taskKey!.naturalKey;
-      await _pushPlayer(context, file, taskId: id);
-      return null;
+    final files = <TaskFile>[
+      for (final item in playlist)
+        if (supportsFile(item)) item,
+    ];
+    var index = files.indexWhere((item) => item.fullPath == file.fullPath);
+    if (index < 0) {
+      index = files.length;
+      files.add(file);
+    } else {
+      files[index] = file;
     }
-    if (file.fullPath.isEmpty || !await File(file.fullPath).exists()) return '找不到已下载的视频文件';
-    if (!context.mounted) return null;
-    await _pushPlayer(context, file);
-    return null;
-  }
-
-  static Future<void> _pushPlayer(BuildContext context, TaskFile file, {String? taskId}) async {
-    final returnOrientation = MediaQuery.orientationOf(context);
+    final orientation = MediaQuery.orientationOf(context);
+    final taskKeys = [for (final item in files) taskKeyFor?.call(item)];
     await Navigator.of(context).push<void>(
       CupertinoPageRoute<void>(
-        builder: (_) => LocalVideoPlayer(file: file, taskId: taskId, returnOrientation: returnOrientation),
+        builder: (_) =>
+            LocalVideoPlayer._(files: files, initialIndex: index, returnOrientation: orientation, taskKeys: taskKeys),
       ),
     );
+    return null;
   }
 
   @override
@@ -71,527 +77,1015 @@ class LocalVideoPlayer extends StatefulWidget {
 }
 
 class _LocalVideoPlayerState extends State<LocalVideoPlayer> {
+  static const _playerWindow = MethodChannel('leopard/player_window');
+  static const _speeds = [0.5, 1.0, 1.5, 2.0];
+  static const _androidFasterSpeeds = [2.5, 3.0];
+  static const _panelDelay = Duration(seconds: 6);
+
+  late int _index = widget.initialIndex;
   VideoPlayerController? _video;
-  ChewieController? _chewie;
-  Timer? _startupTimeout;
+  Future<void> _release = Future<void>.value();
+  Future<void> _rotation = Future<void>.value();
+  Future<void> _levelWrite = Future<void>.value();
   Timer? _saveTimer;
-  bool _proxyStarted = false;
-  bool _changedOrientation = false;
+  Timer? _hideTimer;
+  Timer? _panelTimer;
+  Timer? _levelTimer;
+  int _request = 0;
+  int _seekGesture = 0;
+  bool _releasingInitializedVideo = false;
+  final Map<int, int> _savedPositions = {};
+  int _levelRevision = 0;
+  LocalStore? _store;
+  bool _autoPlayNext = true;
+  bool _savingAutoPlay = false;
+  bool _autoPlaySaveFailed = false;
+  bool _statusBarHidden = false;
+  bool _ready = false;
+  bool _completionHandled = false;
+  bool _closing = false;
+  bool _allowPop = false;
+  bool _controls = true;
+  bool _orientationChanged = false;
   bool _brightnessChanged = false;
-  int _lastSavedPositionMs = -1;
+  bool _draggingPanel = false;
+  bool _holdSpeed = false;
   String? _error;
+  _Panel? _panel;
+  _Panel _panelContent = _Panel.playlist;
+  double _speed = 1;
+  double _brightness = 0.5;
+  double _volume = 0.5;
+  double? _seekMs;
+  bool? _brightnessGesture;
+  String? _gestureLabel;
 
   @override
   void initState() {
     super.initState();
-    _startupTimeout = Timer(const Duration(seconds: 45), () => _fail('视频加载超时'));
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
-    unawaited(_start());
+    unawaited(_load(_index, adaptOrientation: true));
+    unawaited(_readLevels());
+    if (Platform.isAndroid) {
+      _statusBarHidden = true;
+      unawaited(_setStatusBarHidden(true));
+    }
   }
 
-  Future<void> _start() async {
+  Future<void> _loadAutoPlaySetting() => _run(() async {
+    final store = await LocalStore.instance;
+    if (!mounted || _closing) return;
+    setState(() {
+      _store = store;
+      _autoPlayNext = store.getAutoPlayNextVideo();
+    });
+  });
+
+  Future<void> _setAutoPlayNext(bool enabled) async {
+    final store = _store;
+    if (store == null || _savingAutoPlay) return;
+    final previous = _autoPlayNext;
+    setState(() {
+      _autoPlayNext = enabled;
+      _savingAutoPlay = true;
+      _autoPlaySaveFailed = false;
+    });
+    _panelTimer?.cancel();
+    bool saved = false;
+    await _run(() async {
+      saved = await store.setAutoPlayNextVideo(enabled);
+    });
+    if (!mounted || _closing) return;
+    setState(() {
+      _savingAutoPlay = false;
+      if (!saved) _autoPlayNext = previous;
+      _autoPlaySaveFailed = !saved;
+    });
+    _schedulePanel();
+  }
+
+  Future<void> _setStatusBarHidden(bool hidden) =>
+      _run(() => _playerWindow.invokeMethod<void>('setStatusBarHidden', hidden));
+
+  Future<void> _restoreStatusBar() async {
+    if (!_statusBarHidden) return;
+    _statusBarHidden = false;
+    await _setStatusBarHidden(false);
+  }
+
+  Future<void> _readLevels() => _run(() async {
+    final revision = _levelRevision;
+    final brightness = await ScreenBrightness.instance.application;
+    final volume = await VolumeController.instance.getVolume();
+    if (!mounted || _closing || revision != _levelRevision) return;
+    setState(() {
+      _brightness = brightness.clamp(0.0, 1.0);
+      _volume = volume.clamp(0.0, 1.0);
+    });
+  });
+
+  bool _current(int request) => mounted && !_closing && request == _request;
+
+  Future<void> _load(int index, {bool adaptOrientation = false}) async {
+    if (_closing) return;
+    final request = ++_request;
+    _saveProgress();
+    _detachVideo();
+    setState(() {
+      _index = index;
+      _ready = false;
+      _completionHandled = false;
+      _error = null;
+      _seekMs = null;
+      _holdSpeed = false;
+      _gestureLabel = null;
+      _controls = true;
+    });
+    _hideTimer?.cancel();
+
     try {
-      final file = widget.file;
-      final taskId = widget.taskId;
-      final source = LocalVideoPlayer._localPlaybackOnly
-          ? null
-          : taskId == null
-          ? DownloadWrapperBinding.startFilePlaybackProxy(file.fullPath)
-          : DownloadWrapperBinding.startPlaybackProxy(taskId, file.fileIndex);
-      if (!LocalVideoPlayer._localPlaybackOnly && taskId != null && source == null) {
-        _fail('无法启动播放代理，请检查下载任务后重试');
+      if (_store == null) await _loadAutoPlaySetting();
+      await _release.timeout(const Duration(seconds: 8));
+      if (!_current(request)) return;
+      final file = widget.files[index];
+      if (file.totalSize <= 0) {
+        _fail('播放文件为空');
         return;
       }
-      _proxyStarted = source != null;
-      final video = source == null
-          ? VideoPlayerController.file(File(file.fullPath))
-          : VideoPlayerController.networkUrl(source);
+      final taskKey = widget.taskKeys[index];
+      final partial = (taskKey != null || file.taskId != null) && (file.totalDone ?? 0) < file.totalSize;
+      if (partial && (taskKey?.keyType != kKeyTypeBt || file.fileIndex < 0 || file.prioritize == 0)) {
+        _fail('请先将文件加入下载');
+        return;
+      }
+      if (file.fullPath.isEmpty || !await File(file.fullPath).exists()) {
+        if (_current(request)) _fail('本地文件尚未就绪');
+        return;
+      }
+      if (!_current(request)) return;
+      final video = VideoPlayerController.file(File(file.fullPath));
       _video = video;
-      video.addListener(_onVideoChanged);
-      await video.initialize();
-      if (!mounted || _error != null) return;
-      final saved = file.playbackPositionMs;
+      await video.initialize().timeout(const Duration(seconds: 45));
+      if (!_current(request)) return;
+
+      final saved = _savedPositions[index] ?? file.playbackPositionMs;
       if (saved > 0 && saved < video.value.duration.inMilliseconds) {
         await video.seekTo(Duration(milliseconds: saved));
       }
-      if (!mounted || _error != null) return;
-      final size = video.value.size;
-      final landscape = size.width > size.height;
-      final orientation = landscape ? _landscape : _portrait;
-      final chewie = ChewieController(
-        videoPlayerController: video,
-        allowMuting: false,
-        allowFullScreen: false,
-        allowPlaybackSpeedChanging: false,
-        showOptions: false,
-        customControls: _PlaybackGestures(
-          video: video,
-          onBrightnessChanged: () => _brightnessChanged = true,
-          child: _ChewieControls(
-            title: file.name,
-            onBack: () => Navigator.maybePop(context),
-            onRotate: (orientation) {
-              _changedOrientation = true;
-              unawaited(
-                _runPlayerAction(
-                  () => SystemChrome.setPreferredOrientations(
-                    orientation == Orientation.landscape ? _landscape : _portrait,
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        playbackSpeeds: const [0.5, 1, 1.5, 2],
-      );
-      _startupTimeout?.cancel();
-      setState(() => _chewie = chewie);
-      if (size.width != size.height &&
-          widget.returnOrientation != (landscape ? Orientation.landscape : Orientation.portrait)) {
-        _changedOrientation = true;
-        unawaited(_runPlayerAction(() => SystemChrome.setPreferredOrientations(orientation)));
+      if (!_current(request)) return;
+      if (adaptOrientation && video.value.size.width != video.value.size.height) {
+        final size = video.value.size;
+        final orientation = size.width > size.height ? Orientation.landscape : Orientation.portrait;
+        await _rotate(orientation);
       }
+      if (!_current(request)) return;
+
+      await video.setPreventsDisplaySleepDuringVideoPlayback(true);
+      if (!_current(request)) return;
+      while (video.value.playbackSpeed != _speed) {
+        await video.setPlaybackSpeed(_speed);
+        if (!_current(request)) return;
+      }
+      video.addListener(_videoChanged);
+      setState(() => _ready = true);
       await video.play();
+      if (_current(request)) _scheduleControls();
     } catch (error) {
-      _fail(_playbackError(error.toString()));
-      debugPrint('Chewie 播放初始化失败：$error');
+      if (_current(request)) _fail(_playbackError(error));
     }
   }
 
-  static const _portrait = [DeviceOrientation.portraitUp];
-  static const _landscape = [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight];
-
-  String _playbackError(String description) {
-    final message = description.toLowerCase();
-    if (message.contains('decoder') || message.contains('decode') || message.contains('format_unsupported')) {
+  String _playbackError(Object error) {
+    final message = error.toString().toLowerCase();
+    if (message.contains('decoder') ||
+        message.contains('decode') ||
+        message.contains('mediacodec') ||
+        message.contains('format_unsupported')) {
       return '当前设备无法解码此视频';
     }
-    if (message.contains('not found') || message.contains('404')) return '找不到播放文件';
-    if (message.contains('timeout') || message.contains('timed out')) return '视频加载超时';
-    return '无法播放此文件';
+    if (error is TimeoutException) return '视频加载超时';
+    return '无法播放此文件，文件可能损坏或格式不受支持';
   }
 
-  void _onVideoChanged() {
+  void _videoChanged() {
     final value = _video?.value;
-    if (value == null) return;
+    if (value == null || _closing) return;
     if (value.errorDescription case final String error) {
-      debugPrint('Chewie 播放失败：$error');
-      _fail(_playbackError(error));
-    } else if (value.isCompleted) {
+      final request = _request;
+      scheduleMicrotask(() {
+        if (_current(request)) _fail(_playbackError(error));
+      });
+    } else if (!value.isCompleted) {
+      _completionHandled = false;
+    } else if (!_completionHandled) {
+      _completionHandled = true;
       _saveProgress();
+      final request = _request;
+      scheduleMicrotask(() {
+        if (!_current(request) || !(_video?.value.isCompleted ?? false)) return;
+        if (_autoPlayNext && _index + 1 < widget.files.length) {
+          unawaited(_load(_index + 1));
+        } else {
+          setState(() => _controls = true);
+          _hideTimer?.cancel();
+        }
+      });
     }
+  }
+
+  void _fail(String message) {
+    ++_request;
+    _saveProgress();
+    _detachVideo();
+    _hideTimer?.cancel();
+    setState(() {
+      _error = message;
+      _ready = false;
+      _controls = true;
+      _seekMs = null;
+      _gestureLabel = null;
+    });
   }
 
   void _saveProgress() {
     final value = _video?.value;
-    if (value == null || !value.isInitialized) return;
+    if (!_ready || value == null || value.hasError) return;
     final duration = value.duration.inMilliseconds;
-    final position = value.position.inMilliseconds.clamp(0, duration);
+    final position = value.isCompleted ? duration : value.position.inMilliseconds.clamp(0, duration);
     if (duration > 0 &&
-        position != _lastSavedPositionMs &&
-        (position > 0 || _lastSavedPositionMs >= 0) &&
-        DownloadWrapperBinding.savePlaybackProgress(widget.file.fullPath, position, duration)) {
-      _lastSavedPositionMs = position;
+        position != (_savedPositions[_index] ?? widget.files[_index].playbackPositionMs) &&
+        DownloadWrapperBinding.savePlaybackProgress(widget.files[_index].fullPath, position, duration)) {
+      _savedPositions[_index] = position;
     }
   }
 
-  void _stopProxy() {
-    if (!_proxyStarted) return;
-    _proxyStarted = false;
-    DownloadWrapperBinding.stopPlaybackProxy();
+  void _detachVideo() {
+    final video = _video;
+    if (video == null) return;
+    _video = null;
+    video.removeListener(_videoChanged);
+    _releasingInitializedVideo = video.value.isInitialized;
+    _release = _release.then(
+      (_) => _run(() async {
+        try {
+          if (video.value.isPlaying) await video.pause().timeout(const Duration(milliseconds: 700));
+        } finally {
+          try {
+            await video.dispose();
+          } finally {
+            _releasingInitializedVideo = false;
+          }
+        }
+      }),
+    );
   }
 
-  void _fail(String error) {
-    if (!mounted || _error != null) return;
-    _startupTimeout?.cancel();
+  Future<void> _rotate(Orientation orientation) {
+    _orientationChanged = true;
+    return _rotation = _rotation.then(
+      (_) => _run(
+        () => SystemChrome.setPreferredOrientations(
+          orientation == Orientation.landscape
+              ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+              : [DeviceOrientation.portraitUp],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _close() async {
+    if (_closing) return;
+    if (_panel != null) {
+      _hidePanel();
+      return;
+    }
+    final waitForRelease = _releasingInitializedVideo || (_video?.value.isInitialized ?? false);
+    final view = View.of(context);
+    _closing = true;
+    ++_request;
+    _cancelTimers();
     _saveProgress();
-    setState(() => _error = error);
-    final video = _video;
-    if (video != null && video.value.isPlaying) unawaited(_runPlayerAction(video.pause));
-    _stopProxy();
+    _detachVideo();
+    setState(() {});
+    if (waitForRelease) {
+      await _run(() => _release.timeout(const Duration(seconds: 2)));
+    }
+    if (_orientationChanged) {
+      await _rotate(widget.returnOrientation);
+      // Rotation requests can finish before the platform delivers window metrics.
+      for (var i = 0; i < 12 && mounted; i++) {
+        final size = view.physicalSize;
+        if ((size.width > size.height) == (widget.returnOrientation == Orientation.landscape)) break;
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      }
+    }
+    await _restoreStatusBar();
+    await _restoreBrightness();
+    if (!mounted) return;
+    setState(() => _allowPop = true);
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  void _cancelTimers() {
+    _saveTimer?.cancel();
+    _hideTimer?.cancel();
+    _panelTimer?.cancel();
+    _levelTimer?.cancel();
   }
 
   @override
   void dispose() {
-    _startupTimeout?.cancel();
-    _saveTimer?.cancel();
+    _cancelTimers();
     _saveProgress();
-    _chewie?.dispose();
-    if (_video case final VideoPlayerController video) {
-      video.removeListener(_onVideoChanged);
-      unawaited(_runPlayerAction(video.dispose));
-    }
-    if (_changedOrientation) {
-      unawaited(
-        _runPlayerAction(() async {
-          await SystemChrome.setPreferredOrientations(
-            widget.returnOrientation == Orientation.landscape ? _landscape : _portrait,
-          );
-          await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-        }),
-      );
-    }
-    if (_brightnessChanged) {
-      unawaited(_runPlayerAction(ScreenBrightness.instance.resetApplicationScreenBrightness));
-    }
-    _stopProxy();
+    _detachVideo();
+    if (!_closing && _orientationChanged) unawaited(_rotate(widget.returnOrientation));
+    _closing = true;
+    unawaited(_restoreStatusBar());
+    unawaited(_restoreBrightness());
     super.dispose();
   }
 
-  Widget _playerTheme(BuildContext context, Widget child) => Localizations.override(
-    context: context,
-    locale: const Locale('zh', 'CN'),
-    // ignore: deprecated_member_use
-    delegates: const [GlobalMaterialLocalizations.delegate],
-    child: material.Theme(data: material.ThemeData.dark(), child: child),
-  );
+  Future<void> _restoreBrightness() async {
+    if (!_brightnessChanged) return;
+    _brightnessChanged = false;
+    await _run(
+      () => _levelWrite
+          .then((_) => ScreenBrightness.instance.resetApplicationScreenBrightness())
+          .timeout(const Duration(milliseconds: 500)),
+    );
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (error) {
+      debugPrint('播放器操作失败：$error');
+    }
+  }
+
+  void _scheduleControls() {
+    _hideTimer?.cancel();
+    if (_panel != null || _seekMs != null || _gestureLabel != null || !(_video?.value.isPlaying ?? false)) return;
+    _hideTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted && !_closing) setState(() => _controls = false);
+    });
+  }
+
+  void _showPanel(_Panel panel) {
+    setState(() {
+      _panel = panel;
+      _panelContent = panel;
+      _controls = true;
+    });
+    _hideTimer?.cancel();
+    if (panel == _Panel.settings) unawaited(_readLevels());
+    _schedulePanel();
+  }
+
+  void _schedulePanel() {
+    _panelTimer?.cancel();
+    if (!_draggingPanel && _panel != null) _panelTimer = Timer(_panelDelay, _hidePanel);
+  }
+
+  void _hidePanel() {
+    _panelTimer?.cancel();
+    if (!mounted || _closing || _panel == null) return;
+    setState(() {
+      _panel = null;
+      _draggingPanel = false;
+    });
+    _scheduleControls();
+  }
+
+  void _setLevel(bool brightness, double value) {
+    _levelRevision++;
+    setState(() {
+      if (brightness) {
+        _brightness = value;
+        _brightnessChanged = true;
+      } else {
+        _volume = value;
+      }
+    });
+    _levelTimer ??= Timer(const Duration(milliseconds: 40), () => _writeLevel(brightness));
+  }
+
+  void _writeLevel(bool brightness) {
+    _levelTimer?.cancel();
+    _levelTimer = null;
+    _levelWrite = _levelWrite.then(
+      (_) => _run(() async {
+        if (_closing) return;
+        if (brightness) {
+          await ScreenBrightness.instance.setApplicationScreenBrightness(_brightness);
+        } else {
+          final volume = VolumeController.instance;
+          final showSystemUI = volume.showSystemUI;
+          volume.showSystemUI = false;
+          try {
+            await volume.setVolume(_volume);
+          } finally {
+            volume.showSystemUI = showSystemUI;
+          }
+        }
+      }),
+    );
+  }
+
+  Future<void> _seek(double milliseconds) async {
+    final video = _video;
+    if (!_ready || _closing || video == null) return;
+    final target = milliseconds.clamp(0, video.value.duration.inMilliseconds);
+    await _run(() => video.seekTo(Duration(milliseconds: target.round())));
+  }
+
+  Future<void> _finishSeek({required bool commit}) async {
+    final request = _request;
+    final gesture = _seekGesture;
+    final target = _seekMs;
+    if (commit && target != null) await _seek(target);
+    if (!_current(request) || gesture != _seekGesture) return;
+    setState(() => _seekMs = null);
+    _scheduleControls();
+  }
+
+  void _skip(int seconds) {
+    unawaited(_seek((_video?.value.position.inMilliseconds ?? 0) + seconds * 1000.0));
+    _scheduleControls();
+  }
+
+  Future<void> _togglePlayback() async {
+    final video = _video;
+    if (!_ready || _closing || video == null) return;
+    await _run(video.value.isPlaying ? video.pause : video.play);
+    if (mounted && !_closing) _scheduleControls();
+  }
+
+  void _setSpeed(double speed) {
+    final video = _video;
+    setState(() => _speed = speed);
+    if (video != null && _ready) unawaited(_run(() => video.setPlaybackSpeed(speed)));
+    _hidePanel();
+  }
+
+  void _endHold() {
+    if (!_holdSpeed || _closing) return;
+    final video = _video;
+    setState(() {
+      _holdSpeed = false;
+      _gestureLabel = null;
+    });
+    if (video != null && _ready) unawaited(_run(() => video.setPlaybackSpeed(_speed)));
+    _scheduleControls();
+  }
+
+  String _time(Duration duration, {int hourDigits = 0}) {
+    String two(int value) => value.toString().padLeft(2, '0');
+    final minutes = two(duration.inMinutes % 60);
+    final seconds = two(duration.inSeconds % 60);
+    if (hourDigits == 0 && duration.inHours == 0) return '$minutes:$seconds';
+    final hours = duration.inHours.toString().padLeft(math.max(2, hourDigits), '0');
+    return '$hours:$minutes:$seconds';
+  }
 
   @override
   Widget build(BuildContext context) {
-    final chewie = _chewie;
-    final error = _error;
-    if (chewie != null && error == null) {
-      return _playerTheme(
-        context,
-        material.Material(
-          color: AppColors.mediaBackground,
-          child: SafeArea(child: Chewie(controller: chewie)),
+    final video = _video;
+    final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+    final accent = AppColors(context).action;
+    return PopScope<void>(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_close());
+      },
+      child: CupertinoTheme(
+        data: CupertinoThemeData(brightness: Brightness.dark, primaryColor: accent),
+        child: CupertinoPageScaffold(
+          backgroundColor: CupertinoColors.black,
+          child: _closing
+              ? const SizedBox.expand()
+              : LayoutBuilder(
+                  builder: (context, constraints) => DefaultTextStyle.merge(
+                    style: const TextStyle(color: CupertinoColors.white),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (_ready && video != null && video.value.size.isFinite && !video.value.size.isEmpty)
+                          Center(
+                            child: AspectRatio(aspectRatio: video.value.aspectRatio, child: VideoPlayer(video)),
+                          ),
+                        _gestureSurface(constraints),
+                        if (!_ready || _error != null)
+                          IgnorePointer(
+                            child: Center(
+                              child: _error == null
+                                  ? Semantics(label: '正在加载视频', child: const CupertinoActivityIndicator(radius: 12))
+                                  : Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 40),
+                                      child: Text(_error!, textAlign: TextAlign.center),
+                                    ),
+                            ),
+                          )
+                        else
+                          ValueListenableBuilder<VideoPlayerValue>(
+                            valueListenable: video!,
+                            builder: (_, value, _) => IgnorePointer(
+                              child: value.isBuffering && _seekMs == null
+                                  ? Center(
+                                      child: Semantics(
+                                        label: '正在缓冲',
+                                        child: const CupertinoActivityIndicator(radius: 12),
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ),
+                        _controlsOverlay(video, landscape),
+                        if (_gestureLabel case final String label)
+                          IgnorePointer(
+                            child: Center(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: const Color(0xDD000000),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Padding(padding: const EdgeInsets.all(12), child: Text(label)),
+                              ),
+                            ),
+                          ),
+                        _panelOverlay(constraints, landscape),
+                      ],
+                    ),
+                  ),
+                ),
         ),
-      );
-    }
-    return GlassScaffold(
-      backgroundColor: AppColors.mediaBackground,
-      appBar: GlassAppBar(
-        title: error == null ? null : const Text('播放失败', style: TextStyle(color: AppColors.mediaForeground)),
-        leading: _playbackBackButton(() => Navigator.maybePop(context)),
       ),
-      body: error == null
-          ? const SizedBox.expand()
-          : Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Text(
-                  error,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppColors.mediaForeground),
+    );
+  }
+
+  Widget _gestureSurface(BoxConstraints size) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        if (!_ready) return;
+        setState(() => _controls = !_controls);
+        _scheduleControls();
+      },
+      onDoubleTap: _ready ? _togglePlayback : null,
+      onHorizontalDragStart: !_ready
+          ? null
+          : (_) {
+              _hideTimer?.cancel();
+              _seekGesture++;
+              setState(() => _seekMs = _video!.value.position.inMilliseconds.toDouble());
+            },
+      onHorizontalDragUpdate: !_ready
+          ? null
+          : (details) {
+              final seek = _seekMs;
+              final video = _video;
+              if (seek == null || video == null || size.maxWidth <= 0) return;
+              final duration = video.value.duration.inMilliseconds.toDouble();
+              final span = math.min(duration, 120000.0);
+              setState(() {
+                _seekMs = (seek + details.delta.dx / size.maxWidth * span).clamp(0.0, duration);
+                _gestureLabel = _time(Duration(milliseconds: _seekMs!.round()));
+              });
+            },
+      onHorizontalDragEnd: !_ready ? null : (_) => _endGestureSeek(commit: true),
+      onHorizontalDragCancel: !_ready ? null : () => _afterCancel(() => _endGestureSeek(commit: false)),
+      onVerticalDragStart: (details) {
+        _hideTimer?.cancel();
+        _brightnessGesture = details.localPosition.dx < size.maxWidth / 2;
+      },
+      onVerticalDragUpdate: (details) {
+        final brightness = _brightnessGesture;
+        if (brightness == null || size.maxHeight <= 0) return;
+        final level = brightness ? _brightness : _volume;
+        final next = (level - details.delta.dy / size.maxHeight).clamp(0.0, 1.0);
+        _setLevel(brightness, next);
+        setState(() => _gestureLabel = '${brightness ? '亮度' : '音量'} ${(next * 100).round()}%');
+      },
+      onVerticalDragEnd: (_) => _endLevelGesture(),
+      onVerticalDragCancel: () => _afterCancel(_endLevelGesture),
+      onLongPressStart: !_ready
+          ? null
+          : (_) {
+              final video = _video;
+              if (video == null || !video.value.isPlaying) return;
+              _hideTimer?.cancel();
+              setState(() {
+                _holdSpeed = true;
+                _gestureLabel = '2.0x';
+              });
+              unawaited(_run(() => video.setPlaybackSpeed(2)));
+            },
+      onLongPressEnd: !_ready ? null : (_) => _endHold(),
+      onLongPressCancel: !_ready ? null : () => _afterCancel(_endHold),
+      child: const SizedBox.expand(),
+    );
+  }
+
+  void _afterCancel(VoidCallback callback) {
+    scheduleMicrotask(() {
+      if (mounted && !_closing) callback();
+    });
+  }
+
+  void _endGestureSeek({required bool commit}) {
+    setState(() => _gestureLabel = null);
+    _finishSeek(commit: commit);
+  }
+
+  void _endLevelGesture() {
+    final brightness = _brightnessGesture;
+    _brightnessGesture = null;
+    if (brightness == null) return;
+    if (_levelTimer?.isActive ?? false) _writeLevel(brightness);
+    setState(() => _gestureLabel = null);
+    _scheduleControls();
+  }
+
+  Widget _controlsOverlay(VideoPlayerController? video, bool landscape) {
+    return Stack(
+      children: [
+        Align(
+          alignment: Alignment.topCenter,
+          child: _slidingControls(
+            top: true,
+            child: Row(
+              children: [
+                _iconButton(label: '返回', onPressed: _close, icon: const Icon(CupertinoIcons.back)),
+                Expanded(child: Text(widget.files[_index].name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                _iconButton(
+                  label: '更多',
+                  onPressed: () => _showPanel(_Panel.settings),
+                  icon: const Icon(CupertinoIcons.ellipsis),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: _slidingControls(
+            top: false,
+            child: video == null || !_ready
+                ? _bottomRows(const VideoPlayerValue.uninitialized(), landscape)
+                : ValueListenableBuilder<VideoPlayerValue>(
+                    valueListenable: video,
+                    builder: (_, value, _) => _bottomRows(value, landscape),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _slidingControls({required bool top, required Widget child}) {
+    const duration = Duration(milliseconds: 220);
+    return IgnorePointer(
+      ignoring: !_controls,
+      child: ExcludeSemantics(
+        excluding: !_controls,
+        child: AnimatedSlide(
+          offset: _controls ? Offset.zero : Offset(0, top ? -1 : 1),
+          duration: duration,
+          curve: Curves.easeInOutCubic,
+          child: AnimatedOpacity(
+            opacity: _controls ? 1 : 0,
+            duration: duration,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: top ? Alignment.topCenter : Alignment.bottomCenter,
+                          end: top ? Alignment.bottomCenter : Alignment.topCenter,
+                          colors: const [Color(0xE0000000), Color(0x99000000), CupertinoColors.transparent],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                SafeArea(top: top, bottom: !top, minimum: const EdgeInsets.symmetric(horizontal: 8), child: child),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _bottomRows(VideoPlayerValue value, bool landscape) {
+    const timeStyle = TextStyle(fontFeatures: [FontFeature.tabularFigures()]);
+    final hourDigits = value.duration.inHours == 0 ? 0 : value.duration.inHours.toString().length;
+    final durationMs = value.duration.inMilliseconds.toDouble();
+    final seekable = _ready && durationMs > 0;
+    final position = (_seekMs ?? value.position.inMilliseconds.toDouble()).clamp(0.0, durationMs);
+    final buffered = value.buffered.fold<double>(0, (end, range) {
+      if (range.start.inMilliseconds > position || range.end.inMilliseconds < position) return end;
+      return math.max(end, range.end.inMilliseconds.toDouble());
+    });
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            _iconButton(
+              label: '倒退 15 秒',
+              onPressed: seekable ? () => _skip(-15) : null,
+              icon: const Text('↶ 15', semanticsLabel: '倒退 15 秒'),
+            ),
+            _iconButton(
+              label: '快进 15 秒',
+              onPressed: seekable ? () => _skip(15) : null,
+              icon: const Text('15 ↷', semanticsLabel: '快进 15 秒'),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            Text(
+              _time(Duration(milliseconds: position.round()), hourDigits: hourDigits),
+              style: timeStyle,
+            ),
+            Expanded(
+              child: SizedBox(
+                height: 44,
+                child: _slider(
+                  Slider(
+                    value: seekable ? position / durationMs : 0,
+                    secondaryTrackValue: seekable ? buffered.clamp(position, durationMs) / durationMs : null,
+                    semanticFormatterCallback: (fraction) =>
+                        _time(Duration(milliseconds: (fraction * durationMs).round())),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    onChangeStart: seekable
+                        ? (_) {
+                            _seekGesture++;
+                            _hideTimer?.cancel();
+                          }
+                        : null,
+                    onChanged: seekable ? (fraction) => setState(() => _seekMs = fraction * durationMs) : null,
+                    onChangeEnd: seekable
+                        ? (fraction) {
+                            _seekMs = fraction * durationMs;
+                            _finishSeek(commit: true);
+                          }
+                        : null,
+                  ),
                 ),
               ),
             ),
+            Text(_time(value.duration, hourDigits: hourDigits), style: timeStyle),
+            _iconButton(
+              label: landscape ? '切换到竖屏' : '切换到横屏',
+              onPressed: _ready
+                  ? () {
+                      _scheduleControls();
+                      unawaited(_rotate(landscape ? Orientation.portrait : Orientation.landscape));
+                    }
+                  : null,
+              icon: const Icon(CupertinoIcons.rotate_right),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            _iconButton(
+              label: value.isPlaying ? '暂停' : '继续',
+              onPressed: _ready ? _togglePlayback : null,
+              icon: Icon(value.isPlaying ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill),
+            ),
+            _iconButton(
+              label: '下一个',
+              onPressed: _index + 1 < widget.files.length ? () => _load(_index + 1) : null,
+              icon: const Icon(CupertinoIcons.forward_end_fill),
+            ),
+            const Spacer(),
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              foregroundColor: CupertinoColors.white,
+              onPressed: () => _showPanel(_Panel.playlist),
+              child: const Text('播放列表'),
+            ),
+            CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              foregroundColor: CupertinoColors.white,
+              onPressed: () => _showPanel(_Panel.speed),
+              child: Text(_speed == 1 ? '倍速' : '${_speed.toStringAsFixed(1)}x', textAlign: TextAlign.center),
+            ),
+          ],
+        ),
+      ],
     );
   }
-}
 
-Widget _playbackBackButton(VoidCallback onPressed) => GlassIconButton(
-  quality: GlassQuality.standard,
-  icon: const Icon(CupertinoIcons.back, color: AppColors.mediaForeground),
-  semanticLabel: '返回',
-  onPressed: onPressed,
-);
-
-class _ChewieControls extends StatefulWidget {
-  const _ChewieControls({required this.title, required this.onBack, required this.onRotate});
-
-  final String title;
-  final VoidCallback onBack;
-  final ValueChanged<Orientation> onRotate;
-
-  @override
-  State<_ChewieControls> createState() => _ChewieControlsState();
-}
-
-class _ChewieControlsState extends State<_ChewieControls> {
-  bool _showSpeeds = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final hideControls = context.select((PlayerNotifier notifier) => notifier.hideStuff);
-    final controller = ChewieController.of(context);
-    final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
-    if (hideControls) _showSpeeds = false;
-    final speedButtonBottom = Platform.isIOS ? 8.0 : 32.0;
+  Widget _panelOverlay(BoxConstraints constraints, bool landscape) {
+    final visible = _panel != null;
+    const duration = Duration(milliseconds: 220);
+    final radius = Radius.circular(20);
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (Platform.isIOS)
-          Padding(
-            padding: const EdgeInsetsDirectional.only(end: 52),
-            child: CupertinoControls(
-              backgroundColor: const Color.fromRGBO(41, 41, 41, 0.7),
-              iconColor: const Color.fromARGB(255, 200, 200, 200),
-              showPlayButton: controller.showPlayButton,
+        IgnorePointer(
+          ignoring: !visible,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _hidePanel,
+            child: AnimatedContainer(
+              duration: duration,
+              color: visible ? const Color(0x73000000) : CupertinoColors.transparent,
             ),
-          )
-        else
-          MaterialControls(showPlayButton: controller.showPlayButton),
-        PositionedDirectional(
-          top: 8,
-          start: 8,
-          end: 8,
+          ),
+        ),
+        Align(
+          alignment: landscape ? Alignment.centerRight : Alignment.bottomCenter,
           child: IgnorePointer(
-            ignoring: hideControls,
+            ignoring: !visible,
             child: ExcludeSemantics(
-              excluding: hideControls,
-              child: AnimatedOpacity(
-                opacity: hideControls ? 0 : 1,
-                duration: const Duration(milliseconds: 250),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    material.IconButton(
-                      tooltip: '返回',
-                      icon: const Icon(CupertinoIcons.back),
-                      color: AppColors.mediaForeground,
-                      style: material.IconButton.styleFrom(backgroundColor: const Color(0x66000000)),
-                      onPressed: widget.onBack,
-                    ),
-                    Expanded(
-                      child: IgnorePointer(
-                        child: Text(
-                          widget.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: AppColors.mediaForeground),
+              excluding: !visible,
+              child: AnimatedSlide(
+                offset: visible ? Offset.zero : (landscape ? const Offset(1, 0) : const Offset(0, 1)),
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                child: SizedBox(
+                  width: landscape ? constraints.maxWidth * 0.45 : constraints.maxWidth,
+                  height: landscape ? constraints.maxHeight : constraints.maxHeight * 0.48,
+                  child: ClipRRect(
+                    borderRadius: landscape
+                        ? BorderRadius.horizontal(left: radius)
+                        : BorderRadius.vertical(top: radius),
+                    clipBehavior: Clip.antiAlias,
+                    child: ColoredBox(
+                      color: const Color(0xE6202124),
+                      child: SafeArea(
+                        left: !landscape,
+                        top: landscape,
+                        child: Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: (_) => _panelTimer?.cancel(),
+                          onPointerUp: (_) => _schedulePanel(),
+                          onPointerCancel: (_) => _schedulePanel(),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  const SizedBox(width: 16),
+                                  Expanded(
+                                    child: Text(switch (_panelContent) {
+                                      _Panel.playlist => '播放列表',
+                                      _Panel.speed => '倍速',
+                                      _Panel.settings => '更多',
+                                    }, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                                  ),
+                                  _iconButton(
+                                    label: '关闭',
+                                    onPressed: _hidePanel,
+                                    icon: const Icon(CupertinoIcons.xmark),
+                                  ),
+                                ],
+                              ),
+                              Expanded(child: _buildPanelContent()),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                    material.IconButton(
-                      tooltip: landscape ? '切换到竖屏' : '切换到横屏',
-                      icon: Icon(
-                        landscape ? material.Icons.stay_current_portrait : material.Icons.stay_current_landscape,
-                      ),
-                      color: AppColors.mediaForeground,
-                      style: material.IconButton.styleFrom(backgroundColor: const Color(0x66000000)),
-                      onPressed: () => widget.onRotate(landscape ? Orientation.portrait : Orientation.landscape),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-        if (!hideControls)
-          PositionedDirectional(
-            end: 8,
-            bottom: speedButtonBottom,
-            child: material.TextButton(
-              style: material.TextButton.styleFrom(
-                foregroundColor: AppColors.mediaForeground,
-                backgroundColor: const Color(0x99000000),
-                minimumSize: const Size(44, 30),
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                tapTargetSize: material.MaterialTapTargetSize.shrinkWrap,
-              ),
-              onPressed: () => setState(() => _showSpeeds = !_showSpeeds),
-              child: const Text('倍速'),
-            ),
-          ),
-        if (_showSpeeds)
-          PositionedDirectional(
-            end: 8,
-            bottom: speedButtonBottom + 38,
-            child: material.Material(
-              color: const Color(0xE6262626),
-              borderRadius: BorderRadius.circular(12),
-              child: ValueListenableBuilder<VideoPlayerValue>(
-                valueListenable: controller.videoPlayerController,
-                builder: (context, value, _) => Row(
-                  mainAxisSize: MainAxisSize.min,
+      ],
+    );
+  }
+
+  Widget _buildPanelContent() => switch (_panelContent) {
+    _Panel.playlist => ListView.builder(
+      key: const PageStorageKey('player-playlist'),
+      itemCount: widget.files.length,
+      itemBuilder: (_, index) => CupertinoListTile(
+        title: Text(
+          widget.files[index].name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: _index == index ? AppColors(context).action : CupertinoColors.white),
+        ),
+        trailing: _index == index ? Icon(CupertinoIcons.play_fill, color: AppColors(context).action) : null,
+        onTap: () {
+          _hidePanel();
+          if (_index != index || _error != null) unawaited(_load(index));
+        },
+      ),
+    ),
+    _Panel.speed => ListView(
+      children: [
+        for (final speed in [..._speeds, if (Platform.isAndroid) ..._androidFasterSpeeds])
+          Semantics(
+            selected: speed == _speed,
+            child: CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              foregroundColor: speed == _speed ? AppColors(context).action : CupertinoColors.white,
+              onPressed: () => _setSpeed(speed),
+              child: SizedBox(
+                width: 140,
+                child: Stack(
+                  alignment: Alignment.center,
                   children: [
-                    for (final speed in controller.playbackSpeeds)
-                      material.TextButton(
-                        style: material.TextButton.styleFrom(
-                          foregroundColor: AppColors.mediaForeground,
-                          backgroundColor: speed == value.playbackSpeed ? const Color(0x33FFFFFF) : null,
-                          minimumSize: const Size(44, 36),
-                          tapTargetSize: material.MaterialTapTargetSize.shrinkWrap,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                        ),
-                        onPressed: () {
-                          setState(() => _showSpeeds = false);
-                          unawaited(_runPlayerAction(() => controller.videoPlayerController.setPlaybackSpeed(speed)));
-                        },
-                        child: Semantics(
-                          selected: speed == value.playbackSpeed,
-                          child: Text(
-                            '${speed.toStringAsFixed(1)}×',
-                            style: TextStyle(fontWeight: speed == value.playbackSpeed ? FontWeight.w700 : null),
-                          ),
-                        ),
-                      ),
+                    Text('${speed.toStringAsFixed(1)}x'),
+                    if (speed == _speed)
+                      const PositionedDirectional(end: 0, child: Icon(CupertinoIcons.checkmark, size: 18)),
                   ],
                 ),
               ),
             ),
           ),
       ],
-    );
-  }
-}
-
-Future<void> _runPlayerAction(Future<void> Function() action) async {
-  try {
-    await action();
-  } catch (error) {
-    debugPrint('播放器操作失败：$error');
-  }
-}
-
-class _PlaybackGestures extends StatefulWidget {
-  const _PlaybackGestures({required this.video, required this.onBrightnessChanged, required this.child});
-
-  final VideoPlayerController video;
-  final VoidCallback onBrightnessChanged;
-  final Widget child;
-
-  @override
-  State<_PlaybackGestures> createState() => _PlaybackGesturesState();
-}
-
-class _PlaybackGesturesState extends State<_PlaybackGestures> {
-  double? _seekMs;
-  double? _level;
-  double _levelDelta = 0;
-  int _levelGesture = 0;
-  bool _brightness = false;
-  double? _previousSpeed;
-
-  void _startLevel(DragStartDetails details, double width) {
-    final gesture = ++_levelGesture;
-    _brightness = details.localPosition.dx < width / 2;
-    _levelDelta = 0;
-    unawaited(
-      _runPlayerAction(() async {
-        final level = await (_brightness
-            ? ScreenBrightness.instance.application
-            : VolumeController.instance.getVolume());
-        if (!mounted || gesture != _levelGesture) return;
-        setState(() => _level = level);
-        if (_levelDelta != 0) _applyLevel();
-      }),
-    );
-  }
-
-  void _applyLevel() {
-    final level = _level;
-    if (level == null) return;
-    final value = (level + _levelDelta).clamp(0.0, 1.0);
-    _levelDelta = 0;
-    setState(() => _level = value);
-    if (_brightness) {
-      widget.onBrightnessChanged();
-      unawaited(_runPlayerAction(() => ScreenBrightness.instance.setApplicationScreenBrightness(value)));
-    } else {
-      final volume = VolumeController.instance;
-      final showSystemUI = volume.showSystemUI;
-      volume.showSystemUI = false;
-      unawaited(_runPlayerAction(() => volume.setVolume(value)));
-      volume.showSystemUI = showSystemUI;
-    }
-  }
-
-  void _endLevel() {
-    _levelGesture++;
-    if (_level != null) setState(() => _level = null);
-  }
-
-  void _endSeek({required bool commit}) {
-    final seek = _seekMs;
-    if (seek == null) return;
-    setState(() => _seekMs = null);
-    if (commit) unawaited(_runPlayerAction(() => widget.video.seekTo(Duration(milliseconds: seek.round()))));
-  }
-
-  void _endHold({bool rebuilding = true}) {
-    final speed = _previousSpeed;
-    if (speed == null) return;
-    _previousSpeed = null;
-    final video = widget.video;
-    unawaited(_runPlayerAction(() => video.setPlaybackSpeed(speed)));
-    if (rebuilding) setState(() {});
-  }
-
-  void _afterGestureCancel(VoidCallback callback) {
-    scheduleMicrotask(() {
-      if (mounted) callback();
-    });
-  }
-
-  @override
-  void dispose() {
-    _endHold(rebuilding: false);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final video = widget.video;
-      final durationMs = video.value.duration.inMilliseconds;
-      final seek = _seekMs;
-      final level = _level;
-      final String? indicator;
-      if (seek != null) {
-        final seconds = seek ~/ 1000;
-        indicator = '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
-      } else if (level != null) {
-        indicator = '${_brightness ? '亮度' : '音量'} ${(level * 100).round()}%';
-      } else {
-        indicator = _previousSpeed == null ? null : '2.0×';
-      }
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onHorizontalDragStart: durationMs <= 0
-            ? null
-            : (_) {
-                setState(() => _seekMs = video.value.position.inMilliseconds.toDouble());
-              },
-        onHorizontalDragUpdate: durationMs <= 0
-            ? null
-            : (details) {
-                if (_seekMs == null || constraints.maxWidth <= 0) return;
-                setState(
-                  () => _seekMs = (_seekMs! + details.delta.dx / constraints.maxWidth * 120000).clamp(
-                    0.0,
-                    durationMs.toDouble(),
-                  ),
-                );
-              },
-        onHorizontalDragEnd: (_) => _endSeek(commit: true),
-        onHorizontalDragCancel: () => _afterGestureCancel(() => _endSeek(commit: false)),
-        onVerticalDragStart: (details) => _startLevel(details, constraints.maxWidth),
-        onVerticalDragUpdate: (details) {
-          if (constraints.maxHeight <= 0) return;
-          _levelDelta -= details.delta.dy / constraints.maxHeight;
-          _applyLevel();
-        },
-        onVerticalDragEnd: (_) => _endLevel(),
-        onVerticalDragCancel: () => _afterGestureCancel(_endLevel),
-        onLongPressStart: (_) {
-          if (!video.value.isPlaying) return;
-          setState(() => _previousSpeed = video.value.playbackSpeed);
-          unawaited(_runPlayerAction(() => video.setPlaybackSpeed(2)));
-        },
-        onLongPressEnd: (_) => _endHold(),
-        onLongPressCancel: () => _afterGestureCancel(_endHold),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            widget.child,
-            if (indicator != null)
-              IgnorePointer(
-                child: Center(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(color: const Color(0xCC000000), borderRadius: BorderRadius.circular(12)),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      child: Text(indicator, style: const TextStyle(color: AppColors.mediaForeground)),
-                    ),
-                  ),
-                ),
-              ),
-          ],
+    ),
+    _Panel.settings => ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      children: [
+        _levelSlider('音量', CupertinoIcons.speaker_2, false, _volume),
+        _levelSlider('亮度', CupertinoIcons.sun_max, true, _brightness),
+        CupertinoListTile(
+          padding: EdgeInsets.zero,
+          title: const Text('自动播放下一个'),
+          subtitle: _autoPlaySaveFailed ? const Text('设置保存失败') : null,
+          trailing: Semantics(
+            label: '自动播放下一个',
+            child: CupertinoSwitch(
+              value: _autoPlayNext,
+              activeTrackColor: AppColors(context).action,
+              onChanged: _store == null || _savingAutoPlay ? null : _setAutoPlayNext,
+            ),
+          ),
         ),
-      );
-    },
+      ],
+    ),
+  };
+
+  Widget _iconButton({required String label, required Widget icon, required VoidCallback? onPressed}) => Semantics(
+    label: label,
+    child: CupertinoButton(
+      minimumSize: const Size.square(44),
+      padding: EdgeInsets.zero,
+      foregroundColor: CupertinoColors.white,
+      onPressed: onPressed,
+      child: ExcludeSemantics(child: icon),
+    ),
+  );
+
+  // CupertinoSlider cannot show a buffered segment or customize the thumb size.
+  Widget _slider(Slider slider) {
+    final accent = AppColors(context).action;
+    return Material(
+      type: MaterialType.transparency,
+      child: SliderTheme(
+        data: SliderThemeData(
+          trackShape: const RectangularSliderTrackShape(),
+          trackHeight: 4,
+          activeTrackColor: accent,
+          secondaryActiveTrackColor: const Color(0xFF858585),
+          inactiveTrackColor: const Color(0xFF474747),
+          thumbColor: accent,
+          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5, disabledThumbRadius: 5),
+          thumbSize: const WidgetStatePropertyAll(Size.square(10)),
+        ),
+        child: slider,
+      ),
+    );
+  }
+
+  Widget _levelSlider(String label, IconData icon, bool brightness, double value) => Row(
+    children: [
+      Icon(icon, color: CupertinoColors.white),
+      const SizedBox(width: 8),
+      Text(label),
+      Expanded(
+        child: _slider(
+          Slider(
+            value: value,
+            semanticFormatterCallback: (fraction) => '$label ${(fraction * 100).round()}%',
+            onChangeStart: (_) {
+              _draggingPanel = true;
+              _panelTimer?.cancel();
+            },
+            onChanged: (value) => _setLevel(brightness, value),
+            onChangeEnd: (_) {
+              if (_levelTimer?.isActive ?? false) _writeLevel(brightness);
+              _draggingPanel = false;
+              _schedulePanel();
+            },
+          ),
+        ),
+      ),
+    ],
   );
 }

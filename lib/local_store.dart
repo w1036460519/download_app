@@ -63,6 +63,12 @@ final class LocalStore {
 
   Future<bool> setClientId(String value) => _preferences.setString(_clientId, value);
 
+  static const _autoPlayNextVideo = 'player_auto_play_next';
+
+  bool getAutoPlayNextVideo() => _preferences.getBool(_autoPlayNextVideo) ?? true;
+
+  Future<bool> setAutoPlayNextVideo(bool value) => _preferences.setBool(_autoPlayNextVideo, value);
+
   static const _notifyOnComplete = 'notify_on_complete';
 
   bool? getNotifyOnComplete() => _preferences.getBool(_notifyOnComplete);

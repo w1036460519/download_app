@@ -251,7 +251,12 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   );
 
   Future<void> _playFile(TaskFile file) async {
-    final String? error = await LocalVideoPlayer.open(context, file, taskKey: widget.task.key);
+    final String? error = await LocalVideoPlayer.open(
+      context,
+      file,
+      playlist: _files,
+      taskKeyFor: (_) => widget.task.key,
+    );
     if (!mounted) return;
     if (error == null) {
       setState(_loadDetail);
@@ -418,6 +423,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                     const SizedBox(height: 16),
                     GlassSegmentedControl(
                       height: 40,
+                      borderRadius: 8,
                       segments: const [
                         GlassSegment(label: '详情'),
                         GlassSegment(label: '文件'),
