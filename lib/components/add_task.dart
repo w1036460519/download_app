@@ -8,8 +8,6 @@ import '../settings_manager.dart';
 import '../utils/app_colors.dart';
 import '../utils/format_util.dart';
 import 'add_torrent_task.dart';
-import 'add_torrent_task_dialog.dart';
-import 'add_torrent_task_popup.dart';
 import 'multiline_input.dart';
 
 enum _TaskSource { link, file }
@@ -113,7 +111,7 @@ class _AddTaskState extends State<AddTask> {
       _busy = true;
       _message = null;
     });
-    List<TaskFile>? files;
+    ({String infoHash, List<TaskFile> files})? parsed;
     try {
       final XFile? file = await openFile(
         acceptedTypeGroups: [
@@ -130,23 +128,29 @@ class _AddTaskState extends State<AddTask> {
         _torrentSize = null;
         _torrentError = null;
       });
-      final int size = await file.length();
+      final size = await file.length();
       if (!mounted) return;
-      final List<TaskFile>? parsed = await DownloadTaskHandler.instance.prepareTorrentFile(file.path);
+      parsed = await DownloadTaskHandler.instance.prepareTorrentFile(file.path);
       if (!mounted) return;
       setState(() {
         _torrentSize = size;
-        if (parsed == null || parsed.isEmpty) _torrentError = '文件可能已损坏，请重新选择有效的种子文件。';
+        if (parsed?.files.isNotEmpty != true) _torrentError = '文件可能已损坏，请重新选择有效的种子文件。';
       });
-      files = parsed;
     } catch (_) {
       if (mounted) setState(() => _torrentError = '无法读取文件，请重新选择。');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
     final file = _torrentFile;
-    if (!mounted || file == null || files == null || files.isEmpty || ModalRoute.of(context)?.isCurrent != true) return;
-    final parsedFiles = files;
+    final torrent = parsed;
+    if (!mounted ||
+        file == null ||
+        torrent == null ||
+        torrent.files.isEmpty ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final parsedFiles = torrent.files;
     final settings = SettingsManager.instance;
     final isDesktop = settings.isDesktop;
     final content = AddTorrentTask(
@@ -161,13 +165,13 @@ class _AddTaskState extends State<AddTask> {
         }
         return DownloadTaskHandler.instance.addTorrentFiles(
           torrentFile: file.path,
+          infoHash: torrent.infoHash,
           fileIndexes: allSelected ? null : (indexes.toList()..sort()),
         );
       },
     );
-    final added = await (isDesktop
-        ? AddTorrentTaskDialog.show(context, content)
-        : AddTorrentTaskPopup.show(context, content));
+    final bool? added = await Navigator.of(context)
+        .push<bool>(CupertinoPageRoute<bool>(fullscreenDialog: true, builder: (_) => content));
     if (!mounted) return;
     if (added == true && ModalRoute.of(context)?.isCurrent == true) {
       Navigator.pop(context, true);
@@ -293,6 +297,7 @@ class _AddTaskState extends State<AddTask> {
           children: [
             GlassSegmentedControl(
               height: 44,
+              borderRadius: 8,
               selectedTextStyle: const TextStyle(fontSize: 17),
               unselectedTextStyle: const TextStyle(fontSize: 17),
               segments: const [
@@ -301,7 +306,7 @@ class _AddTaskState extends State<AddTask> {
               ],
               selectedIndex: _source.index,
               onSegmentSelected: (index) {
-                final source = _TaskSource.values[index];
+                final _TaskSource source = _TaskSource.values[index];
                 if (_busy || source == _source) return;
                 FocusScope.of(context).unfocus();
                 setState(() {

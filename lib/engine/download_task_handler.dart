@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:download_app/download_task.dart';
 import 'package:download_app/log_manager.dart';
 import 'package:download_app/settings_manager.dart';
@@ -51,21 +48,27 @@ class DownloadTaskHandler {
       if (link.trim().isEmpty) continue;
       final bool isMagnet = link.trimLeft().toLowerCase().startsWith('magnet:');
       if (isMagnet) {
-        final DwResult<String> parsed = DownloadWrapperBinding.parseMagnet(link);
-        final String? infoHash = parsed.data;
-        if (infoHash == null || infoHash.isEmpty) {
+        final parsed = await DownloadWrapperBinding.parseMagnet(link);
+        final source = parsed.data;
+        if (source == null || source.infoHash.isEmpty) {
           LogManager.instance.e('解析磁力链接失败: ${parsed.message}');
           continue;
         }
-        final DwResult<Map<String, dynamic>> result = DownloadWrapperBinding.addTorrentTask(magnetLink: link);
-        if (!result.isSuccess) {
-          LogManager.instance.e('添加磁力任务失败: $link, ${result.message}');
-          continue;
+        final torrentPath = source.torrentPath;
+        if (torrentPath != null) {
+          if (!await addTorrentFiles(torrentFile: torrentPath, infoHash: source.infoHash)) continue;
+          LogManager.instance.i('磁力链接命中种子归档，已按种子文件添加: ${source.infoHash}');
+        } else {
+          final result = DownloadWrapperBinding.addTorrentTask(magnetLink: link, infoHash: source.infoHash);
+          if (!result.isSuccess) {
+            LogManager.instance.e('添加磁力任务失败: $link, ${result.message}');
+            continue;
+          }
+          LogManager.instance.i('添加磁力任务: $link');
         }
-        LogManager.instance.i('添加磁力任务: $link');
-        created.add(infoHash);
+        created.add(source.infoHash);
       } else {
-        final DwResult<Map<String, dynamic>> result = DownloadWrapperBinding.addTask(url: link);
+        final result = DownloadWrapperBinding.addTask(url: link);
         if (!result.isSuccess) {
           LogManager.instance.e('添加 HTTP 任务失败: $link, ${result.message}');
           continue;
@@ -77,16 +80,12 @@ class DownloadTaskHandler {
     return created;
   }
 
-  /// 添加种子文件任务，fileIndexes 为空时下载全部文件。
-  Future<bool> addTorrentFiles({
-    required String torrentFile,
-    List<int>? fileIndexes,
-    int? filePriority,
-  }) async {
-    final DwResult<Map<String, dynamic>> result = DownloadWrapperBinding.addTorrentTask(
+  /// 提交源路径和文件选择。种子转存由 Rust 添加流程完成。
+  Future<bool> addTorrentFiles({required String torrentFile, required String infoHash, List<int>? fileIndexes}) async {
+    final result = DownloadWrapperBinding.addTorrentTask(
+      infoHash: infoHash,
       torrentFile: torrentFile,
       fileIndexes: fileIndexes,
-      filePriority: filePriority,
     );
     if (!result.isSuccess) {
       LogManager.instance.e('添加 Torrent 任务失败: ${result.message}');
@@ -106,7 +105,6 @@ class DownloadTaskHandler {
 
     final OperationResult result = DownloadWrapperBinding.pauseTask(key);
     if (result.code == DwReason.none) {
-      task.taskStatus = TaskStatus.paused;
       LogManager.instance.i('暂停任务: ${task.name}');
       return null;
     }
@@ -142,25 +140,17 @@ class DownloadTaskHandler {
       LogManager.instance.e('删除任务失败: ${task.name} ${result.code.name} $message');
       return message;
     }
-    // 不直接移除：wrapper maintenance_loop 推送 is_delete 标识驱动
     LogManager.instance.i(deleteFiles ? '删除任务及文件: ${task.name}' : '删除任务: ${task.name}');
     return null;
   }
 
   // ========== BT 特有方法 ==========
 
-  /// 预解析种子文件（不添加任务）：存在校验 → dw_parse_torrent_file
-  ///
-  /// 返回文件清单。
-  Future<List<TaskFile>?> prepareTorrentFile(String path) async {
-    final file = File(path);
-    if (!await file.exists()) {
-      LogManager.instance.e('Torrent 文件不存在: $path');
-      return null;
-    }
-    final DwResult<List<TaskFile>> parsed = DownloadWrapperBinding.parseTorrentFile(path);
+  /// 预解析只传源路径，返回 infohash 和原始索引文件列表。
+  Future<({String infoHash, List<TaskFile> files})?> prepareTorrentFile(String path) async {
+    final parsed = await DownloadWrapperBinding.parseTorrentFile(path);
     if (!parsed.isSuccess) {
-      LogManager.instance.e('解析种子文件失败: $path, ${parsed.message}');
+      LogManager.instance.e('解析种子文件失败: ${parsed.message}');
       return null;
     }
     return parsed.data;
@@ -177,12 +167,11 @@ class DownloadTaskHandler {
     DownloadWrapperBinding.setProgressCallback(_onProgressUpdate);
   }
 
-  /// 扫描本地文件：校验既有记录存在性 + 增量发现新文件/目录
+  /// 刷新下载快照。物理文件列表通过 get_files 独立读取。
   Future<void> scanLocalFile() async {
     final catalogPath = SettingsManager.instance.effectiveDownloadPath;
     if (catalogPath.isEmpty) return;
     try {
-      DownloadWrapperBinding.scanLocalFile([catalogPath]);
       await _loadTasksFromSnapshot();
     } catch (e) {
       LogManager.instance.e('本地文件扫描失败: $e');
@@ -222,15 +211,7 @@ class DownloadTaskHandler {
   }
 
   /// 处理 wrapper 推送的单条进度记录（回调驱动）
-  void _onProgressUpdate(String json) {
-    final Map<String, dynamic> record;
-    try {
-      record = jsonDecode(json) as Map<String, dynamic>;
-    } catch (e) {
-      LogManager.instance.e('进度回调 JSON 解析失败: $e');
-      return;
-    }
-    final s = TaskSnapshot.fromJson(record);
+  void _onProgressUpdate(TaskSnapshot s) {
     if (const bool.fromEnvironment('DOWNLOAD_PROGRESS_TRACE')) {
       final int? lagMs = s.modifiedAtMs > 0 ? DateTime.now().millisecondsSinceEpoch - s.modifiedAtMs : null;
       LogManager.instance.i(
@@ -243,6 +224,7 @@ class DownloadTaskHandler {
       return;
     }
     var task = TaskManager.instance[s.key];
+    if (task != null && s.modifiedAtMs > 0 && s.modifiedAtMs < task.modifiedAtMs) return;
     if (task == null) {
       // 任务不在列表中（首次回调到达），从记录构造并添加
       task = _buildTaskFromSnapshot(s);
@@ -260,6 +242,7 @@ class DownloadTaskHandler {
   /// 就地更新任务展示字段（批量更新，仅触发一次任务级通知）
   void _applyRecordFields(DownloadTask task, TaskSnapshot s) {
     task.applyUpdate((t) {
+      t.latestSnapshot = s;
       t.modifiedAtMs = s.modifiedAtMs;
       if (t.taskStatus != s.status) t.taskStatus = s.status;
       final progress = s.progress >= 0 ? s.progress : -1.0;

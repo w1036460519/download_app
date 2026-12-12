@@ -43,6 +43,9 @@ class DownloadTask extends ChangeNotifier {
   int _uploadRate = -1;
   int modifiedAtMs;
 
+  /// 引擎最近推送的详情和速率历史，文件明细按需查询。
+  TaskSnapshot? latestSnapshot;
+
   /// 批量更新抑制标志：为 true 时 setter 跳过 notifyListeners
   bool _suppressNotify = false;
 

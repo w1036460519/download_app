@@ -5,6 +5,7 @@ import '../engine/models/task_file.dart';
 import '../utils/format_util.dart';
 import '../utils/app_colors.dart';
 import '../torrent_file_page.dart';
+import 'add_task_header.dart';
 
 class AddTorrentTask extends StatefulWidget {
   const AddTorrentTask({
@@ -62,49 +63,143 @@ class _AddTorrentTaskState extends State<AddTorrentTask> {
   @override
   Widget build(BuildContext context) {
     final AppColors colors = AppColors(context);
-    final List<TorrentFileNode> roots = TorrentFileNode.buildTree(widget.files);
-    final TorrentFileNode? root = roots.length == 1 ? roots.single : null;
+    final int totalSize = widget.files.fold(0, (sum, file) => sum + file.totalSize);
     final int selectedSize = _selected.fold(0, (sum, file) => sum + file.totalSize);
     final int? available = widget.availableBytes;
+    final bool allSelected = _selected.length == widget.files.length;
     final bool canDownload = _selected.isNotEmpty && widget.onDownload != null && !_submitting;
     return PopScope(
       canPop: !_submitting,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (root != null)
-              DecoratedBox(
-                decoration: BoxDecoration(color: colors.surface, borderRadius: BorderRadius.circular(14)),
+      child: GlassScaffold(
+        backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
+        body: SafeArea(
+          child: Column(
+            children: [
+              const AddTaskHeader(),
+              Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Container(
-                        width: 38,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: colors.fileIconBackground,
-                          borderRadius: BorderRadius.circular(8),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: GlassContainer(
+                          shape: const LiquidRoundedRectangle(borderRadius: 12),
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: colors.fileIconBackground,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Icon(CupertinoIcons.doc, color: colors.fileIcon, size: 20),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      widget.name,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: colors.label, fontSize: 15, fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '${widget.files.length} 个文件 · 共 ${FormatUtil.size(totalSize)}',
+                                      style: TextStyle(color: colors.secondary, fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        child: Icon(CupertinoIcons.doc, color: colors.fileIcon, size: 20),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(height: 12),
                       Expanded(
+                        child: TorrentFilePage(
+                          files: widget.files,
+                          selected: _selected,
+                          showSelectionCount: true,
+                          onSelectionChanged: _submitting ? null : (selection) => setState(() => _selected = selection),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(
-                              root.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: colors.label, fontSize: 15, fontWeight: FontWeight.w600),
+                            if (widget.saveLocation case final saveLocation?)
+                              CupertinoButton(
+                                padding: EdgeInsets.zero,
+                                onPressed: _submitting ? null : widget.onChooseLocation,
+                                child: Row(
+                                  children: [
+                                    Text('保存位置', style: TextStyle(color: colors.secondary, fontSize: 13)),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        saveLocation,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.end,
+                                        style: TextStyle(color: colors.label, fontSize: 15),
+                                      ),
+                                    ),
+                                    if (widget.onChooseLocation != null) ...[
+                                      const SizedBox(width: 6),
+                                      Icon(CupertinoIcons.chevron_right, color: colors.secondary, size: 14),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            if (_error case final error?)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Semantics(
+                                  liveRegion: true,
+                                  child: Text(error, style: TextStyle(color: colors.error, fontSize: 13)),
+                                ),
+                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '已选 ${_selected.length}/${widget.files.length} 项 · ${FormatUtil.size(selectedSize)}'
+                                    '${available == null ? '' : ' · 剩余空间 ${FormatUtil.size(available)}'}',
+                                    style: TextStyle(color: colors.label, fontSize: 14, fontWeight: FontWeight.w500),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                CupertinoButton(
+                                  sizeStyle: CupertinoButtonSize.small,
+                                  onPressed: _submitting || widget.files.isEmpty
+                                      ? null
+                                      : () => setState(() {
+                                          _selected = allSelected ? <TaskFile>{} : widget.files.toSet();
+                                        }),
+                                  child: Text(allSelected ? '取消全选' : '全选'),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${widget.files.length} 个文件 · 共 ${FormatUtil.size(root.size)}',
-                              style: TextStyle(color: colors.secondary, fontSize: 12),
+                            const SizedBox(height: 8),
+                            GlassButton.custom(
+                              height: 48,
+                              shape: const LiquidRoundedRectangle(borderRadius: 24),
+                              style: GlassButtonStyle.prominent,
+                              tintColor: colors.action,
+                              enabled: canDownload,
+                              onTap: _submit,
+                              child: _submitting
+                                  ? CupertinoActivityIndicator(color: colors.onMutedSurface)
+                                  : const Text('开始下载', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                             ),
                           ],
                         ),
@@ -113,84 +208,8 @@ class _AddTorrentTaskState extends State<AddTorrentTask> {
                   ),
                 ),
               ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: TorrentFilePage(
-                files: widget.files,
-                selected: _selected,
-                showSelectionCount: true,
-                onSelectionChanged: _submitting ? null : (selection) => setState(() => _selected = selection),
-              ),
-            ),
-            const SizedBox(height: 8),
-            if (widget.saveLocation case final saveLocation?)
-              CupertinoButton(
-                padding: EdgeInsets.zero,
-                onPressed: _submitting ? null : widget.onChooseLocation,
-                child: Row(
-                  children: [
-                    Text('保存位置', style: TextStyle(color: colors.secondary, fontSize: 13)),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        saveLocation,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.end,
-                        style: TextStyle(color: colors.label, fontSize: 15),
-                      ),
-                    ),
-                    if (widget.onChooseLocation != null) ...[
-                      const SizedBox(width: 6),
-                      Icon(CupertinoIcons.chevron_right, color: colors.secondary, size: 14),
-                    ],
-                  ],
-                ),
-              ),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '已选 ${_selected.length} 项',
-                        style: TextStyle(color: colors.label, fontSize: 16, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${FormatUtil.size(selectedSize)}${available == null ? '' : ' · 剩余空间 ${FormatUtil.size(available)}'}',
-                        style: TextStyle(color: colors.secondary, fontSize: 12, fontWeight: FontWeight.w500),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                GlassButton.custom(
-                  height: 48,
-                  shape: const LiquidRoundedRectangle(borderRadius: 24),
-                  style: GlassButtonStyle.prominent,
-                  tintColor: colors.action,
-                  enabled: canDownload,
-                  onTap: _submit,
-                  child: _submitting
-                      ? CupertinoActivityIndicator(color: colors.onMutedSurface)
-                      : const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 16),
-                          child: Text('开始下载', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                        ),
-                ),
-              ],
-            ),
-            if (_error case final error?)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(error, style: TextStyle(color: colors.error, fontSize: 13)),
-                ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

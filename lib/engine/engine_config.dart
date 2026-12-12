@@ -1,14 +1,13 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../local_store.dart';
 
 import '../log_manager.dart';
 import '../settings_manager.dart';
-import '../task_status.dart';
 import 'download_wrapper_binding.dart';
 
 enum BtProxyType {
@@ -40,7 +39,6 @@ class EngineConfig extends ChangeNotifier {
   // ========== 引擎内部常量（非用户配置） ==========
 
   /// 单连接分片数
-  static const int _defaultParts = 4;
 
   /// 单分片最大重试次数
   static const int _maxRetries = 10;
@@ -56,7 +54,7 @@ class EngineConfig extends ChangeNotifier {
   Timer? _pending;
 
   /// 引擎工作目录（数据库、临时文件等）
-  String? _workDir;
+  String? _documentsDir;
 
   // ========== 配置字段 ==========
 
@@ -209,10 +207,7 @@ class EngineConfig extends ChangeNotifier {
   Future<void> initialize() async {
     _prefs = await LocalStore.instance;
 
-    // 获取引擎工作目录
-    final Directory appSupportDir = await SettingsManager.instance.resolveApplicationSupport();
-    final Directory dir = await Directory(p.join(appSupportDir.path, 'data')).create(recursive: true);
-    _workDir = dir.path;
+    _documentsDir = (await getApplicationDocumentsDirectory()).path;
 
     // 从 SharedPreferences 加载配置
     _trackers = List<String>.unmodifiable(_prefs?.getTrackers() ?? const <String>[]);
@@ -252,28 +247,18 @@ class EngineConfig extends ChangeNotifier {
   ///
   /// @return 0=成功，非 0=库内返回的错误码。
   int apply() {
-    // 上传限速在设置层以 KB/s 存储，C 层统一为 B/s。
-    final uploadRateLimit = _uploadRateLimitKbps > 0 ? _uploadRateLimitKbps * 1024 : 0;
+    final settings = SettingsManager.instance;
+    final documents = _documentsDir;
+    if (documents == null) return -1;
+    settings.wrapperDocumentDownloadPath = p.join(documents, 'download');
 
     final int result = DownloadWrapperBinding.setConfig(
-      clientId: SettingsManager.instance.clientId,
-      defaultParts: _defaultParts,
+      clientId: settings.clientId,
       maxRetries: _maxRetries,
       maxConcurrentDownloads: _maxConcurrentDownloads,
-      logLevel: const bool.fromEnvironment('DOWNLOAD_PROGRESS_TRACE') ? DwLogLevel.debug : DwLogLevel.info,
-      proxy: proxyUrl,
-      proxyUsername: effectiveProxyUsername,
-      proxyPassword: effectiveProxyPassword,
-      btProxyType: _btProxyType.name,
-      btProxyHost: _proxyHost,
-      btProxyPort: _proxyPort,
-      trackers: _trackers,
       downloadRateLimit: _downloadRateLimit,
-      uploadRateLimit: uploadRateLimit,
-      seedRatioLimit: seedRatioLimit.toDouble(),
-      workDir: _workDir,
-      savePath: SettingsManager.instance.effectiveDownloadPath,
-      pathReplacements: SettingsManager.instance.pathReplacements,
+      defaultSaveKey: settings.downloadPathKey,
+      savePathMap: {...settings.customDownloadPathMap, 'document': documents},
     );
     if (result != 0) {
       LogManager.instance.e('引擎配置下发失败: code=$result');

@@ -1,9 +1,9 @@
 name: Build App
 
 # download_app 构建 CI
-# 原生库从 download_wrapper 的 GitHub Release 拉取（fetch_native_libs.py）。
+# 原生库从 Rust Wrapper 的 GitHub Release 拉取（fetch_native_libs.py）。
 # 公开仓库匿名可用；闭源后在仓库 Secrets 配置 WRAPPER_TOKEN
-# （仅授予 download_wrapper 只读 Contents 权限的 fine-grained PAT）。
+# （仅授予 Rust Wrapper 仓库只读 Contents 权限的 fine-grained PAT）。
 on:
   push:
     branches: [main]

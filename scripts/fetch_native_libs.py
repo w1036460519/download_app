@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""原生库同步脚本：将 download_wrapper 构建产物分发到 download_app 各平台宿主目录。
+"""原生库同步脚本：将 Rust Wrapper 构建产物分发到 download_app 各平台宿主目录。
 
 执行示例（download_app 目录下）：
 
@@ -13,12 +13,12 @@
 
 - 默认（无参数）  Release 模式：从 GitHub Release 下载当前宿主平台的库并覆盖安装。
 - --local [DIR]   调试模式：从本地 wrapper dist 目录复制覆盖（默认取
-                  ../download_wrapper/dist，可指定其他目录）。无网络依赖，
+                  ../../rust/download/dist，可指定其他目录）。无网络依赖，
                   wrapper 重编译后执行一次即完成同步。
 - --platform P    选择目标平台（auto / all / macos / ios / android），默认 auto。
 
 Token 解析链（闭源后需要）：--token > $GITHUB_TOKEN > $GH_TOKEN > `gh auth token` > 匿名。
-公开仓库匿名可用；闭源后配置仅授予 download_wrapper 只读（Contents: Read）的
+公开仓库匿名可用；闭源后配置仅授予 Rust Wrapper 仓库只读（Contents: Read）的
 fine-grained PAT 即可，GitHub Actions 场景通过仓库 Secrets 注入环境变量。
 
 退出码：0 成功；1 失败（源缺失、网络错误、产物不齐）。
@@ -40,7 +40,7 @@ import urllib.request
 from pathlib import Path
 
 # wrapper 仓库（可通过环境变量覆盖，便于 fork 开发）
-WRAPPER_REPO = os.environ.get("WRAPPER_REPO", "w1036460519/download_wrapper")
+WRAPPER_REPO = os.environ.get("WRAPPER_REPO", "w1036460519/download")
 
 # 平台 → 安装目标列表
 # asset : Release 资产名后缀（wrapper-v{ver}-{asset}.tar.gz）
@@ -188,7 +188,7 @@ def sync_from_local(app_root: Path, dist_dir: Path, targets: list[dict[str, str]
     for target in targets:
         src = dist_dir / target["lib"]
         if not src.is_file():
-            log("ERROR", f"本地产物缺失：{src}（请先在 download_wrapper 执行 build_wrapper.py）")
+            log("ERROR", f"本地产物缺失：{src}（请先构建 Rust Wrapper 并准备 dist 目录）")
             sys.exit(1)
         install_file(src, app_root / target["dest"])
         log("OK", f"已同步 {target['dest']}（本地 dist）")
@@ -264,7 +264,7 @@ def main() -> None:
                         help="目标平台（auto=当前宿主，all=全部已配置平台）")
     parser.add_argument("--local", nargs="?", const="", metavar="DIR",
                         help="调试模式：从本地 wrapper dist 目录复制覆盖（默认取 "
-                             "../download_wrapper/dist，可指定其他目录）")
+                             "../../rust/download/dist，可指定其他目录）")
     parser.add_argument("--tag", help="钉住 Wrapper Release tag（默认最新正式 Wrapper Release）")
     parser.add_argument("--token", help="GitHub token（默认走环境变量 / gh CLI）")
     args = parser.parse_args()
@@ -304,7 +304,7 @@ def main() -> None:
         log("INFO", f"平台: {platform}")
 
         if args.local is not None:
-            local_dir = Path(args.local) if args.local else app_root.parent / "download_wrapper" / "dist"
+            local_dir = Path(args.local) if args.local else app_root.parents[2] / "rust" / "download" / "dist"
             sync_from_local(app_root, local_dir, targets)
         else:
             sync_from_release(app_root, release, token, targets)

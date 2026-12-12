@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -74,7 +75,7 @@ class LogManager {
   static const String _logFileSuffix = '.txt';
 
   /// 日志子目录
-  static const String _logSubDir = 'leopard/logs';
+  static const String _logSubDir = 'application/logs';
 
   /// 是否已初始化
   bool _initialized = false;
@@ -85,12 +86,12 @@ class LogManager {
   /// 初始化日志管理器
   ///
   /// 必须在 WidgetsFlutterBinding.ensureInitialized() 之后调用
-  Future<void> initialize({Directory? supportDirectory}) async {
+  Future<void> initialize() async {
     if (_initialized) return;
 
     // 获取日志保存目录
-    final Directory appSupportDir = supportDirectory ?? await getApplicationSupportDirectory();
-    _logDir = join(appSupportDir.path, _logSubDir);
+    final documents = await getApplicationDocumentsDirectory();
+    _logDir = join(documents.path, _logSubDir);
 
     // 确保目录存在
     final dir = Directory(_logDir!);
@@ -134,22 +135,17 @@ class LogManager {
     final dir = Directory(_logDir!);
     if (!await dir.exists()) return;
 
-    final cutoffDate = DateTime.now().subtract(
-      const Duration(days: _maxRetentionDays),
-    );
+    final now = DateTime.now();
+    final cutoffDate = DateTime.utc(now.year, now.month, now.day).subtract(const Duration(days: _maxRetentionDays - 1));
 
     await for (final entity in dir.list()) {
       if (entity is File) {
         final fileName = basename(entity.path);
-        if (fileName.startsWith(_logFilePrefix) &&
-            fileName.endsWith(_logFileSuffix)) {
+        if (fileName.startsWith(_logFilePrefix) && fileName.endsWith(_logFileSuffix)) {
           // 从文件名提取日期: log_2026-04-22.txt -> 2026-04-22
-          final dateStr = fileName.substring(
-            _logFilePrefix.length,
-            fileName.length - _logFileSuffix.length,
-          );
+          final dateStr = fileName.substring(_logFilePrefix.length, fileName.length - _logFileSuffix.length);
           try {
-            final fileDate = DateTime.parse(dateStr);
+            final fileDate = DateTime.parse('${dateStr}T00:00:00Z');
             if (fileDate.isBefore(cutoffDate)) {
               await entity.delete();
             }
@@ -166,34 +162,31 @@ class LogManager {
   /// 输出 DEBUG 级别日志
   ///
   /// [time] 可选日志时间戳；为 null 时使用当前时间（[DateTime.now()]）。
-  void d(String message, {DateTime? time}) =>
-      _log(LogLevel.debug, message, time: time);
+  void d(String message, {DateTime? time}) => _log(LogLevel.debug, message, time: time);
 
   /// 输出 INFO 级别日志
   ///
   /// [time] 可选日志时间戳；为 null 时使用当前时间（[DateTime.now()]）。
-  void i(String message, {DateTime? time}) =>
-      _log(LogLevel.info, message, time: time);
+  void i(String message, {DateTime? time}) => _log(LogLevel.info, message, time: time);
 
   /// 输出 WARNING 级别日志
   ///
   /// [time] 可选日志时间戳；为 null 时使用当前时间（[DateTime.now()]）。
-  void w(String message, {DateTime? time}) =>
-      _log(LogLevel.warning, message, time: time);
+  void w(String message, {DateTime? time}) => _log(LogLevel.warning, message, time: time);
 
   /// 输出 ERROR 级别日志
   ///
   /// [time] 可选日志时间戳；为 null 时使用当前时间（[DateTime.now()]）。
-  void e(String message, {DateTime? time}) =>
-      _log(LogLevel.error, message, time: time);
+  void e(String message, {DateTime? time}) => _log(LogLevel.error, message, time: time);
 
   /// 核心日志输出
   ///
   /// [time] 为 null 时取 [DateTime.now()]，非 null 时使用传入值（用于保留原始时间戳，
   /// 例如来自 FFI 回调的 Unix 毫秒时间戳）。
   void _log(LogLevel level, String message, {DateTime? time}) {
-    final timestamp = time ?? DateTime.now();
-    final today = _dateString(timestamp);
+    final now = DateTime.now();
+    final timestamp = time ?? now;
+    final today = _dateString(now);
 
     // 检测跨天，异步切换日志文件（需确保 _logDir 已初始化）
     if (_currentLogDate != today && _logDir != null) {
@@ -216,33 +209,37 @@ class LogManager {
     // 非调试模式：仅文件
     if (_isDebugMode) {
       // 使用 kDebugMode 判断，不需要手动传参
-      print(logLine);
+      debugPrintSynchronously(logLine);
     }
 
     _writeToFile(logLine);
   }
 
-  /// 异步切换到新一天的日志文件
-  ///
-  /// 跨天时调用，先将 _sink 置空防止旧 sink 继续写入，
-  /// 再异步 flush/close 旧 sink 并打开新 sink。
+  /// 打开当天的文件后再写日志，旧文件的关闭和过期清理放在后台。
   void _switchToNewDay(String newDate) {
+    final file = File(join(_logDir!, '$_logFilePrefix$newDate$_logFileSuffix'));
+    final IOSink next;
+    try {
+      next = file.openWrite(mode: FileMode.append);
+    } catch (_) {
+      return;
+    }
     final oldSink = _sink;
-    _sink = null;
+    _sink = next;
     _currentLogDate = newDate;
-    _currentLogFile = join(_logDir!, '$_logFilePrefix$newDate$_logFileSuffix');
+    _currentLogFile = file.path;
 
-    // 异步完成切换，不阻塞当前日志写入
-    Future(() async {
-      try {
-        await oldSink?.flush();
-        await oldSink?.close();
-        final file = File(_currentLogFile!);
-        _sink = file.openWrite(mode: FileMode.append);
-      } catch (_) {
-        // 切换失败，下次写日志时会重试
-      }
-    });
+    unawaited(
+      Future(() async {
+        try {
+          await oldSink?.flush();
+          await oldSink?.close();
+          await _cleanExpiredLogs();
+        } catch (_) {
+          // 清理失败不影响日志写入。
+        }
+      }),
+    );
   }
 
   /// 写入日志文件（通过 IOSink）
