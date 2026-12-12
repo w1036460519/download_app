@@ -161,10 +161,15 @@ class DownloadTaskHandler {
   /// 获取所有任务（按创建时间倒序）
   List<DownloadTask> get tasks => TaskManager.instance.tasks;
 
-  /// 加载库内任务快照并注册进度回调
+  /// 先注册当前 isolate 的回调，避免读取快照后漏掉任务变化。
   Future<void> loadTasks() async {
-    await _loadTasksFromSnapshot();
     DownloadWrapperBinding.setProgressCallback(_onProgressUpdate);
+    try {
+      await _loadTasksFromSnapshot();
+    } catch (_) {
+      DownloadWrapperBinding.setProgressCallback(null);
+      rethrow;
+    }
   }
 
   /// 刷新下载快照。物理文件列表通过 get_files 独立读取。
@@ -225,6 +230,12 @@ class DownloadTaskHandler {
     }
     var task = TaskManager.instance[s.key];
     if (task != null && s.modifiedAtMs > 0 && s.modifiedAtMs < task.modifiedAtMs) return;
+    final previous = task?.latestSnapshot;
+    if ((s.status == TaskStatus.error || s.status == TaskStatus.fail) &&
+        s.lastError.isNotEmpty &&
+        (previous?.status != s.status || previous?.lastError != s.lastError)) {
+      LogManager.instance.e('[回调] 下载失败 task=${s.key.naturalKey} bytes=${s.totalDone} error=${s.lastError}');
+    }
     if (task == null) {
       // 任务不在列表中（首次回调到达），从记录构造并添加
       task = _buildTaskFromSnapshot(s);

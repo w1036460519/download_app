@@ -47,6 +47,21 @@ class TaskKey {
   String toString() => 'TaskKey($clientId, $keyType, $naturalKey)';
 }
 
+/// 文件中的固定逻辑区间，结束位置不包含在内。
+class HttpPart {
+  const HttpPart(this.start, this.end, this.downloaded);
+  final int start;
+  final int end;
+  final int downloaded;
+
+  static List<HttpPart> read(Object? data) => [
+    if (data is List)
+      for (final part in data)
+        if (part case {'start': int start, 'end': int end, 'downloaded': int done})
+          if (end > start && start >= 0) HttpPart(start, end, done.clamp(0, end - start)),
+  ];
+}
+
 /// Wrapper 的任务列表元素和进度回调使用相同的 JSON 结构。
 class TaskSnapshot {
   /// 由客户端、协议和任务标识组成的复合键。
@@ -90,9 +105,13 @@ class TaskSnapshot {
   /// 已保存的下载和上传速率样本，单位为字节每秒。
   final List<double> downloadRateHistory;
   final List<double> uploadRateHistory;
+  final List<HttpPart> httpParts;
 
   /// 任务创建时间，单位为 Unix 毫秒。
   final int createdAtMs;
+
+  /// 引擎诊断信息，仅供日志使用。
+  final String lastError;
 
   /// 软删除标记，进度回调中为 true 时移除任务。
   final bool isDelete;
@@ -117,7 +136,9 @@ class TaskSnapshot {
     this.completedAtMs = 0,
     this.downloadRateHistory = const [],
     this.uploadRateHistory = const [],
+    this.httpParts = const [],
     required this.createdAtMs,
+    this.lastError = '',
     required this.isDelete,
     this.modifiedAtMs = 0,
   });
@@ -147,7 +168,9 @@ class TaskSnapshot {
       maxUploadRate: (json['max_upload_rate'] as num?)?.toInt() ?? -1,
       completedAtMs: (json['completed_at'] as num?)?.toInt() ?? 0,
       downloadRateHistory: readRateHistory('download_rate_history'),
+      httpParts: HttpPart.read(json['http_parts']),
       uploadRateHistory: readRateHistory('upload_rate_history'),
+      lastError: json['last_error'] as String? ?? '',
       createdAtMs: (json['created_at'] as num?)?.toInt() ?? 0,
       modifiedAtMs: (json['modified_at'] as num?)?.toInt() ?? 0,
       isDelete: json['is_delete'] as bool? ?? false,

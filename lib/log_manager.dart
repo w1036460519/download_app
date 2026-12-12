@@ -67,6 +67,7 @@ class LogManager {
 
   /// 日志保留天数
   static const int _maxRetentionDays = 30;
+  static const int _maxLogBytes = 32 * 1024 * 1024;
 
   /// 日志文件名前缀
   static const String _logFilePrefix = 'log_';
@@ -100,7 +101,7 @@ class LogManager {
     }
 
     // 清理过期日志
-    await _cleanExpiredLogs();
+    await pruneLogs(Directory(_logDir!), DateTime.now());
 
     // 打开当天的日志文件
     await _ensureLogFile();
@@ -128,32 +129,34 @@ class LogManager {
     _sink = file.openWrite(mode: FileMode.append);
   }
 
-  /// 清理过期日志文件（超过 _maxRetentionDays 天）
-  Future<void> _cleanExpiredLogs() async {
-    if (_logDir == null) return;
-
-    final dir = Directory(_logDir!);
-    if (!await dir.exists()) return;
-
-    final now = DateTime.now();
-    final cutoffDate = DateTime.utc(now.year, now.month, now.day).subtract(const Duration(days: _maxRetentionDays - 1));
-
-    await for (final entity in dir.list()) {
-      if (entity is File) {
-        final fileName = basename(entity.path);
-        if (fileName.startsWith(_logFilePrefix) && fileName.endsWith(_logFileSuffix)) {
-          // 从文件名提取日期: log_2026-04-22.txt -> 2026-04-22
-          final dateStr = fileName.substring(_logFilePrefix.length, fileName.length - _logFileSuffix.length);
-          try {
-            final fileDate = DateTime.parse('${dateStr}T00:00:00Z');
-            if (fileDate.isBefore(cutoffDate)) {
-              await entity.delete();
-            }
-          } catch (_) {
-            // 文件名格式不匹配，忽略
-          }
+  /// 按日期从新到旧保留日志。当天文件计入容量，但写入期间不截断。
+  @visibleForTesting
+  static Future<void> pruneLogs(Directory directory, DateTime now) async {
+    final today = _dateString(now);
+    final cutoff = _dateString(DateTime.utc(now.year, now.month, now.day - _maxRetentionDays + 1));
+    final files = <({File file, String date})>[];
+    try {
+      await for (final entry in directory.list(followLinks: false)) {
+        if (entry is! File) continue;
+        final name = basename(entry.path);
+        if (!name.startsWith(_logFilePrefix) || !name.endsWith(_logFileSuffix)) continue;
+        final date = name.substring(_logFilePrefix.length, name.length - _logFileSuffix.length);
+        final parsed = DateTime.tryParse(date);
+        if (parsed != null && _dateString(parsed) == date && date.compareTo(today) <= 0) {
+          files.add((file: entry, date: date));
         }
       }
+      files.sort((a, b) => b.date.compareTo(a.date));
+      var bytes = 0;
+      for (final (:file, :date) in files) {
+        bytes += await file.length();
+        if (date == today) continue;
+        if (date.compareTo(cutoff) < 0 || bytes > _maxLogBytes) {
+          await file.delete();
+        }
+      }
+    } on FileSystemException catch (error) {
+      if (kDebugMode) debugPrint('清理日志失败: $error');
     }
   }
 
@@ -234,7 +237,7 @@ class LogManager {
         try {
           await oldSink?.flush();
           await oldSink?.close();
-          await _cleanExpiredLogs();
+          await pruneLogs(Directory(_logDir!), DateTime.now());
         } catch (_) {
           // 清理失败不影响日志写入。
         }
@@ -254,7 +257,7 @@ class LogManager {
   }
 
   /// 格式化日期为字符串
-  String _dateString(DateTime dt) =>
+  static String _dateString(DateTime dt) =>
       '${dt.year}-'
       '${dt.month.toString().padLeft(2, '0')}-'
       '${dt.day.toString().padLeft(2, '0')}';

@@ -8,6 +8,7 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:path/path.dart' as p;
 
+import '../playback_history.dart';
 import 'models/dw_result.dart';
 import 'models/task_file.dart';
 import 'models/task_snapshot.dart';
@@ -289,11 +290,10 @@ class DownloadWrapperBinding {
 
   static DwResult<List<TaskFile>> getFiles(String path) => _invoke(_getFiles, {'directory': path}, _files);
 
-  // 文件优先级和播放进度尚未接入 Rust 引擎。
+  // 文件优先级尚未接入 Rust 引擎。
   static const bool supportsFilePriority = false;
   static OperationResult setFilePriority(TaskKey key, List<int> fileIndexes) =>
       (code: DwReason.fromValue(5), message: '文件优先级暂不可用');
-  static bool savePlaybackProgress(String fullPath, int positionMs, int durationMs) => false;
 
   static DwResult<T> _task<T>(
     _TaskCall call,
@@ -363,9 +363,11 @@ class DownloadWrapperBinding {
       totalSize: task['total_size'] as int? ?? -1,
       totalDone: task['downloaded'] as int,
       downloadRate: (task['download_rate'] as num?)?.toInt() ?? -1,
-      uploadRate: -1,
+      uploadRate: (task['upload_rate'] as num?)?.toInt() ?? -1,
+      httpParts: HttpPart.read(task['http_parts']),
       maxDownloadRate: (task['max_download_rate'] as num?)?.toInt() ?? -1,
       maxUploadRate: (task['max_upload_rate'] as num?)?.toInt() ?? -1,
+      lastError: task['last_error'] as String? ?? '',
       createdAtMs: task['created_at'] as int,
       modifiedAtMs: task['modified_at'] as int,
       completedAtMs: task['completed_at'] as int,
@@ -378,14 +380,19 @@ class DownloadWrapperBinding {
   static List<TaskFile> _files(Object? data) => _rows(data)
       .map((file) {
         final selected = file['selected'] as bool?;
+        final path = file['full_path'] as String? ?? '';
+        final size = file['size'] as int? ?? -1;
+        final playback = PlaybackHistory.instance.lookup(path,size);
         return TaskFile(
           fileIndex: file['index'] as int? ?? -1,
           name: file['name'] as String,
           path: file['path'] as String,
-          fullPath: file['full_path'] as String? ?? '',
+          fullPath: path,
+          playbackPositionMs: playback?.positionMs ?? 0,
+          playbackDurationMs: playback?.durationMs ?? 0,
           taskId: file['task_id'] as String?,
           isDirectory: file['is_directory'] as bool,
-          totalSize: file['size'] as int? ?? -1,
+          totalSize: size,
           totalDone: file['downloaded'] as int?,
           prioritize: selected == null ? null : (selected ? 4 : 0),
           segments: _rows(file['segments'])

@@ -21,9 +21,17 @@ class FileSegmentBar extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               ColoredBox(color: colors.mutedSurface),
+              // BT 只提供文件已下载字节数，按与百分比相同的比例展示。
+              if (file.segments.isEmpty && file.totalSize > 0)
+                FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: ((file.totalDone ?? 0) / file.totalSize).clamp(0.0, 1.0),
+                  child: ColoredBox(color: colors.action),
+                ),
               // 区间结束字节也属于该分段，绘制宽度时转换成开区间。
               for (final FileSegment segment in file.segments)
-                if (segment.status != FileSegmentStatus.notDownloaded &&
+                if (file.totalSize > 0 &&
+                    segment.status != FileSegmentStatus.notDownloaded &&
                     segment.end >= segment.start &&
                     segment.start < file.totalSize &&
                     segment.end >= 0)

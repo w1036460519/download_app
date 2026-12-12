@@ -33,8 +33,7 @@ class DownloadSpeedChart extends StatefulWidget {
 
 class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
   static const _capacity = 50;
-  static const _realtimeSlots = 1000;
-  static const _totalSlots = _realtimeSlots + _capacity;
+  static const _totalSlots = _capacity * 2;
   late List<double> _values;
   late List<double> _uploads;
 
@@ -58,16 +57,14 @@ class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
     final downloads = widget.samples;
     final uploads = widget.uploadSamples;
     double rateAt(List<double> series, int index) => index < series.length ? series[index] : -1;
-    final first = widget.completed ? _realtimeSlots : 0;
-    var end = math.max(downloads.length, uploads.length) == _totalSlots
-        ? (widget.completed ? _totalSlots : _realtimeSlots)
-        : first;
-    if (!widget.completed) {
-      while (end > first && rateAt(downloads, end - 1) < 0) {
-        end--;
-      }
+    // 前半段按进度归档，后半段右对齐。未知大小的任务可能只有实时采样。
+    final archived =
+        widget.completed && downloads.length == _totalSlots && downloads.take(_capacity).any((value) => value >= 0);
+    final end = archived ? _capacity : _totalSlots;
+    var start = end - _capacity;
+    while (start < end && rateAt(downloads, start) < 0 && rateAt(uploads, start) < 0) {
+      start++;
     }
-    final start = math.max(first, end - _capacity);
     _values = [for (var i = start; i < end; i++) rateAt(downloads, i)];
     _uploads = [for (var i = start; i < end; i++) rateAt(uploads, i)];
   }
@@ -128,6 +125,8 @@ class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
                   titlesData: const FlTitlesData(show: false),
                   lineTouchData: LineTouchData(
                     touchTooltipData: LineTouchTooltipData(
+                      getTooltipColor: (_) => colors.elevatedSurface,
+                      tooltipBorder: BorderSide(color: colors.separator, width: 0.5),
                       fitInsideHorizontally: true,
                       fitInsideVertically: true,
                       getTooltipItems: (spots) => [
