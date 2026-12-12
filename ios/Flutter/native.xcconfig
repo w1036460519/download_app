@@ -1,17 +1,17 @@
 // iOS 原生引擎静态链接配置
 //
-// download_wrapper 在 iOS 端为静态库（.a），Dart FFI 通过 DynamicLibrary.process()
+// Rust Wrapper 在 iOS 端为静态库（.a），Dart FFI 通过 DynamicLibrary.process()
 // （即 dlsym(RTLD_DEFAULT)）查找 dw_* 符号。静态库默认不把目标文件载入全局符号表，
 // 必须用 -force_load 强制载入全部成员，否则运行时报
 // "Failed to lookup symbol 'dw_init': symbol not found"。
 //
-// 产物来源：download_wrapper 仓库构建（自身 + libtorrent + vcpkg 依赖合并的胖库），
+// 产物来源：Rust Wrapper 仓库构建，
 // 后续可由 fetch_native_libs.py --platform ios 自动同步（阶段二）。
 // 注意：xcconfig 注释只支持 //，不支持 #。
 // libtorrent 的 upnp/natpmp 模块使用 SCNetworkReachability API，需链接 SystemConfiguration.framework
 
 // 真机（iphoneos）使用 arm64 设备库
-OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -force_load $(SRCROOT)/native/download-ios-arm64.a -framework SystemConfiguration
+OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -force_load $(SRCROOT)/native/download-ios-arm64.a -lc++ -framework CoreFoundation -framework SystemConfiguration
 
 // 模拟器（iphonesimulator）使用 universal 库
-OTHER_LDFLAGS[sdk=iphonesimulator*] = $(inherited) -force_load $(SRCROOT)/native/download-ios-simulator-universal.a -framework SystemConfiguration
+OTHER_LDFLAGS[sdk=iphonesimulator*] = $(inherited) -force_load $(SRCROOT)/native/download-ios-simulator-universal.a -lc++ -framework CoreFoundation -framework SystemConfiguration

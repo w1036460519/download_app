@@ -31,26 +31,13 @@ enum FileCategory {
   }
 }
 
-/// 分类筛选和批量选择入口，操作范围由页面决定。
+/// 文件分类统计和筛选。
 class FileOperations extends StatelessWidget {
-  const FileOperations({
-    super.key,
-    required this.files,
-    required this.category,
-    required this.onCategoryChanged,
-    this.secondaryLabel,
-    this.glassFilters = false,
-    this.onSelectAll,
-    this.onSecondary,
-  });
+  const FileOperations({super.key, required this.files, required this.category, required this.onCategoryChanged});
 
   final List<TaskFile> files;
   final FileCategory? category;
   final ValueChanged<FileCategory?> onCategoryChanged;
-  final String? secondaryLabel;
-  final bool glassFilters;
-  final VoidCallback? onSelectAll;
-  final VoidCallback? onSecondary;
 
   @override
   Widget build(BuildContext context) {
@@ -109,24 +96,9 @@ class FileOperations extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 8),
-        if (secondaryLabel case final String label) ...[
-          Wrap(
-            spacing: 6,
-            children: [
-              CupertinoButton(sizeStyle: CupertinoButtonSize.small, onPressed: onSelectAll, child: const Text('全选')),
-              CupertinoButton(sizeStyle: CupertinoButtonSize.small, onPressed: onSecondary, child: Text(label)),
-            ],
-          ),
-          const SizedBox(height: 8),
-        ],
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: FileCategoryFilters(
-            files: files,
-            category: category,
-            onCategoryChanged: onCategoryChanged,
-            glass: glassFilters,
-          ),
+          child: FileCategoryFilters(files: files, category: category, onCategoryChanged: onCategoryChanged),
         ),
       ],
     );
@@ -134,22 +106,14 @@ class FileOperations extends StatelessWidget {
 }
 
 class FileCategoryFilters extends StatelessWidget {
-  const FileCategoryFilters({
-    super.key,
-    required this.files,
-    required this.category,
-    required this.onCategoryChanged,
-    this.glass = false,
-  });
+  const FileCategoryFilters({super.key, required this.files, required this.category, required this.onCategoryChanged});
 
   final List<TaskFile> files;
   final FileCategory? category;
   final ValueChanged<FileCategory?> onCategoryChanged;
-  final bool glass;
 
   @override
   Widget build(BuildContext context) {
-    final colors = AppColors(context);
     final counts = {for (final item in FileCategory.values) item: 0};
     for (final file in files) {
       final item = FileCategory.of(file);
@@ -157,42 +121,15 @@ class FileCategoryFilters extends StatelessWidget {
     }
     const filters = <FileCategory?>[null, ...FileCategory.values];
     String label(FileCategory? filter) => '${filter?.label ?? '全部'} ${filter == null ? files.length : counts[filter]}';
-    if (glass) {
-      return GlassSegmentedControl.scrollable(
-        height: 36,
-        borderRadius: 8,
-        selectedTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-        unselectedTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-        labelPadding: const EdgeInsets.symmetric(horizontal: 16),
-        segments: [for (final filter in filters) GlassSegment(label: label(filter))],
-        selectedIndex: filters.indexOf(category),
-        onSegmentSelected: (index) => onCategoryChanged(filters[index]),
-      );
-    }
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final FileCategory? filter in filters)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: CupertinoButton.filled(
-                borderRadius: const BorderRadius.all(Radius.circular(8)),
-                sizeStyle: CupertinoButtonSize.small,
-                color: category == filter ? colors.action : colors.mutedSurface,
-                onPressed: () => onCategoryChanged(filter),
-                child: Text(
-                  '${filter?.label ?? '全部'} ${filter == null ? files.length : counts[filter]}',
-                  style: TextStyle(
-                    color: category == filter ? colors.onFilledAction : colors.onMutedSurface,
-                    fontSize: 14,
-                    fontWeight: category == filter ? FontWeight.w600 : FontWeight.w500,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
+    return GlassSegmentedControl.scrollable(
+      height: 36,
+      borderRadius: 8,
+      selectedTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+      unselectedTextStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+      labelPadding: const EdgeInsets.symmetric(horizontal: 16),
+      segments: [for (final filter in filters) GlassSegment(label: label(filter))],
+      selectedIndex: filters.indexOf(category),
+      onSegmentSelected: (index) => onCategoryChanged(filters[index]),
     );
   }
 }

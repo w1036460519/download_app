@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
@@ -9,9 +10,10 @@ import 'package:path/path.dart' as p;
 import 'components/file_operations.dart';
 import 'components/file_segment_bar.dart';
 import 'components/list_selection_checkbox.dart';
+import 'components/sort_menu_item.dart';
 import 'components/local_video_player.dart';
 import 'components/middle_ellipsis_text.dart';
-import 'download_task.dart';
+
 import 'engine/download_wrapper_binding.dart';
 import 'settings_manager.dart';
 import 'task_manager.dart';
@@ -57,7 +59,8 @@ class _FileCompactPageState extends State<FileCompactPage> {
   Map<String, ({int count, int bytes})> _directoryInfo = const {};
   int _loadVersion = 0;
   final TaskManager _tasks = TaskManager.instance;
-  final Map<String, DownloadTask> _observedTasks = {};
+  List<Listenable> _sources = const [];
+  Listenable? _observedTasks;
   Timer? _refreshTimer;
   String? _loadedPath;
   String _query = '';
@@ -93,30 +96,17 @@ class _FileCompactPageState extends State<FileCompactPage> {
     _refreshTimer?.cancel();
     _tasks.removeListener(_onTaskListChanged);
     if (widget.directory == null) SettingsManager.instance.removeListener(_onDownloadDirectoryChanged);
-    for (final DownloadTask task in _observedTasks.values) {
-      task.removeListener(_scheduleRefresh);
-    }
+    _observedTasks?.removeListener(_scheduleRefresh);
     super.dispose();
   }
 
-  // 列表通知负责增删和替换，任务自己的通知负责进度变化。
-  bool _syncTaskListeners() {
-    final Set<String> ids = _files.map((file) => file.taskId).whereType<String>().toSet();
-    bool changed = false;
-    for (final String id in {..._observedTasks.keys, ...ids}) {
-      final DownloadTask? previous = _observedTasks[id];
-      final DownloadTask? next = ids.contains(id) ? _tasks.byNaturalKey(id) : null;
-      if (identical(previous, next)) continue;
-      changed = true;
-      previous?.removeListener(_scheduleRefresh);
-      if (next == null) {
-        _observedTasks.remove(id);
-      } else {
-        _observedTasks[id] = next;
-        next.addListener(_scheduleRefresh);
-      }
-    }
-    return changed;
+  void _syncTaskListeners() {
+    final ids = _files.map((file) => file.taskId).whereType<String>().toSet();
+    final matching = _tasks.tasks.where((task) => ids.contains(task.key?.naturalKey)).toList();
+    if (listEquals(_sources, matching)) return;
+    _observedTasks?.removeListener(_scheduleRefresh);
+    _sources = matching;
+    _observedTasks = Listenable.merge(matching)..addListener(_scheduleRefresh);
   }
 
   void _onDownloadDirectoryChanged() {
@@ -129,7 +119,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
   }
 
   void _onTaskListChanged() {
-    if (_syncTaskListeners()) _scheduleRefresh();
+    _scheduleRefresh();
   }
 
   void _scheduleRefresh() {
@@ -312,7 +302,6 @@ class _FileCompactPageState extends State<FileCompactPage> {
             child: Align(
               alignment: AlignmentDirectional.centerStart,
               child: FileCategoryFilters(
-                glass: true,
                 files: _files,
                 category: _category,
                 onCategoryChanged: (value) => setState(() => _category = value),
@@ -477,25 +466,14 @@ class _FileCompactPageState extends State<FileCompactPage> {
 
   GlassMenuItem _buildSortMenuItem(_FileSort mode) {
     final selected = _sort == mode;
-    return GlassMenuItem(
+    return sortMenuItem(
       title: mode.label,
-      icon: Visibility(
-        visible: selected,
-        maintainSize: true,
-        maintainAnimation: true,
-        maintainState: true,
-        child: const Icon(CupertinoIcons.check_mark),
-      ),
-      trailing: selected ? Icon(_ascending ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down, size: 16) : null,
-      semanticsSelected: selected,
-      semanticLabel: selected ? '${mode.label}，${_ascending ? '升序' : '降序'}' : mode.label,
-      onTap: () {
-        HapticFeedback.selectionClick();
-        setState(() {
-          _ascending = selected && !_ascending;
-          _sort = mode;
-        });
-      },
+      selected: selected,
+      ascending: _ascending,
+      onChanged: (next) => setState(() {
+        _sort = mode;
+        _ascending = next;
+      }),
     );
   }
 
@@ -537,9 +515,11 @@ class _FileCompactPageState extends State<FileCompactPage> {
           SliverToBoxAdapter(child: SizedBox(height: topInset)),
           CupertinoSliverRefreshControl(onRefresh: _refreshFiles),
           if (visible.isNotEmpty) ...[
-            SliverList.builder(
+            SliverList.separated(
+              separatorBuilder: (context, _) =>
+                  GlassDivider(height: 0.5, indent: 52, endIndent: 8, color: AppColors(context).separator),
               itemCount: visible.length,
-              itemBuilder: (context, index) => _buildFileRow(context, visible[index], index < visible.length - 1),
+              itemBuilder: (context, index) => _buildFileRow(context, visible[index]),
             ),
             SliverToBoxAdapter(child: SizedBox(height: bottomInset)),
           ],
@@ -549,7 +529,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
   }
 
   /// 文件列表项
-  Widget _buildFileRow(BuildContext context, TaskFile file, bool showDivider) {
+  Widget _buildFileRow(BuildContext context, TaskFile file) {
     final info = _directoryInfo[file.fullPath];
     final bool checked = _selectedPaths.contains(file.fullPath);
     void toggle() {
@@ -577,103 +557,15 @@ class _FileCompactPageState extends State<FileCompactPage> {
     final playback = duration > 0
         ? '已播 ${(100 * file.playbackPositionMs.clamp(0, duration) / duration).round()}%'
         : null;
-    final row = CupertinoListTile(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      leadingSize: 36,
-      leadingToTitle: 8,
-      backgroundColorActivated: colors.pressedOverlay,
-      leading: Center(child: FileIcon.build(iconKind, colors, size: 36)),
-      title: MiddleEllipsisText(file.name, style: colors.itemNameStyle),
-      subtitle: metadata != null || playback != null || showProgress
-          ? Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: Row(
-                spacing: 6,
-                children: [
-                  if (metadata != null)
-                    Flexible(
-                      child: Text(
-                        metadata,
-                        style: colors.itemMetadataStyle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  if (playback != null)
-                    Flexible(
-                      child: Text(
-                        playback,
-                        style: colors.itemMetadataStyle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  if (showProgress) ...[
-                    Text(
-                      '${(100 * downloaded.clamp(0, file.totalSize) / file.totalSize).toStringAsFixed(1)}%',
-                      style: colors.itemMetadataStyle,
-                      maxLines: 1,
-                    ),
-                    Expanded(child: FileSegmentBar(file: file)),
-                  ],
-                ],
-              ),
-            )
-          : null,
-      trailing: SizedBox.square(
-        dimension: _trailingSize,
-        child: _selecting
-            ? Semantics(
-                checked: checked,
-                button: true,
-                label: file.name,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: toggle,
-                  child: Center(
-                    child: ListSelectionIcon(
-                      value: checked,
-                      activeColor: CupertinoColors.systemBlue.resolveFrom(context),
-                    ),
-                  ),
-                ),
-              )
-            : file.isDirectory
-            ? Center(child: Icon(CupertinoIcons.chevron_right, size: 16, color: colors.secondary))
-            : null,
-      ),
-      onTap: _selecting
-          ? toggle
-          : file.isDirectory
-          ? () => unawaited(_openDirectory(file))
-          : LocalVideoPlayer.supportsFile(file)
-          ? () => unawaited(_playFile(file))
-          : null,
-    );
-    final interactiveRow = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onLongPress: _selecting
-          ? null
-          : () {
-              HapticFeedback.mediumImpact();
-              setState(() {
-                _setSelecting(true);
-                _selectedPaths.add(file.fullPath);
-              });
-            },
-      child: row,
-    );
     return ColoredBox(
       key: ValueKey(file.fullPath),
       color: _selecting && checked ? colors.selectedRowFill : CupertinoColors.transparent,
-      child: Stack(
-        children: [
-          if (_selecting)
-            interactiveRow
-          else
-            GlassSwipeActions(
-              allowsFullSwipe: false,
-              trailingActions: [
+      child: GlassListTile(
+        semanticsChecked: _selecting ? checked : null,
+        allowsFullSwipe: false,
+        trailingSwipeActions: _selecting
+            ? null
+            : [
                 GlassSwipeAction(
                   icon: const Icon(CupertinoIcons.trash),
                   label: const Text('删除'),
@@ -681,18 +573,74 @@ class _FileCompactPageState extends State<FileCompactPage> {
                   onTap: () => _deleteFiles([file]),
                 ),
               ],
-              child: interactiveRow,
-            ),
-          if (showDivider)
-            PositionedDirectional(
-              start: 52,
-              end: 8,
-              bottom: 0,
-              child: IgnorePointer(
-                child: SizedBox(height: 0.5, child: ColoredBox(color: colors.separator)),
-              ),
-            ),
-        ],
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        leading: FileIcon.build(iconKind, colors, size: 36),
+        title: MiddleEllipsisText(file.name, style: colors.itemNameStyle),
+        subtitle: metadata != null || playback != null || showProgress
+            ? Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Row(
+                  spacing: 6,
+                  children: [
+                    if (metadata != null)
+                      Flexible(
+                        child: Text(
+                          metadata,
+                          style: colors.itemMetadataStyle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    if (playback != null)
+                      Flexible(
+                        child: Text(
+                          playback,
+                          style: colors.itemMetadataStyle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    if (showProgress) ...[
+                      Text(
+                        FormatUtil.fileProgress(downloaded, file.totalSize),
+                        style: colors.itemMetadataStyle,
+                        maxLines: 1,
+                      ),
+                      Expanded(child: FileSegmentBar(file: file)),
+                    ],
+                  ],
+                ),
+              )
+            : null,
+        trailing: SizedBox.square(
+          dimension: _trailingSize,
+          child: _selecting
+              ? Center(
+                  child: ListSelectionIcon(
+                    value: checked,
+                    activeColor: CupertinoColors.systemBlue.resolveFrom(context),
+                  ),
+                )
+              : file.isDirectory
+              ? Center(child: Icon(CupertinoIcons.chevron_right, size: 16, color: colors.secondary))
+              : null,
+        ),
+        onTap: _selecting
+            ? toggle
+            : file.isDirectory
+            ? () => unawaited(_openDirectory(file))
+            : LocalVideoPlayer.supportsFile(file)
+            ? () => unawaited(_playFile(file))
+            : null,
+        onLongPress: _selecting
+            ? null
+            : () {
+                HapticFeedback.mediumImpact();
+                setState(() {
+                  _setSelecting(true);
+                  _selectedPaths.add(file.fullPath);
+                });
+              },
       ),
     );
   }

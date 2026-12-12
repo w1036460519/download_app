@@ -27,22 +27,25 @@ enum _DirectorySource {
 }
 
 class _DownloadLocation {
-  const _DownloadLocation(this.source, this.path, [this.credential]);
+  const _DownloadLocation(this.source, this.path, [this.credential, this.originalPath]);
 
   factory _DownloadLocation.fromJson(Map<String, dynamic> json) => _DownloadLocation(
     _DirectorySource.values.byName(json['source'] as String),
     json['path'] as String,
     json['credential'] as String?,
+    json['original_path'] as String?,
   );
 
   final _DirectorySource source;
   final String path;
   final String? credential;
+  final String? originalPath;
 
   Map<String, dynamic> toJson() => {
     'source': source.name,
     'path': path,
     if (credential != null) 'credential': credential,
+    if (originalPath != null) 'original_path': originalPath,
   };
 }
 
@@ -145,10 +148,24 @@ class SettingsManager extends ChangeNotifier {
 
   /// 下载路径（空字符串 = 平台默认路径）
   String _downloadPath = '';
+
+  /// 新 Wrapper 的 document 键解析后的默认下载位置。
+  String? wrapperDocumentDownloadPath;
   String get downloadPath => _downloadPath;
   static const MethodChannel _directoryChannel = MethodChannel('leopard/storage');
   final Map<String, _DownloadLocation> _downloadLocations = {};
   final Map<String, String> _pathReplacements = {};
+  final Set<String> _availableCustomRoots = {};
+
+  /// 保存位置键使用首次选择的路径，授权重新解析后更新映射值。
+  Map<String, String> get customDownloadPathMap => {
+    for (final id in _availableCustomRoots)
+      (_downloadLocations[id]!.originalPath ?? _downloadLocations[id]!.path): _downloadLocations[id]!.path,
+  };
+
+  String get downloadPathKey =>
+      _downloadPath.isEmpty ? 'document' : (_downloadLocations[_selectedDownloadRoot]?.originalPath ?? _downloadPath);
+
   String? _selectedDownloadRoot;
 
   Map<String, String> get pathReplacements => Map.unmodifiable(_pathReplacements);
@@ -177,7 +194,12 @@ class SettingsManager extends ChangeNotifier {
       }
       _pathReplacements[previous] = path;
     }
-    _downloadLocations[id] = _DownloadLocation(location.source, path, credential ?? location.credential);
+    _downloadLocations[id] = _DownloadLocation(
+      location.source,
+      path,
+      credential ?? location.credential,
+      id.startsWith('custom:') ? (location.originalPath ?? previous) : location.originalPath,
+    );
   }
 
   bool get supportsFolderSelection => Platform.isMacOS || Platform.isLinux || Platform.isWindows;
@@ -219,9 +241,14 @@ class SettingsManager extends ChangeNotifier {
         break;
       }
     }
-    final updated = {..._downloadLocations, id: _DownloadLocation(source, path, credential)};
+    final previous = _downloadLocations[id];
+    final updated = {
+      ..._downloadLocations,
+      id: _DownloadLocation(source, path, credential, previous?.originalPath ?? previous?.path ?? path),
+    };
     await _saveDownloadLocations(updated, id);
     _downloadLocations[id] = updated[id]!;
+    _availableCustomRoots.add(id);
     _selectedDownloadRoot = id;
     _downloadPath = path;
     notifyListeners();
@@ -268,6 +295,7 @@ class SettingsManager extends ChangeNotifier {
       }
       final resolved = p.normalize(path);
       _recordResolvedLocation(entry.key, location, resolved, credential: credential);
+      _availableCustomRoots.add(entry.key);
       if (_selectedDownloadRoot == entry.key) _downloadPath = resolved;
     }
   }
@@ -393,7 +421,7 @@ class SettingsManager extends ChangeNotifier {
   /// UI 展示用：用户配置路径优先，无配置时返回系统默认路径。
   String get effectiveDownloadPath {
     if (_downloadPath.isNotEmpty) return _downloadPath;
-    return _resolvedDownloadPath ?? '';
+    return wrapperDocumentDownloadPath ?? _resolvedDownloadPath ?? '';
   }
 
   /// 尝试确保目录可写，失败返回 false。
@@ -473,6 +501,10 @@ class SettingsManager extends ChangeNotifier {
     final configured = _downloadPath.trim();
     if (configured.isNotEmpty && await _ensureWritable(configured)) {
       return (true, configured);
+    }
+
+    if (wrapperDocumentDownloadPath case final String path) {
+      return await _ensureWritable(path) ? (true, path) : (false, null);
     }
 
     // 2. 按优先级解析系统可写目录

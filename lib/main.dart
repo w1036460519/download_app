@@ -79,8 +79,7 @@ class _MyAppState extends State<MyApp> {
 
   Future<void> _initialize() async {
     // 初始化日志管理器
-    final support = await SettingsManager.instance.resolveApplicationSupport();
-    await LogManager.instance.initialize(supportDirectory: support);
+    await LogManager.instance.initialize();
 
     // 初始化设置管理器
     await SettingsManager.instance.initialize();
@@ -92,19 +91,18 @@ class _MyAppState extends State<MyApp> {
     // 初始化统一任务处理器（FFI 库加载），必须在 apply 之前确保函数指针就绪
     DownloadTaskHandler.instance.initialize();
 
-    // 首次下发配置到 wrapper
-    if (EngineConfig.instance.apply() != 0) throw StateError('下载器初始化失败');
-    await SettingsManager.instance.commitDownloadLocations();
-    await DownloadTaskHandler.instance.loadTasks();
-    if (!mounted || _exiting) return;
-
-    // 初始化网络管理器（监听网络变更，控制下载闸门）。
-    // 失败不阻断启动：原生闸门默认放行，仅失去网络切换时的自动管控。
+    // 在启动原生调度器前取得网络策略，避免恢复任务时抢先使用蜂窝网络。
     try {
       await NetworkManager.instance.initialize();
     } catch (e) {
       LogManager.instance.e('[NETWORK] 网络管理器初始化失败，降级为默认放行：$e');
     }
+    if (!mounted || _exiting) return;
+
+    // 首次下发配置到 wrapper
+    if (EngineConfig.instance.apply() != 0) throw StateError('下载器初始化失败');
+    await SettingsManager.instance.commitDownloadLocations();
+    await DownloadTaskHandler.instance.loadTasks();
   }
 
   @override

@@ -20,7 +20,7 @@ class ListSelectionCheckbox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final checkbox = CupertinoCheckbox(
+    return CupertinoCheckbox(
       shape: const CircleBorder(),
       tapTargetSize: const Size(44, 20),
       value: value,
@@ -28,17 +28,6 @@ class ListSelectionCheckbox extends StatelessWidget {
       activeColor: activeColor,
       side: BorderSide(color: AppColors(context).controlOutline, width: 1.5),
       onChanged: onChanged,
-    );
-
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        // 由原控件保留点击、键盘操作和无障碍语义。
-        Opacity(opacity: 0, alwaysIncludeSemantics: true, child: checkbox),
-        IgnorePointer(
-          child: ListSelectionIcon(value: value, activeColor: activeColor),
-        ),
-      ],
     );
   }
 }

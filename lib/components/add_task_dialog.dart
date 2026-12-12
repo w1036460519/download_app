@@ -1,6 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../utils/app_colors.dart';
 import 'add_task.dart';
 import 'add_task_header.dart';
 
@@ -19,15 +19,16 @@ class AddTaskDialog extends StatelessWidget {
         child: SizedBox(
           width: 520,
           height: 480,
-          child: GlassContainer(
-            shape: const LiquidRoundedSuperellipse(borderRadius: 24),
-            useOwnLayer: true,
-            clipBehavior: Clip.antiAlias,
-            child: const Column(
-              children: [
-                AddTaskHeader(),
-                Expanded(child: AddTask()),
-              ],
+          child: ClipRRect(
+            borderRadius: const BorderRadius.all(Radius.circular(24)),
+            child: ColoredBox(
+              color: AppColors(context).elevatedSurface,
+              child: const Column(
+                children: [
+                  AddTaskHeader(),
+                  Expanded(child: AddTask()),
+                ],
+              ),
             ),
           ),
         ),

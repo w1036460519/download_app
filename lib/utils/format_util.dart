@@ -8,6 +8,17 @@ class FormatUtil {
   /// 未知值占位符
   static const String unknownText = '--';
 
+  /// 按字节截断，避免未下完的文件四舍五入为 100%。
+  static String fileProgress(int done, int size) {
+    if (size <= 0 || done < 0) return unknownText;
+    final tenths = done >= size
+        ? 1000
+        : done <= 0x7fffffffffffffff ~/ 1000
+        ? done * 1000 ~/ size
+        : (BigInt.from(done) * BigInt.from(1000) ~/ BigInt.from(size)).toInt();
+    return '${tenths ~/ 10}.${tenths % 10}%';
+  }
+
   /// 将进度比例换算成百分比，舍去一位小数之后的数字。
   static String taskProgress(double progress, {String unknown = unknownText}) {
     if (!progress.isFinite || progress < 0) return unknown;

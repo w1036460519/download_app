@@ -1,3 +1,5 @@
+import '../utils/format_util.dart';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../engine/models/task_file.dart';
@@ -27,7 +29,7 @@ class FileListRow extends StatelessWidget {
   static const double _iconWidth = 45;
   static const double _iconGap = 8;
 
-  static double _startPadding(int depth) => 10 + 12.0 * depth.clamp(0, 5);
+  static double _startPadding(int depth) => 10 + 22.0 * depth.clamp(0, 5);
 
   /// 文件名相对列表起始边的偏移，分割线也使用这个位置。
   static double titleInset(int depth) => _startPadding(depth) + _iconWidth + _iconGap;
@@ -92,11 +94,7 @@ class FileListRow extends StatelessWidget {
                             child: Text(playback, style: metadataStyle, maxLines: 1, overflow: TextOverflow.ellipsis),
                           ),
                         if (progress) ...[
-                          Text(
-                            '${(100 * downloaded.clamp(0, entry.totalSize) / entry.totalSize).toStringAsFixed(1)}%',
-                            style: metadataStyle,
-                            maxLines: 1,
-                          ),
+                          Text(FormatUtil.fileProgress(downloaded, entry.totalSize), style: metadataStyle, maxLines: 1),
                           Expanded(child: FileSegmentBar(file: entry)),
                         ],
                       ],

@@ -22,12 +22,9 @@ enum NetworkType {
 /// 网络管理器
 ///
 /// 监听系统网络类型变更，结合用户偏好（[SettingsManager.mobileNetworkEnabled]）
-/// 决策是否放行下载流量，经原生闸门 [DownloadWrapperBinding.setNetworkType] 下发。
+/// 分开下发当前网络类型和移动网络开关。[allowed] 用于 App 侧判断。
 ///
-/// 决策逻辑：
-/// - WiFi / 有线 → 放行（networkType=1）
-/// - 蜂窝 → 用户已启用移动网络下载则放行（networkType=2），否则阻断（networkType=0）
-/// - 无网络 → 阻断（networkType=0）
+/// 原生网络类型为无网络或未识别 0、WiFi 或有线 1、蜂窝 2。
 ///
 /// 桌面平台（macOS/Windows/Linux）无蜂窝网络，直接放行不监听。
 class NetworkManager {
@@ -43,8 +40,9 @@ class NetworkManager {
   NetworkType _currentType = NetworkType.wifi;
   NetworkType get currentType => _currentType;
 
-  /// 当前是否放行下载
-  int? _syncedNativeType;
+  ({int networkType, bool allowMobileData})? _syncedPolicy;
+
+  /// App 当前是否允许发起下载操作。
   bool _allowed = true;
   bool get allowed => _allowed;
 
@@ -58,12 +56,11 @@ class NetworkManager {
 
     // 检测初始网络状态
     final results = await _connectivity.checkConnectivity();
+    if (!identical(_instance, this)) return;
     _onConnectivityChanged(results);
 
     // 监听后续变更
-    _subscription = _connectivity.onConnectivityChanged.listen(
-      _onConnectivityChanged,
-    );
+    _subscription = _connectivity.onConnectivityChanged.listen(_onConnectivityChanged);
 
     LogManager.instance.i('[NETWORK] 网络管理器已启动 type=${_currentType.name}');
   }
@@ -83,38 +80,29 @@ class NetworkManager {
 
   void _syncDownloadPolicy() {
     _allowed = _shouldAllowDownload(_currentType);
-    final int nativeType = _toNativeType(_currentType, _allowed);
-    if (_syncedNativeType == nativeType) return;
-
-    final int code = DownloadWrapperBinding.setNetworkType(nativeType);
-    if (code != 0) {
-      LogManager.instance.e('[NETWORK] 网络策略下发失败 type=${_currentType.name} code=$code');
-      return;
-    }
-    _syncedNativeType = nativeType;
-    LogManager.instance.i(
-      '[NETWORK] 网络策略已同步 type=${_currentType.name} allowed=$_allowed network_type=$nativeType',
-    );
-  }
-
-  /// 将 NetworkType 转换为原生层 network_type
-  /// - 不允许下载时返回 0（无网络）
-  /// - WiFi 返回 1
-  /// - 移动数据返回 2
-  int _toNativeType(NetworkType type, bool allowed) {
-    if (!allowed) return 0;
-    return switch (type) {
+    final nativeType = switch (_currentType) {
       NetworkType.wifi => 1,
       NetworkType.mobile => 2,
       NetworkType.none => 0,
     };
+    final allowMobileData = SettingsManager.instance.mobileNetworkEnabled ?? false;
+    final policy = (networkType: nativeType, allowMobileData: allowMobileData);
+    if (_syncedPolicy == policy) return;
+
+    final code = DownloadWrapperBinding.setNetworkPolicy(networkType: nativeType, allowMobileData: allowMobileData);
+    final details = 'type=${_currentType.name} network_type=$nativeType allow_mobile_data=$allowMobileData';
+    if (code != 0) {
+      LogManager.instance.e('[NETWORK] 网络策略下发失败 $details code=$code');
+      return;
+    }
+    _syncedPolicy = policy;
+    LogManager.instance.i('[NETWORK] 网络策略已更新 $details allowed=$_allowed');
   }
 
   /// 将 connectivity_plus 结果分类为三态
   NetworkType _classify(List<ConnectivityResult> results) {
     // WiFi 优先（多连接场景）
-    if (results.contains(ConnectivityResult.wifi) ||
-        results.contains(ConnectivityResult.ethernet)) {
+    if (results.contains(ConnectivityResult.wifi) || results.contains(ConnectivityResult.ethernet)) {
       return NetworkType.wifi;
     }
     if (results.contains(ConnectivityResult.mobile)) {
@@ -128,8 +116,7 @@ class NetworkManager {
     return switch (type) {
       NetworkType.wifi => true,
       NetworkType.none => false,
-      NetworkType.mobile =>
-        SettingsManager.instance.mobileNetworkEnabled ?? false,
+      NetworkType.mobile => SettingsManager.instance.mobileNetworkEnabled ?? false,
     };
   }
 
@@ -139,6 +126,5 @@ class NetworkManager {
     _syncDownloadPolicy();
   }
 
-  bool get _isDesktop =>
-      Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+  bool get _isDesktop => Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 }

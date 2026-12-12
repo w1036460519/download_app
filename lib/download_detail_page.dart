@@ -4,10 +4,10 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData, HapticFeedback;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
-import 'components/mobile_download_confirmation.dart';
 import 'components/chart/download_speed_chart.dart';
 import 'components/delete_tasks_dialog.dart';
 import 'components/local_video_player.dart';
+import 'components/mobile_download_confirmation.dart';
 import 'components/task_status_row.dart';
 import 'download_task.dart';
 import 'engine/download_task_handler.dart';
@@ -31,10 +31,10 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   TaskSnapshot? _detail;
   int _selectedTab = 0;
   bool _busy = false;
-  int? _loadedModifiedAtMs;
+  Timer? _fileRefresh;
   List<TaskFile> _files = const [];
   String? _detailError;
-  OverlayEntry? _copyToast;
+  VoidCallback? _dismissToast;
   Timer? _copyToastTimer;
 
   @override
@@ -50,7 +50,8 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     if (identical(oldWidget.task, widget.task)) return;
     oldWidget.task.removeListener(_onTaskChanged);
     widget.task.addListener(_onTaskChanged);
-    _loadedModifiedAtMs = null;
+    _fileRefresh?.cancel();
+    _fileRefresh = null;
     _detail = null;
     _files = const [];
     _detailError = null;
@@ -58,39 +59,58 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   }
 
   void _onTaskChanged() {
-    if (_loadedModifiedAtMs == widget.task.modifiedAtMs) return;
-    setState(_loadDetail);
+    final task = widget.task;
+    final snapshot = task.latestSnapshot;
+    final previous = _detail?.status;
+    final metadataArrived = _files.isEmpty && (_detail?.totalSize ?? 0) <= 0 && task.totalSize > 0;
+    setState(() {
+      if (snapshot != null && snapshot.modifiedAtMs >= (_detail?.modifiedAtMs ?? 0)) {
+        _detail = snapshot;
+      }
+      if (task.taskStatus == TaskStatus.deleting) {
+        _fileRefresh?.cancel();
+        _fileRefresh = null;
+        return;
+      }
+      // 元数据到达后更新播放入口，切换状态时同步最终文件进度。
+      if (previous != task.taskStatus || metadataArrived) {
+        _loadDetail();
+      } else if (_selectedTab == 1) {
+        _fileRefresh ??= Timer(const Duration(milliseconds: 500), () {
+          _fileRefresh = null;
+          if (mounted && _selectedTab == 1) setState(_loadDetail);
+        });
+      }
+    });
   }
 
   void _loadDetail() {
+    _fileRefresh?.cancel();
+    _fileRefresh = null;
     final TaskKey? key = widget.task.key;
     if (key == null || key.keyType == kKeyTypeLocal) return;
 
-    // 记录触发查询的列表版本。查询可能比下一条回调更早读到内存变化。
-    _loadedModifiedAtMs = widget.task.modifiedAtMs;
-    final DwResult<Map<String, dynamic>> result = DownloadWrapperBinding.getTask(key.naturalKey);
-    final Map<String, dynamic>? data = result.data;
+    final DwResult<TaskDetails> result = DownloadWrapperBinding.getTask(key);
+    final TaskDetails? data = result.data;
     if (data == null) {
       _detailError = result.message.isEmpty ? '获取任务详情失败' : result.message;
       return;
     }
     _detailError = null;
-    final TaskSnapshot detail = TaskSnapshot.fromJson(data);
-    _detail = detail;
-    _files = (data['files'] as List? ?? const [])
-        .map((file) => TaskFile.fromJson(file as Map<String, dynamic>))
-        .toList(growable: false);
+    _detail = data.snapshot;
+    _files = data.files;
   }
 
   @override
   void dispose() {
     widget.task.removeListener(_onTaskChanged);
-    _copyToastTimer?.cancel();
-    _copyToast?.remove();
+    _fileRefresh?.cancel();
+    _hideToast();
     super.dispose();
   }
 
   TaskStatus _currentStatus(DownloadTask task) {
+    if (task.taskStatus == TaskStatus.deleting) return TaskStatus.deleting;
     final TaskSnapshot? detail = _detail;
     return detail != null && detail.modifiedAtMs > task.modifiedAtMs ? detail.status : task.taskStatus;
   }
@@ -146,6 +166,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     final enabledColor = destructive ? colors.destructive : colors.action;
     final color = action == null ? colors.disabled : enabledColor;
     return GlassButton.custom(
+      size: GlassButtonSize.medium,
       height: 44,
       shape: const LiquidRoundedRectangle(borderRadius: 22),
       label: title,
@@ -154,60 +175,34 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
         HapticFeedback.mediumImpact();
         action?.call();
       },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(width: 6),
-            Text(
-              title,
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: color),
-            ),
-          ],
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 20, color: color),
+          const SizedBox(width: 6),
+          Text(
+            title,
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: color),
+          ),
+        ],
       ),
     );
+  }
+
+  void _hideToast() {
+    _copyToastTimer?.cancel();
+    _dismissToast?.call();
+    _dismissToast = null;
   }
 
   Future<void> _copyValue(String value) async {
     try {
       await Clipboard.setData(ClipboardData(text: value));
       if (!mounted) return;
+      // 重复复制时延长同一条提示，页面退出时一起移除。
       _copyToastTimer?.cancel();
-      _copyToast?.remove();
-      _copyToast = OverlayEntry(
-        builder: (context) => Positioned(
-          left: 24,
-          right: 24,
-          bottom: MediaQuery.paddingOf(context).bottom + 40,
-          child: IgnorePointer(
-            child: Center(
-              child: Semantics(
-                liveRegion: true,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: AppColors(context).surface,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [BoxShadow(color: CupertinoColors.black.withValues(alpha: 0.12), blurRadius: 16)],
-                  ),
-                  child: Text(
-                    '已复制',
-                    style: TextStyle(fontSize: 15, color: AppColors(context).label, decoration: TextDecoration.none),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      Overlay.of(context).insert(_copyToast!);
-      _copyToastTimer = Timer(const Duration(seconds: 2), () {
-        _copyToast?.remove();
-        _copyToast = null;
-      });
+      _dismissToast ??= GlassToast.show(context, message: '已复制', duration: Duration.zero, dismissible: false);
+      _copyToastTimer = Timer(const Duration(seconds: 2), _hideToast);
     } catch (error) {
       if (mounted) await _showError('复制失败：$error');
     }
@@ -218,7 +213,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     child: Row(
       children: [
         SizedBox(
-          width: MediaQuery.textScalerOf(context).scale(64),
+          width: MediaQuery.textScalerOf(context).scale(84),
           child: Text(
             label,
             maxLines: 1,
@@ -347,7 +342,6 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     final double progress = detail?.progress ?? task.progress;
     final progressPercent = FormatUtil.taskProgress(progress);
     final safeArea = MediaQuery.paddingOf(context);
-    final detailStyle = colors.itemMetadataStyle;
     final appBar = GlassAppBar(
       title: const Text('任务详情'),
       leading: GlassIconButton(
@@ -360,15 +354,17 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       appBar: appBar,
       body: SafeArea(
         top: false,
-        child: ListenableBuilder(
-          listenable: task,
-          builder: (context, _) => CustomScrollView(
-            slivers: [
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(20, safeArea.top + appBar.preferredSize.height + 20, 20, 12),
-                sliver: SliverList.list(
-                  children: [
-                    CupertinoListTile(
+        child: Builder(
+          builder: (context) {
+            final Widget header = Padding(
+              padding: EdgeInsets.fromLTRB(20, safeArea.top + appBar.preferredSize.height + 20, 20, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  GlassContainer(
+                    shape: const LiquidRoundedRectangle(borderRadius: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: CupertinoListTile(
                       padding: EdgeInsets.zero,
                       leadingSize: 44,
                       leadingToTitle: 8,
@@ -380,25 +376,27 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                         ),
                       ),
                     ),
-                    if (!completed) ...[
-                      const SizedBox(height: 10),
-                      Semantics(
-                        label: '下载进度 $progressPercent',
-                        child: GlassProgressIndicator.linear(
-                          color: themeColor,
-                          backgroundColor: colors.mutedSurface,
-                          minWidth: 0,
-                          value: progress.isFinite ? progress.clamp(0.0, 1.0) : 0,
-                        ),
+                  ),
+                  if (!completed) ...[
+                    const SizedBox(height: 10),
+                    Semantics(
+                      label: '下载进度 $progressPercent',
+                      child: GlassProgressIndicator.linear(
+                        color: themeColor,
+                        backgroundColor: colors.mutedSurface,
+                        minWidth: 0,
+                        value: progress.isFinite ? progress.clamp(0.0, 1.0) : 0,
                       ),
-                      const SizedBox(height: 8),
-                      TaskStatusRow(
-                        status: status,
-                        size: '${FormatUtil.size(totalDone)} / ${FormatUtil.size(totalSize)}',
-                        downloadRate: status == TaskStatus.downloading ? downloadRate : null,
-                        percent: progressPercent,
-                      ),
-                    ],
+                    ),
+                    const SizedBox(height: 8),
+                    TaskStatusRow(
+                      status: status,
+                      size: '${FormatUtil.size(totalDone)} / ${FormatUtil.size(totalSize)}',
+                      downloadRate: status == TaskStatus.downloading ? downloadRate : null,
+                      percent: progressPercent,
+                    ),
+                  ],
+                  if (status != TaskStatus.deleting) ...[
                     const SizedBox(height: 24),
                     Wrap(
                       spacing: 8,
@@ -420,23 +418,69 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                         _control(CupertinoIcons.trash, '删除', _busy ? null : _deleteTask, destructive: true),
                       ],
                     ),
-                    const SizedBox(height: 16),
-                    GlassSegmentedControl(
-                      height: 40,
-                      borderRadius: 8,
-                      segments: const [
-                        GlassSegment(label: '详情'),
-                        GlassSegment(label: '文件'),
-                      ],
-                      selectedIndex: _selectedTab,
-                      onSegmentSelected: (index) {
-                        if (_selectedTab == index) return;
-                        HapticFeedback.selectionClick();
-                        setState(() => _selectedTab = index);
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    if (_selectedTab == 0) ...[
+                  ],
+                  const SizedBox(height: 16),
+                  GlassSegmentedControl(
+                    height: 40,
+                    borderRadius: 8,
+                    segments: const [
+                      GlassSegment(label: '详情'),
+                      GlassSegment(label: '文件'),
+                    ],
+                    selectedIndex: _selectedTab,
+                    onSegmentSelected: (index) {
+                      if (_selectedTab == index) return;
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _selectedTab = index;
+                        if (index == 1) _loadDetail();
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ),
+            );
+            if (_selectedTab == 1) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  header,
+                  Expanded(
+                    child: switch (_detailError) {
+                      final String error => Center(
+                        child: CupertinoButton(
+                          onPressed: () {
+                            HapticFeedback.mediumImpact();
+                            setState(_loadDetail);
+                          },
+                          child: Text('$error，点按重试'),
+                        ),
+                      ),
+                      null when _files.isEmpty => const Center(child: Text('暂无文件')),
+                      null => TorrentFilePage(
+                        files: _files,
+                        fileTrailingBuilder: status == TaskStatus.deleting ? null : _fileAction,
+                        onFileTap: status == TaskStatus.deleting
+                            ? null
+                            : (file) {
+                                if (!LocalVideoPlayer.supportsFile(file)) return;
+                                HapticFeedback.mediumImpact();
+                                unawaited(_playFile(file));
+                              },
+                      ),
+                    },
+                  ),
+                ],
+              );
+            }
+            return CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(child: header),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  sliver: SliverList.list(
+                    children: [
                       _row(context, '名称', name, copyable: true),
                       _row(context, '保存路径', path, copyable: true),
                       if (magnetLink.startsWith('magnet:')) _row(context, '链接', magnetLink, copyable: true),
@@ -478,39 +522,11 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                       ),
                       const SizedBox(height: 8),
                     ],
-                  ],
-                ),
-              ),
-              if (_selectedTab == 1)
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                  sliver: SliverFillRemaining(
-                    hasScrollBody: _detailError == null && _files.isNotEmpty,
-                    child: switch (_detailError) {
-                      final String error => Center(
-                        child: CupertinoButton(
-                          onPressed: () {
-                            HapticFeedback.mediumImpact();
-                            setState(_loadDetail);
-                          },
-                          child: Text('$error，点按重试'),
-                        ),
-                      ),
-                      null when _files.isEmpty => const Center(child: Text('暂无文件')),
-                      null => TorrentFilePage(
-                        files: _files,
-                        fileTrailingBuilder: _fileAction,
-                        onFileTap: (file) {
-                          if (!LocalVideoPlayer.supportsFile(file)) return;
-                          HapticFeedback.mediumImpact();
-                          unawaited(_playFile(file));
-                        },
-                      ),
-                    },
                   ),
                 ),
-            ],
-          ),
+              ],
+            );
+          },
         ),
       ),
     );
