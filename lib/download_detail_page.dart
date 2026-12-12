@@ -406,7 +406,9 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                         const SizedBox(height: 8),
                         TaskStatusRow(
                           status: status,
-                          size: '${FormatUtil.size(totalDone)} / ${FormatUtil.size(totalSize)}',
+                          size: completed
+                              ? FormatUtil.size(totalSize)
+                              : '${FormatUtil.size(totalDone)} / ${FormatUtil.size(totalSize)}',
                           downloadRate: status == TaskStatus.downloading ? downloadRate : null,
                           percent: progressPercent,
                         ),
