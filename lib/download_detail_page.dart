@@ -6,12 +6,14 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'components/chart/download_speed_chart.dart';
 import 'components/delete_tasks_dialog.dart';
+import 'components/http_parts_card.dart';
 import 'components/local_video_player.dart';
 import 'components/mobile_download_confirmation.dart';
 import 'components/task_status_row.dart';
 import 'download_task.dart';
 import 'engine/download_task_handler.dart';
 import 'engine/download_wrapper_binding.dart';
+import 'log_manager.dart';
 import 'task_status.dart';
 import 'torrent_file_page.dart';
 import 'utils/app_colors.dart';
@@ -28,6 +30,9 @@ class DownloadDetailPage extends StatefulWidget {
 }
 
 class _DownloadDetailPageState extends State<DownloadDetailPage> {
+  static const _controlRadius = 10.0;
+  static const _controlShape = LiquidRoundedRectangle(borderRadius: _controlRadius);
+
   TaskSnapshot? _detail;
   int _selectedTab = 0;
   bool _busy = false;
@@ -93,12 +98,19 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     final DwResult<TaskDetails> result = DownloadWrapperBinding.getTask(key);
     final TaskDetails? data = result.data;
     if (data == null) {
-      _detailError = result.message.isEmpty ? '获取任务详情失败' : result.message;
+      final message = result.message.isEmpty ? '获取任务详情失败' : result.message;
+      if (_detailError != message) {
+        LogManager.instance.w('详情查询失败 文件=${widget.task.name} code=${result.code} $message');
+      }
+      _detailError = message;
       return;
     }
     _detailError = null;
     _detail = data.snapshot;
-    _files = data.files;
+    // 文件树、首个可播放文件和播放列表共用同一份选择结果，保留种子原始索引。
+    _files = key.keyType == kKeyTypeBt
+        ? data.files.where((file) => (file.prioritize ?? 0) > 0).toList(growable: false)
+        : data.files;
   }
 
   @override
@@ -168,7 +180,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     return GlassButton.custom(
       size: GlassButtonSize.medium,
       height: 44,
-      shape: const LiquidRoundedRectangle(borderRadius: 22),
+      shape: _controlShape,
       label: title,
       enabled: action != null,
       onTap: () {
@@ -328,21 +340,23 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     final int totalDone = detail?.totalDone ?? task.totalDone;
     final TaskStatus status = _currentStatus(task);
     final bool completed = status == TaskStatus.completed;
+    final isBt = task.key?.keyType == kKeyTypeBt;
     final bool downloading = status == TaskStatus.downloading;
+    final showParts = task.key?.keyType == kKeyTypeHttp && detail != null && detail.httpParts.length > 1;
     final int downloadRate = downloading
         ? (detail?.downloadRate ?? task.downloadRate)
         : (detail?.maxDownloadRate ?? -1);
     final int uploadRate = downloading ? (detail?.uploadRate ?? task.uploadRate) : (detail?.maxUploadRate ?? -1);
     final int completedAtMs = detail?.completedAtMs ?? 0;
     final bool paused = status == TaskStatus.paused;
-    final playableFiles = _files.where(LocalVideoPlayer.supportsFile);
-    final firstPlayable =
-        playableFiles.where((file) => file.name.toLowerCase().endsWith('.mp4')).firstOrNull ??
-        playableFiles.firstOrNull;
-    final double progress = detail?.progress ?? task.progress;
+    final firstVideo = _files
+        .where((file) => LocalVideoPlayer.supportsFile(file) && file.name.toLowerCase().endsWith('.mp4'))
+        .firstOrNull;
+    final double progress = completed ? 1.0 : (detail?.progress ?? task.progress);
     final progressPercent = FormatUtil.taskProgress(progress);
     final safeArea = MediaQuery.paddingOf(context);
     final appBar = GlassAppBar(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
       title: const Text('任务详情'),
       leading: GlassIconButton(
         icon: const Icon(CupertinoIcons.back),
@@ -362,51 +376,55 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   GlassContainer(
-                    shape: const LiquidRoundedRectangle(borderRadius: 12),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: CupertinoListTile(
-                      padding: EdgeInsets.zero,
-                      leadingSize: 44,
-                      leadingToTitle: 8,
-                      leading: Center(child: FileIcon.build(iconKind, colors, size: 42)),
-                      title: Builder(
-                        builder: (context) => DefaultTextStyle(
-                          style: DefaultTextStyle.of(context).style,
-                          child: Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+                    shape: const LiquidRoundedRectangle(borderRadius: 14),
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        CupertinoListTile(
+                          padding: EdgeInsets.zero,
+                          leadingSize: 44,
+                          leadingToTitle: 8,
+                          leading: Center(child: FileIcon.build(iconKind, colors, size: 42)),
+                          title: Builder(
+                            builder: (context) => DefaultTextStyle(
+                              style: DefaultTextStyle.of(context).style,
+                              child: Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 10),
+                        Semantics(
+                          label: '下载进度 $progressPercent',
+                          child: GlassProgressIndicator.linear(
+                            color: completed ? colors.success : themeColor,
+                            backgroundColor: colors.mutedSurface,
+                            minWidth: 0,
+                            value: progress.isFinite ? progress.clamp(0.0, 1.0) : 0,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TaskStatusRow(
+                          status: status,
+                          size: '${FormatUtil.size(totalDone)} / ${FormatUtil.size(totalSize)}',
+                          downloadRate: status == TaskStatus.downloading ? downloadRate : null,
+                          percent: progressPercent,
+                        ),
+                      ],
                     ),
                   ),
-                  if (!completed) ...[
-                    const SizedBox(height: 10),
-                    Semantics(
-                      label: '下载进度 $progressPercent',
-                      child: GlassProgressIndicator.linear(
-                        color: themeColor,
-                        backgroundColor: colors.mutedSurface,
-                        minWidth: 0,
-                        value: progress.isFinite ? progress.clamp(0.0, 1.0) : 0,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TaskStatusRow(
-                      status: status,
-                      size: '${FormatUtil.size(totalDone)} / ${FormatUtil.size(totalSize)}',
-                      downloadRate: status == TaskStatus.downloading ? downloadRate : null,
-                      percent: progressPercent,
-                    ),
-                  ],
                   if (status != TaskStatus.deleting) ...[
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 16),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        _control(
-                          CupertinoIcons.video_camera,
-                          '播放',
-                          _busy || firstPlayable == null ? null : () => unawaited(_playFile(firstPlayable)),
-                        ),
+                        if (firstVideo != null)
+                          _control(
+                            CupertinoIcons.video_camera,
+                            '播放',
+                            _busy ? null : () => unawaited(_playFile(firstVideo)),
+                          ),
                         if (task.key != null &&
                             task.key?.keyType != kKeyTypeLocal &&
                             (status == TaskStatus.downloading || paused))
@@ -420,15 +438,17 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                     ),
                   ],
                   const SizedBox(height: 16),
-                  GlassSegmentedControl(
-                    height: 40,
-                    borderRadius: 8,
-                    segments: const [
-                      GlassSegment(label: '详情'),
-                      GlassSegment(label: '文件'),
+                  GlassTabBar.inline(
+                    barHeight: 40,
+                    barBorderRadius: 8,
+                    indicatorBorderRadius: 6,
+                    labelFontSize: 16,
+                    tabs: const [
+                      GlassTab(label: '详情'),
+                      GlassTab(label: '文件'),
                     ],
                     selectedIndex: _selectedTab,
-                    onSegmentSelected: (index) {
+                    onTabSelected: (index) {
                       if (_selectedTab == index) return;
                       HapticFeedback.selectionClick();
                       setState(() {
@@ -487,7 +507,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                       _row(context, '任务大小', FormatUtil.size(totalSize)),
                       if (!completed) _row(context, '已下载', FormatUtil.size(totalDone)),
                       _row(context, downloading ? '下载速度' : '最大下载速度', FormatUtil.speed(downloadRate)),
-                      _row(context, downloading ? '上传速度' : '最大上传速度', FormatUtil.speed(uploadRate)),
+                      if (isBt) _row(context, downloading ? '上传速度' : '最大上传速度', FormatUtil.speed(uploadRate)),
                       if (downloading)
                         _row(
                           context,
@@ -504,22 +524,18 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                         ),
                       _row(context, '任务状态', status.description),
                       const SizedBox(height: 12),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: AppColors(context).surface,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: DownloadSpeedChart(
-                            samples: detail?.downloadRateHistory ?? const [],
-                            uploadSamples: detail?.uploadRateHistory ?? const [],
-                            completed: completed,
-                            color: CupertinoColors.systemBlue.resolveFrom(context),
-                            uploadColor: CupertinoColors.systemGreen.resolveFrom(context),
-                          ),
+                      GlassContainer(
+                        shape: const LiquidRoundedRectangle(borderRadius: 14),
+                        padding: const EdgeInsets.all(14),
+                        child: DownloadSpeedChart(
+                          samples: detail?.downloadRateHistory ?? const [],
+                          uploadSamples: isBt ? detail?.uploadRateHistory ?? const [] : const [],
+                          completed: completed,
+                          color: CupertinoColors.systemBlue.resolveFrom(context),
+                          uploadColor: CupertinoColors.systemGreen.resolveFrom(context),
                         ),
                       ),
+                      if (showParts) ...[const SizedBox(height: 12), HttpPartsCard(parts: detail.httpParts)],
                       const SizedBox(height: 8),
                     ],
                   ),

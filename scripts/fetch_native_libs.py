@@ -7,7 +7,7 @@
   python3 scripts/fetch_native_libs.py
 
   # 同步全平台（macOS + iOS + Android）
-  python3 scripts/fetch_native_libs.py --platform all
+
 
 用法模型（每次执行都会真实执行一次同步动作）：
 

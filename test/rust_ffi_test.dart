@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:download_app/engine/download_wrapper_binding.dart';
 import 'package:download_app/task_status.dart';
@@ -98,6 +100,130 @@ void main() {
     } finally {
       DownloadWrapperBinding.destroy();
       await directory.delete(recursive: true);
+    }
+  }, skip: Platform.environment['DW_LIB_PATH'] == null);
+  test('HTTP 分片通过回调更新，暂停并重启服务后从数据库还原', () async {
+    final dir = await Directory.systemTemp.createTemp('parts-');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    const size = 9 * 1024 * 1024;
+    final url = 'http://127.0.0.1:${server.port}/sample.bin';
+    final key = TaskKey(clientId: 'parts', keyType: kKeyTypeHttp, naturalKey: url);
+    final release = Completer<void>();
+    server.listen((request) async {
+      final range = request.headers.value('range')!.substring(6).split('-').map(int.parse).toList();
+      final length = range.last - range.first + 1;
+      final response = request.response;
+      response.statusCode = 206;
+      response.headers.set('etag', '"sample"');
+      response.headers.set('content-range', 'bytes ${range.first}-${range.last}/$size');
+      response.contentLength = length;
+      try {
+        final first = length.clamp(0, 65536);
+        response.add(Uint8List(first));
+        await response.flush();
+        if (length > first) {
+          await release.future;
+          response.add(Uint8List(length - first));
+        }
+        await response.close();
+      } on IOException {
+        // 暂停时引擎主动断开未完成的分片。
+      }
+    });
+    void start() {
+      DownloadWrapperBinding.initialize();
+      expect(DownloadWrapperBinding.setConfig(clientId: 'parts', savePathMap: {'document': dir.path}), 0);
+    }
+
+    TaskSnapshot read() => DownloadWrapperBinding.getTask(key).data!.snapshot;
+    try {
+      start();
+      final live = Completer<TaskSnapshot>();
+      DownloadWrapperBinding.setProgressCallback((s) {
+        if (!live.isCompleted &&
+            s.httpParts.length == 3 &&
+            s.httpParts.every((part) => part.downloaded > 0) &&
+            s.downloadRateHistory.isNotEmpty) {
+          live.complete(s);
+        }
+      });
+      expect(DownloadWrapperBinding.addTask(url: url).isSuccess, isTrue);
+      final active = await live.future.timeout(const Duration(seconds: 8));
+      expect(active.downloadRateHistory, hasLength(100));
+      expect(active.uploadRateHistory, isEmpty);
+      expect(DownloadWrapperBinding.pauseTask(key).code, DwReason.none);
+      final paused = read();
+      expect(paused.status, TaskStatus.paused);
+      expect(paused.httpParts.map((p) => p.downloaded), [65536, 65536, 65536]);
+      DownloadWrapperBinding.destroy();
+      start();
+      final restored = read();
+      expect(restored.status, TaskStatus.paused);
+      expect(
+        restored.httpParts.map((p) => (p.start, p.end, p.downloaded)),
+        paused.httpParts.map((p) => (p.start, p.end, p.downloaded)),
+      );
+      expect(restored.downloadRateHistory, paused.downloadRateHistory);
+      release.complete();
+      expect(DownloadWrapperBinding.resumeTask(key).code, DwReason.none);
+      for (var i = 0; i < 100 && read().status != TaskStatus.completed; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      final done = read();
+      expect(done.status, TaskStatus.completed);
+      expect(done.httpParts, hasLength(3));
+      expect(done.httpParts.every((p) => p.downloaded == p.end - p.start), isTrue);
+    } finally {
+      if (!release.isCompleted) release.complete();
+      DownloadWrapperBinding.destroy();
+      await server.close(force: true);
+      await dir.delete(recursive: true);
+    }
+  }, skip: Platform.environment['DW_LIB_PATH'] == null);
+  test('HTTP 重定向后连接失败，错误链同时写入回调和引擎日志', () async {
+    final dir = await Directory.systemTemp.createTemp('http-log-');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final target = 'http://127.0.0.1:${closed.port}/file';
+    await closed.close();
+    server.listen((request) {
+      request.response.statusCode = 302;
+      request.response.headers.set('Location', target);
+      unawaited(request.response.close());
+    });
+    final url = 'http://127.0.0.1:${server.port}/redirect';
+    try {
+      DownloadWrapperBinding.initialize();
+      expect(DownloadWrapperBinding.setConfig(clientId: 'diagnostics', savePathMap: {'document': dir.path}), 0);
+      final failure = Completer<TaskSnapshot>();
+      DownloadWrapperBinding.setProgressCallback((s) {
+        if (s.status == TaskStatus.error && !failure.isCompleted) failure.complete(s);
+      });
+      expect(DownloadWrapperBinding.addTask(url: url).isSuccess, isTrue);
+      final failed = await failure.future.timeout(const Duration(seconds: 8));
+      expect(failed.lastError, contains(' -> '));
+      DownloadWrapperBinding.destroy();
+      final logs = Directory('${dir.path}/application/logs')
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.jsonl'))
+          .expand((f) => f.readAsLinesSync())
+          .map(jsonDecode)
+          .cast<Map<String, dynamic>>()
+          .toList();
+      expect(logs.any((e) => e['operation'] == 'http_redirect' && e['status'] == 302 && e['to'] == target), isTrue);
+      final error = logs.firstWhere((e) => e['operation'] == 'http_network');
+      expect(error['stage'], 'send');
+      expect(error['is_connect'], true);
+      expect(error['url'], url);
+      expect(error['range'], 'bytes=0-0');
+      expect(error['root_cause'], isNotEmpty);
+      expect(failed.lastError, contains(error['root_cause']));
+      expect(error['elapsed_ms'], isA<int>());
+    } finally {
+      DownloadWrapperBinding.destroy();
+      await server.close(force: true);
+      await dir.delete(recursive: true);
     }
   }, skip: Platform.environment['DW_LIB_PATH'] == null);
 }

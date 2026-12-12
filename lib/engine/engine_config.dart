@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../playback_history.dart';
 import '../local_store.dart';
 
 import '../log_manager.dart';
@@ -207,7 +208,9 @@ class EngineConfig extends ChangeNotifier {
   Future<void> initialize() async {
     _prefs = await LocalStore.instance;
 
-    _documentsDir = (await getApplicationDocumentsDirectory()).path;
+    final documents = (await getApplicationDocumentsDirectory()).path;
+    _documentsDir = documents;
+    await PlaybackHistory.instance.initialize(documents);
 
     // 从 SharedPreferences 加载配置
     _trackers = List<String>.unmodifiable(_prefs?.getTrackers() ?? const <String>[]);

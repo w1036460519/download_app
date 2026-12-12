@@ -3,6 +3,7 @@ import 'package:download_app/download_task.dart';
 import 'package:download_app/task_manager.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:download_app/components/file_list_row.dart';
+import 'package:download_app/components/file_segment_bar.dart';
 import 'package:download_app/components/file_operations.dart';
 import 'package:download_app/engine/models/task_file.dart';
 import 'package:download_app/torrent_file_page.dart';
@@ -17,6 +18,37 @@ void main() {
     expect(FormatUtil.fileProgress(100, 100), '100.0%');
     expect(FormatUtil.fileProgress(0, 0), '--');
     expect(FormatUtil.fileProgress(1 << 60, 1 << 61), '50.0%');
+  });
+
+  testWidgets('无区间的文件按下载比例填充，有区间时保留实际位置', (tester) async {
+    Future<void> show(int done, [List<FileSegment> segments = const []]) => tester.pumpWidget(
+      CupertinoApp(
+        home: Center(
+          child: SizedBox(
+            width: 250,
+            child: FileSegmentBar(
+              file: TaskFile(
+                fileIndex: 0,
+                name: 'a.mp4',
+                path: 'a.mp4',
+                totalSize: 1000,
+                totalDone: done,
+                segments: segments,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final bar = find.byType(FileSegmentBar);
+    final fill = find.descendant(of: bar, matching: find.byType(ColoredBox)).last;
+    await show(976);
+    expect(tester.getSize(fill).width, closeTo(244, 0.01));
+    expect(tester.getTopLeft(fill).dx, tester.getTopLeft(bar).dx);
+    await show(500);
+    expect(tester.getSize(fill).width, 125);
+    await show(500, const [FileSegment(start: 500, end: 999, status: FileSegmentStatus.downloaded)]);
+    expect(tester.getTopLeft(fill).dx, tester.getTopLeft(bar).dx + 125);
   });
 
   testWidgets('文件树保留展开状态，刷新后使用最新文件，分类限定目录勾选范围', (tester) async {
