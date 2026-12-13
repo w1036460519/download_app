@@ -25,7 +25,7 @@ class DownloadTask extends ChangeNotifier {
   final TaskKey? key;
 
   /// 保存目录
-  final String savePath;
+  String savePath;
 
   /// 创建时间
   final DateTime createTime;

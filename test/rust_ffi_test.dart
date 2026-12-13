@@ -13,7 +13,7 @@ void main() {
     DownloadWrapperBinding.initialize();
     try {
       expect(DownloadWrapperBinding.setNetworkPolicy(networkType: 2, allowMobileData: false), 0);
-      expect(DownloadWrapperBinding.setConfig(clientId: 'bridge-test', savePathMap: {'document': directory.path}), 0);
+      expect(DownloadWrapperBinding.setConfig(clientId: 'bridge-test', documentPath: directory.path), 0);
 
       expect(File('${directory.path}/application/db/tasks.sqlite3').existsSync(), isTrue);
       expect(Directory('${directory.path}/application/logs').existsSync(), isTrue);
@@ -34,7 +34,7 @@ void main() {
       });
 
       const key = TaskKey(clientId: 'bridge-test', keyType: kKeyTypeHttp, naturalKey: url);
-      expect(DownloadWrapperBinding.addTask(url: url).isSuccess, isTrue);
+      expect(DownloadWrapperBinding.addTask(savePath: '${directory.path}/download', url: url).isSuccess, isTrue);
       expect(DownloadWrapperBinding.pauseTask(key).code, DwReason.none);
       expect((await paused.future.timeout(const Duration(seconds: 5))).key, key);
       expect(DownloadWrapperBinding.resumeTask(key).code, DwReason.none);
@@ -46,10 +46,15 @@ void main() {
           .writeAsString('d4:infod6:lengthi1e4:name5:a.txt12:piece lengthi64e6:pieces20:00000000000000000000ee');
       final seed = await DownloadWrapperBinding.parseTorrentFile(seedFile.path);
       expect(seed.isSuccess, isTrue, reason: seed.message);
+      expect(seed.data?.name, 'a.txt');
       expect(seed.data?.files.single.name, 'a.txt');
       final infoHash = seed.data!.infoHash;
       expect(await Directory('${directory.path}/torrent').exists(), isFalse);
-      final added = DownloadWrapperBinding.addTorrentTask(torrentFile: seedFile.path, infoHash: infoHash);
+      final added = DownloadWrapperBinding.addTorrentTask(
+        savePath: '${directory.path}/custom',
+        torrentFile: seedFile.path,
+        infoHash: infoHash,
+      );
       expect(added.isSuccess, isTrue, reason: added.message);
       final saved = File('${directory.path}/torrent/$infoHash.torrent');
       expect(await saved.readAsString(), await seedFile.readAsString());
@@ -58,12 +63,14 @@ void main() {
       final details = DownloadWrapperBinding.getTask(seedKey).data;
       expect(details?.torrentPath, saved.path);
       expect(details?.snapshot.status, TaskStatus.queued);
+      expect(details?.snapshot.savePath, '${directory.path}/custom');
       expect(details?.files.single.name, 'a.txt');
       final cached = await DownloadWrapperBinding.parseMagnet('magnet:?xt=urn:btih:$infoHash');
       expect(cached.data?.torrentPath, saved.path);
       expect(cached.data?.infoHash, infoHash);
       expect(DownloadWrapperBinding.deleteTask(seedKey).code, DwReason.none);
       final addedFromArchive = DownloadWrapperBinding.addTorrentTask(
+        savePath: '${directory.path}/custom',
         torrentFile: cached.data?.torrentPath,
         infoHash: cached.data?.infoHash,
       );
@@ -88,7 +95,10 @@ void main() {
         });
         final mobileUrl = 'http://127.0.0.1:${server.port}/mobile';
         final mobileKey = TaskKey(clientId: 'bridge-test', keyType: kKeyTypeHttp, naturalKey: mobileUrl);
-        expect(DownloadWrapperBinding.addTask(url: mobileUrl).isSuccess, isTrue);
+        expect(
+          DownloadWrapperBinding.addTask(savePath: '${directory.path}/download', url: mobileUrl).isSuccess,
+          isTrue,
+        );
         expect(DownloadWrapperBinding.getTask(mobileKey).data?.snapshot.status, TaskStatus.queued);
         expect(requested.isCompleted, isFalse);
         expect(DownloadWrapperBinding.setNetworkPolicy(networkType: 2, allowMobileData: true), 0);
@@ -132,7 +142,7 @@ void main() {
     });
     void start() {
       DownloadWrapperBinding.initialize();
-      expect(DownloadWrapperBinding.setConfig(clientId: 'parts', savePathMap: {'document': dir.path}), 0);
+      expect(DownloadWrapperBinding.setConfig(clientId: 'parts', documentPath: dir.path), 0);
     }
 
     TaskSnapshot read() => DownloadWrapperBinding.getTask(key).data!.snapshot;
@@ -147,7 +157,7 @@ void main() {
           live.complete(s);
         }
       });
-      expect(DownloadWrapperBinding.addTask(url: url).isSuccess, isTrue);
+      expect(DownloadWrapperBinding.addTask(savePath: '${dir.path}/download', url: url).isSuccess, isTrue);
       final active = await live.future.timeout(const Duration(seconds: 8));
       expect(active.downloadRateHistory, hasLength(100));
       expect(active.uploadRateHistory, isEmpty);
@@ -194,12 +204,12 @@ void main() {
     final url = 'http://127.0.0.1:${server.port}/redirect';
     try {
       DownloadWrapperBinding.initialize();
-      expect(DownloadWrapperBinding.setConfig(clientId: 'diagnostics', savePathMap: {'document': dir.path}), 0);
+      expect(DownloadWrapperBinding.setConfig(clientId: 'diagnostics', documentPath: dir.path), 0);
       final failure = Completer<TaskSnapshot>();
       DownloadWrapperBinding.setProgressCallback((s) {
         if (s.status == TaskStatus.error && !failure.isCompleted) failure.complete(s);
       });
-      expect(DownloadWrapperBinding.addTask(url: url).isSuccess, isTrue);
+      expect(DownloadWrapperBinding.addTask(savePath: '${dir.path}/download', url: url).isSuccess, isTrue);
       final failed = await failure.future.timeout(const Duration(seconds: 8));
       expect(failed.lastError, contains(' -> '));
       DownloadWrapperBinding.destroy();
@@ -211,8 +221,9 @@ void main() {
           .map(jsonDecode)
           .cast<Map<String, dynamic>>()
           .toList();
-      expect(logs.any((e) => e['operation'] == 'http_redirect' && e['status'] == 302 && e['to'] == target), isTrue);
       final error = logs.firstWhere((e) => e['operation'] == 'http_network');
+      // 重定向过程只记录 DEBUG。通过最终连接失败的端口确认已跟随 302。
+      expect(error['detail'], contains('127.0.0.1:${Uri.parse(target).port}'));
       expect(error['stage'], 'send');
       expect(error['is_connect'], true);
       expect(error['url'], url);

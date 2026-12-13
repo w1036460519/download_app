@@ -111,7 +111,7 @@ class _AddTaskState extends State<AddTask> {
       _busy = true;
       _message = null;
     });
-    ({String infoHash, List<TaskFile> files})? parsed;
+    ({String infoHash, String name, List<TaskFile> files})? parsed;
     try {
       final XFile? file = await openFile(
         acceptedTypeGroups: [

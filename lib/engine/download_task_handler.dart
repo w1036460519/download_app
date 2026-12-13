@@ -38,11 +38,10 @@ class DownloadTaskHandler {
 
   // ========== 添加任务 ==========
 
-  /// 添加链接任务（HTTP 或磁力链接）
-  ///
   /// 按链接前缀自动区分协议：http(s):// 走 HTTP 通道，magnet: 走 BT 通道。
   /// wrapper 内部解析文件名，任务列表由回调驱动更新。
-  Future<Set<String>> addLinkTasks(List<String> links) async {
+  Future<Set<String>> addLinkTasks(List<String> links, {String? savePath}) async {
+    final directory = savePath ?? SettingsManager.instance.effectiveDownloadPath;
     final Set<String> created = <String>{};
     for (final String link in links) {
       if (link.trim().isEmpty) continue;
@@ -56,10 +55,16 @@ class DownloadTaskHandler {
         }
         final torrentPath = source.torrentPath;
         if (torrentPath != null) {
-          if (!await addTorrentFiles(torrentFile: torrentPath, infoHash: source.infoHash)) continue;
+          if (!await addTorrentFiles(torrentFile: torrentPath, infoHash: source.infoHash, savePath: directory)) {
+            continue;
+          }
           LogManager.instance.i('磁力链接命中种子归档，已按种子文件添加: ${source.infoHash}');
         } else {
-          final result = DownloadWrapperBinding.addTorrentTask(magnetLink: link, infoHash: source.infoHash);
+          final result = DownloadWrapperBinding.addTorrentTask(
+            magnetLink: link,
+            infoHash: source.infoHash,
+            savePath: directory,
+          );
           if (!result.isSuccess) {
             LogManager.instance.e('添加磁力任务失败: $link, ${result.message}');
             continue;
@@ -68,7 +73,7 @@ class DownloadTaskHandler {
         }
         created.add(source.infoHash);
       } else {
-        final result = DownloadWrapperBinding.addTask(url: link);
+        final result = DownloadWrapperBinding.addTask(url: link, savePath: directory);
         if (!result.isSuccess) {
           LogManager.instance.e('添加 HTTP 任务失败: $link, ${result.message}');
           continue;
@@ -81,11 +86,17 @@ class DownloadTaskHandler {
   }
 
   /// 提交源路径和文件选择。种子转存由 Rust 添加流程完成。
-  Future<bool> addTorrentFiles({required String torrentFile, required String infoHash, List<int>? fileIndexes}) async {
+  Future<bool> addTorrentFiles({
+    required String torrentFile,
+    required String infoHash,
+    List<int>? fileIndexes,
+    String? savePath,
+  }) async {
     final result = DownloadWrapperBinding.addTorrentTask(
       infoHash: infoHash,
       torrentFile: torrentFile,
       fileIndexes: fileIndexes,
+      savePath: savePath ?? SettingsManager.instance.effectiveDownloadPath,
     );
     if (!result.isSuccess) {
       LogManager.instance.e('添加 Torrent 任务失败: ${result.message}');
@@ -147,7 +158,7 @@ class DownloadTaskHandler {
   // ========== BT 特有方法 ==========
 
   /// 预解析只传源路径，返回 infohash 和原始索引文件列表。
-  Future<({String infoHash, List<TaskFile> files})?> prepareTorrentFile(String path) async {
+  Future<({String infoHash, String name, List<TaskFile> files})?> prepareTorrentFile(String path) async {
     final parsed = await DownloadWrapperBinding.parseTorrentFile(path);
     if (!parsed.isSuccess) {
       LogManager.instance.e('解析种子文件失败: ${parsed.message}');
@@ -254,6 +265,7 @@ class DownloadTaskHandler {
   void _applyRecordFields(DownloadTask task, TaskSnapshot s) {
     task.applyUpdate((t) {
       t.latestSnapshot = s;
+      t.savePath = s.savePath;
       t.modifiedAtMs = s.modifiedAtMs;
       if (t.taskStatus != s.status) t.taskStatus = s.status;
       final progress = s.progress >= 0 ? s.progress : -1.0;

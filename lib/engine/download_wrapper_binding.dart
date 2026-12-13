@@ -25,8 +25,7 @@ typedef _Json = Map<String, dynamic>;
 
 typedef _EngineConfig = ({
   String appId,
-  String defaultSaveKey,
-  Map<String, String> paths,
+  String documentPath,
   int maxConcurrentDownloads,
   int maxRetries,
   int downloadRateLimit,
@@ -58,7 +57,7 @@ class DownloadWrapperBinding {
   static void initialize() {
     if (_library != null) return;
     final library = _loadLibrary();
-    const expectedAbi = 7;
+    const expectedAbi = 8;
     final actualAbi = library.providesSymbol('download_abi_version')
         ? library.lookupFunction<Uint32 Function(), int Function()>('download_abi_version')()
         : null;
@@ -122,16 +121,14 @@ class DownloadWrapperBinding {
 
   static int setConfig({
     required String clientId,
-    required Map<String, String> savePathMap,
-    String defaultSaveKey = 'document',
+    required String documentPath,
     int maxRetries = 10,
     int maxConcurrentDownloads = 5,
     int downloadRateLimit = 0,
   }) {
     final config = (
       appId: clientId,
-      defaultSaveKey: defaultSaveKey,
-      paths: Map<String, String>.of(savePathMap),
+      documentPath: documentPath,
       maxConcurrentDownloads: maxConcurrentDownloads,
       maxRetries: maxRetries,
       downloadRateLimit: downloadRateLimit,
@@ -144,8 +141,7 @@ class DownloadWrapperBinding {
   static int _applyConfig(_EngineConfig config, bool initializing) {
     final result = _invoke<void>(initializing ? _init : _configure, {
       'client_id': config.appId,
-      'default_save_key': config.defaultSaveKey,
-      'save_path_map': config.paths,
+      'document_path': config.documentPath,
       'max_concurrent_downloads': config.maxConcurrentDownloads,
       'max_retries': config.maxRetries,
       'dl_rate_limit': config.downloadRateLimit,
@@ -202,14 +198,15 @@ class DownloadWrapperBinding {
     _allowMobileData = false;
   }
 
-  static DwResult<void> addTask({required String url}) =>
-      _task<void>(_add, (_) {}, protocol: kKeyTypeHttp, taskId: url);
+  static DwResult<void> addTask({required String url, required String savePath}) =>
+      _task<void>(_add, (_) {}, protocol: kKeyTypeHttp, taskId: url, savePath: savePath);
 
   static DwResult<void> addTorrentTask({
     String? magnetLink,
     String? torrentFile,
     String? infoHash,
     List<int>? fileIndexes,
+    required String savePath,
   }) => _task<void>(
     _add,
     (_) {},
@@ -217,6 +214,7 @@ class DownloadWrapperBinding {
     taskId: infoHash,
     magnetUrl: magnetLink,
     torrentPath: torrentFile,
+    savePath: savePath,
     fileIndexes: fileIndexes,
   );
 
@@ -270,13 +268,19 @@ class DownloadWrapperBinding {
     );
   }
 
-  static Future<DwResult<({String infoHash, List<TaskFile> files})>> parseTorrentFile(String path) async {
+  static Future<DwResult<({String infoHash, String name, List<TaskFile> files})>> parseTorrentFile(String path) async {
     final result = await _parseAsync({'torrent_path': path});
     final parsed = result.data;
     return DwResult(
       code: result.code,
       message: result.message,
-      data: parsed == null ? null : (infoHash: parsed['task_id'] as String, files: _files(parsed['files'])),
+      data: parsed == null
+          ? null
+          : (
+              infoHash: parsed['task_id'] as String,
+              name: parsed['name'] as String? ?? '',
+              files: _files(parsed['files']),
+            ),
     );
   }
 
@@ -304,6 +308,7 @@ class DownloadWrapperBinding {
     String? magnetUrl,
     String? torrentPath,
     List<int>? fileIndexes,
+    String? savePath,
     bool deleteFiles = false,
   }) {
     if (fileIndexes?.any((index) => index < 0 || index > 0xffffffff) ?? false) {
@@ -319,6 +324,7 @@ class DownloadWrapperBinding {
       'task_id': taskId,
       'magnet_url': magnetUrl,
       'torrent_path': torrentPath,
+      'save_path': ?savePath,
       'file_selection': fileIndexes,
       'delete_files': deleteFiles,
     }, read);
@@ -382,7 +388,7 @@ class DownloadWrapperBinding {
         final selected = file['selected'] as bool?;
         final path = file['full_path'] as String? ?? '';
         final size = file['size'] as int? ?? -1;
-        final playback = PlaybackHistory.instance.lookup(path,size);
+        final playback = PlaybackHistory.instance.lookup(path, size);
         return TaskFile(
           fileIndex: file['index'] as int? ?? -1,
           name: file['name'] as String,

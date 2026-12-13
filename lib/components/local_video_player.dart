@@ -603,9 +603,15 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        if (_ready && video != null && video.value.size.isFinite && !video.value.size.isEmpty)
+                        if (_ready && video != null)
                           Center(
-                            child: AspectRatio(aspectRatio: video.value.aspectRatio, child: VideoPlayer(video)),
+                            child: AspectRatio(
+                              // 视频尺寸不可用时以 16:9 布局。
+                              aspectRatio: video.value.size.isFinite && !video.value.size.isEmpty
+                                  ? video.value.aspectRatio
+                                  : 16 / 9,
+                              child: VideoPlayer(video),
+                            ),
                           ),
                         _gestureSurface(constraints),
                         if (!_ready || _error != null)

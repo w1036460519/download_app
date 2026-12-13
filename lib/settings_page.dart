@@ -309,8 +309,7 @@ class _SettingsBodyState extends State<SettingsBody> {
 
   Future<void> _pickFolder() async {
     try {
-      final bool changed = await _settings.selectDownloadFolder();
-      if (changed && mounted && _engine.apply() != 0) throw StateError('下载目录下发失败');
+      await _settings.selectDownloadFolder();
     } catch (error) {
       if (!mounted) return;
       await showCupertinoDialog<void>(

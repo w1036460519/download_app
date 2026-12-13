@@ -10,9 +10,35 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  FlMethodChannel* disk_channel;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+// Query the filesystem containing the selected directory without blocking GTK.
+static void disk_space_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
+  FlValue* args = fl_method_call_get_args(call);
+  if (g_strcmp0(fl_method_call_get_name(call), "availableBytes") != 0 ||
+      fl_value_get_type(args) != FL_VALUE_TYPE_STRING) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  g_autoptr(GFile) directory = g_file_new_for_path(fl_value_get_string(args));
+  g_file_query_filesystem_info_async(
+      directory, G_FILE_ATTRIBUTE_FILESYSTEM_FREE, G_PRIORITY_DEFAULT, nullptr,
+      [](GObject* source, GAsyncResult* result, gpointer data) {
+        g_autoptr(FlMethodCall) pending = FL_METHOD_CALL(data);
+        g_autoptr(GFileInfo) info = g_file_query_filesystem_info_finish(
+            G_FILE(source), result, nullptr);
+        g_autoptr(FlValue) bytes = nullptr;
+        if (info && g_file_info_has_attribute(info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE)) {
+          bytes = fl_value_new_int(g_file_info_get_attribute_uint64(
+              info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE));
+        }
+        fl_method_call_respond_success(pending, bytes, nullptr);
+      },
+      g_object_ref(call));
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -75,6 +101,12 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  self->disk_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "leopard/disk_space", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->disk_channel, disk_space_call,
+                                            nullptr, nullptr);
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -120,6 +152,7 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_object(&self->disk_channel);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }

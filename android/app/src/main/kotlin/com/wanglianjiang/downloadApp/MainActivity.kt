@@ -10,6 +10,20 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var fileImport: FileImport? = null
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        if (fileImport?.handle(requestCode, resultCode, data) != true) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        fileImport?.close()
+        fileImport = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     private var playerStatusBarHidden = false
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -46,6 +60,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        fileImport = FileImport(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "leopard/player_window")
             .setMethodCallHandler { call, result ->
                 if (call.method != "setStatusBarHidden") {
