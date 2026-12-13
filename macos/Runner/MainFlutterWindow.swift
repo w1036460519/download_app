@@ -21,6 +21,18 @@ class MainFlutterWindow: NSWindow {
   }
 
   private func registerStorageChannel(_ controller: FlutterViewController) {
+    let disk = FlutterMethodChannel(name: "leopard/disk_space", binaryMessenger: controller.engine.binaryMessenger)
+    disk.setMethodCallHandler { call, reply in
+      guard call.method == "availableBytes", let path = call.arguments as? String else {
+        return reply(FlutterMethodNotImplemented)
+      }
+      // 查询实际下载目录所在卷，外接盘和默认目录的剩余空间可能不同。
+      DispatchQueue.global(qos: .utility).async {
+        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        DispatchQueue.main.async { reply(values?.volumeAvailableCapacity) }
+      }
+    }
+
     let channel = FlutterMethodChannel(name: "leopard/storage", binaryMessenger: controller.engine.binaryMessenger)
     channel.setMethodCallHandler { [weak self] call, reply in
       guard let self = self else { return reply(FlutterMethodNotImplemented) }

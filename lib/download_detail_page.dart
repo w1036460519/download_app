@@ -14,6 +14,8 @@ import 'download_task.dart';
 import 'engine/download_task_handler.dart';
 import 'engine/download_wrapper_binding.dart';
 import 'log_manager.dart';
+import 'pages/desktop/task_inspector.dart';
+import 'pages/desktop/task_files.dart';
 import 'task_status.dart';
 import 'torrent_file_page.dart';
 import 'utils/app_colors.dart';
@@ -21,7 +23,9 @@ import 'utils/file_icon.dart';
 import 'utils/format_util.dart';
 
 class DownloadDetailPage extends StatefulWidget {
-  const DownloadDetailPage({super.key, required this.task, this.onDeleted});
+  const DownloadDetailPage({super.key, required this.task, this.onDeleted, this.onCollapse, this.openFiles = false});
+  final VoidCallback? onCollapse;
+  final bool openFiles;
   final DownloadTask task;
   final VoidCallback? onDeleted;
 
@@ -34,7 +38,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   static const _controlShape = LiquidRoundedRectangle(borderRadius: _controlRadius);
 
   TaskSnapshot? _detail;
-  int _selectedTab = 0;
+  late int _selectedTab = widget.openFiles ? 1 : 0;
   bool _busy = false;
   Timer? _fileRefresh;
   List<TaskFile> _files = const [];
@@ -63,6 +67,17 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     _loadDetail();
   }
 
+  bool get _showFiles => _selectedTab == 1;
+
+  void _selectTab(int index) {
+    if (_selectedTab == index) return;
+    if (widget.onCollapse == null) HapticFeedback.selectionClick();
+    setState(() {
+      _selectedTab = index;
+      if (_showFiles) _loadDetail();
+    });
+  }
+
   void _onTaskChanged() {
     final task = widget.task;
     final snapshot = task.latestSnapshot;
@@ -80,10 +95,10 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       // 元数据到达后更新播放入口，切换状态时同步最终文件进度。
       if (previous != task.taskStatus || metadataArrived) {
         _loadDetail();
-      } else if (_selectedTab == 1) {
+      } else if (_showFiles) {
         _fileRefresh ??= Timer(const Duration(milliseconds: 500), () {
           _fileRefresh = null;
-          if (mounted && _selectedTab == 1) setState(_loadDetail);
+          if (mounted && _showFiles) setState(_loadDetail);
         });
       }
     });
@@ -285,13 +300,15 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     }
 
     final selected = file.prioritize! > 0;
+    final compact = widget.onCollapse != null;
     return SizedBox.square(
-      dimension: 44,
+      dimension: compact ? 26 : 44,
       child: CupertinoButton(
         padding: EdgeInsets.zero,
         onPressed: _busy ? null : () => _updateFileSelection(key, file.fileIndex, selected: !selected),
         child: Icon(
           selected ? CupertinoIcons.nosign : CupertinoIcons.arrow_down_circle,
+          size: compact ? 15 : null,
           color: selected ? AppColors(context).secondary : null,
           semanticLabel: selected ? '取消下载' : '加入下载',
         ),
@@ -325,6 +342,35 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     }
   }
 
+  Widget _fileContent(TaskStatus status) => switch (_detailError) {
+    final String error => Center(
+      child: CupertinoButton(
+        onPressed: () {
+          HapticFeedback.mediumImpact();
+          setState(_loadDetail);
+        },
+        child: Text('$error，点按重试'),
+      ),
+    ),
+    null when _files.isEmpty => const Center(child: Text('暂无文件')),
+    null when widget.onCollapse != null => DesktopTaskFiles(
+      files: _files,
+      onPlay: status == TaskStatus.deleting ? null : _playFile,
+      fileAction: status == TaskStatus.deleting ? null : _fileAction,
+    ),
+    null => TorrentFilePage(
+      files: _files,
+      fileTrailingBuilder: status == TaskStatus.deleting ? null : _fileAction,
+      onFileTap: status == TaskStatus.deleting
+          ? null
+          : (file) {
+              if (!LocalVideoPlayer.supportsFile(file)) return;
+              HapticFeedback.mediumImpact();
+              unawaited(_playFile(file));
+            },
+    ),
+  };
+
   @override
   Widget build(BuildContext context) {
     final colors = AppColors(context);
@@ -339,6 +385,19 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     final int totalSize = detail?.totalSize ?? task.totalSize;
     final int totalDone = detail?.totalDone ?? task.totalDone;
     final TaskStatus status = _currentStatus(task);
+    if (widget.onCollapse != null) {
+      return DesktopTaskInspector(
+        task: task,
+        detail: detail,
+        status: status,
+        fileCount: _files.length,
+        files: _showFiles ? _fileContent(status) : null,
+        tab: _selectedTab,
+        onTab: _selectTab,
+        onCopy: () => _copyValue(path),
+        onClose: widget.onCollapse!,
+      );
+    }
     final bool completed = status == TaskStatus.completed;
     final isBt = task.key?.keyType == kKeyTypeBt;
     final bool downloading = status == TaskStatus.downloading;
@@ -450,14 +509,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                       GlassTab(label: '文件'),
                     ],
                     selectedIndex: _selectedTab,
-                    onTabSelected: (index) {
-                      if (_selectedTab == index) return;
-                      HapticFeedback.selectionClick();
-                      setState(() {
-                        _selectedTab = index;
-                        if (index == 1) _loadDetail();
-                      });
-                    },
+                    onTabSelected: _selectTab,
                   ),
                   const SizedBox(height: 12),
                 ],
@@ -468,31 +520,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   header,
-                  Expanded(
-                    child: switch (_detailError) {
-                      final String error => Center(
-                        child: CupertinoButton(
-                          onPressed: () {
-                            HapticFeedback.mediumImpact();
-                            setState(_loadDetail);
-                          },
-                          child: Text('$error，点按重试'),
-                        ),
-                      ),
-                      null when _files.isEmpty => const Center(child: Text('暂无文件')),
-                      null => TorrentFilePage(
-                        files: _files,
-                        fileTrailingBuilder: status == TaskStatus.deleting ? null : _fileAction,
-                        onFileTap: status == TaskStatus.deleting
-                            ? null
-                            : (file) {
-                                if (!LocalVideoPlayer.supportsFile(file)) return;
-                                HapticFeedback.mediumImpact();
-                                unawaited(_playFile(file));
-                              },
-                      ),
-                    },
-                  ),
+                  Expanded(child: _fileContent(status)),
                 ],
               );
             }

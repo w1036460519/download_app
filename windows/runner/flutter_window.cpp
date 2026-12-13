@@ -32,6 +32,25 @@ bool IsAppContainer() {
   return is_app_container != 0;
 }
 
+// Network drives can be slow. Resume on the platform thread before replying.
+winrt::fire_and_forget AvailableBytes(std::string path, std::weak_ptr<bool> alive,
+                                     std::unique_ptr<Reply> reply) {
+  winrt::apartment_context ui;
+  ULARGE_INTEGER free_bytes{};
+  bool ok = false;
+  try {
+    co_await winrt::resume_background();
+    const auto directory = winrt::to_hstring(path);
+    ok = GetDiskFreeSpaceExW(directory.c_str(), &free_bytes, nullptr, nullptr) != FALSE;
+  } catch (const winrt::hresult_error&) {
+    ok = false;
+  }
+  co_await ui;
+  if (alive.expired()) return;
+  if (ok) reply->Success(Value(static_cast<int64_t>(free_bytes.QuadPart)));
+  else reply->Success();
+}
+
 winrt::fire_and_forget SelectFolder(HWND window, std::weak_ptr<bool> alive,
                                     std::unique_ptr<Reply> reply) {
   try {
@@ -112,6 +131,17 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   storage_lifetime_ = std::make_shared<bool>(true);
+  disk_channel_ = std::make_unique<flutter::MethodChannel<Value>>(
+      flutter_controller_->engine()->messenger(), "leopard/disk_space",
+      &flutter::StandardMethodCodec::GetInstance());
+  disk_channel_->SetMethodCallHandler([this](const auto& call, std::unique_ptr<Reply> reply) {
+    const auto* path = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
+    if (call.method_name() == "availableBytes" && path) {
+      AvailableBytes(*path, storage_lifetime_, std::move(reply));
+    } else {
+      reply->NotImplemented();
+    }
+  });
   storage_channel_ = std::make_unique<flutter::MethodChannel<Value>>(
       flutter_controller_->engine()->messenger(), "leopard/storage",
       &flutter::StandardMethodCodec::GetInstance());
@@ -150,6 +180,8 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   storage_lifetime_.reset();
+  if (disk_channel_) disk_channel_->SetMethodCallHandler(nullptr);
+  disk_channel_.reset();
   if (storage_channel_) storage_channel_->SetMethodCallHandler(nullptr);
   storage_channel_.reset();
   if (flutter_controller_) {

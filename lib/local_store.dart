@@ -93,15 +93,23 @@ final class LocalStore {
 
   Future<bool> setTrackers(List<String> value) => _preferences.setStringList(_trackers, value);
 
+  // 旧版偏好可能以 double 保存整数。先读取原值，避免 getInt 强转导致启动失败。
+  int? _readInt(String key) {
+    final value = _preferences.get(key);
+    if (value is int) return value;
+    if (value is double && value.isFinite && value == value.toInt()) return value.toInt();
+    return null;
+  }
+
   static const _seedRatioLimit = 'seed_ratio_limit';
 
-  int? getSeedRatioLimit() => _preferences.getInt(_seedRatioLimit);
+  int? getSeedRatioLimit() => _readInt(_seedRatioLimit);
 
   Future<bool> setSeedRatioLimit(int value) => _preferences.setInt(_seedRatioLimit, value);
 
   static const _uploadRateLimit = 'upload_rate_limit_kbps';
 
-  int? getUploadRateLimit() => _preferences.getInt(_uploadRateLimit);
+  int? getUploadRateLimit() => _readInt(_uploadRateLimit);
 
   Future<bool> setUploadRateLimit(int value) => _preferences.setInt(_uploadRateLimit, value);
 
@@ -131,7 +139,7 @@ final class LocalStore {
 
   static const _proxyPort = 'proxy_port';
 
-  int? getProxyPort() => _preferences.getInt(_proxyPort);
+  int? getProxyPort() => _readInt(_proxyPort);
 
   Future<bool> setProxyPort(int value) => _preferences.setInt(_proxyPort, value);
 

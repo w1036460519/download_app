@@ -16,16 +16,24 @@ import 'components/task_status_row.dart';
 import 'download_detail_page.dart';
 import 'download_task.dart';
 import 'engine/download_task_handler.dart';
+import 'pages/desktop/delete_tasks_dialog.dart';
+import 'pages/desktop/desktop_drawer.dart';
+import 'pages/desktop/disk_icon.dart';
+import 'pages/desktop/name_tooltip.dart';
+import 'pages/desktop/task_toolbar.dart';
 import 'settings_manager.dart';
 import 'task_manager.dart';
 import 'task_status.dart';
 import 'utils/app_colors.dart';
 
-/// 紧凑下载页面
+part 'pages/desktop/task_list.dart';
+
+/// 两端共享任务操作和筛选状态，桌面布局独立构建。
 class DownloadCompactPage extends StatefulWidget {
   final GlassTabBar? bottomBar;
 
-  const DownloadCompactPage({super.key, this.bottomBar});
+  const DownloadCompactPage({super.key, this.bottomBar, this.desktop = false});
+  final bool desktop;
 
   @override
   State<StatefulWidget> createState() => _DownloadCompactPageState();
@@ -40,6 +48,12 @@ enum DownloadFilterEnum {
   final String text;
 
   const DownloadFilterEnum(this.text);
+  bool matches(DownloadTask task) => switch (this) {
+    all => true,
+    downloading => task.taskStatus == TaskStatus.downloading || task.taskStatus == TaskStatus.resolving,
+    paused => task.taskStatus == TaskStatus.paused,
+    completed => task.taskStatus == TaskStatus.completed,
+  };
 }
 
 class _DownloadCompactPageState extends State<DownloadCompactPage> {
@@ -51,7 +65,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   final _searchFocus = FocusNode();
 
   static const _storageChannel = MethodChannel('leopard/disk_space');
-  final _transfer = ValueNotifier((count: 0, resolving: 0, download: 0, upload: 0, free: null as int?));
+  final _transfer = ValueNotifier((count: 0, resolving: 0, download: 0, upload: 0, remaining: 0, free: null as int?));
   Timer? _transferTimer;
 
   final Set<DownloadTask> _pendingActions = {};
@@ -85,23 +99,15 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       if (order == 0) return right.createTime.compareTo(left.createTime);
       return ascending ? order : -order;
     });
-    switch (_selectedFilterEnum) {
-      case DownloadFilterEnum.all:
-        return tasks;
-      case DownloadFilterEnum.downloading:
-        return tasks
-            .where((task) => task.taskStatus == TaskStatus.downloading || task.taskStatus == TaskStatus.resolving)
-            .toList();
-      case DownloadFilterEnum.paused:
-        return tasks.where((task) => task.taskStatus == TaskStatus.paused).toList();
-      case DownloadFilterEnum.completed:
-        return tasks.where((task) => task.taskStatus == TaskStatus.completed).toList();
-    }
+    return tasks.where(_selectedFilterEnum.matches).toList();
   }
+
+  DownloadTask? _inspected;
 
   @override
   Widget build(BuildContext context) {
     final tasks = _getTasks;
+    if (widget.desktop) return _desktop(context, tasks);
     final safeArea = MediaQuery.paddingOf(context);
     final backgroundColor = CupertinoColors.systemBackground.resolveFrom(context);
     final appBar = _buildNavigationBar(context, tasks);
@@ -232,10 +238,17 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     var resolving = 0;
     var download = 0;
     var upload = 0;
+    var remaining = 0;
     for (final task in TaskManager.instance.tasks) {
       if (task.taskStatus == TaskStatus.resolving) resolving++;
       if (task.taskStatus != TaskStatus.downloading) continue;
       count++;
+      if (widget.desktop && remaining >= 0) {
+        // 任一任务大小未知时，不用局部数据估算整体剩余时间。
+        remaining = task.totalSize <= 0 || task.totalDone < 0
+            ? -1
+            : remaining + (task.totalSize - task.totalDone).clamp(0, task.totalSize);
+      }
       if (task.downloadRate > 0) download += task.downloadRate;
       if (task.uploadRate > 0) upload += task.uploadRate;
     }
@@ -244,6 +257,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       resolving: resolving,
       download: download,
       upload: upload,
+      remaining: resolving > 0 ? -1 : remaining,
       free: _transfer.value.free,
     );
   }
@@ -266,6 +280,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       resolving: current.resolving,
       download: current.download,
       upload: current.upload,
+      remaining: current.remaining,
       free: free,
     );
   }
@@ -462,7 +477,8 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       _ => mode.description,
     };
     return sortMenuItem(
-      title: title,
+      desktop: widget.desktop,
+      title: widget.desktop ? mode.desktopLabel : title,
       selected: selected,
       ascending: ascending,
       onChanged: (next) => setState(() {
@@ -471,6 +487,8 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       }),
     );
   }
+
+  void _updateDesktop(VoidCallback update) => setState(update);
 
   void _openSearch() {
     setState(() => _isSearching = true);
@@ -644,7 +662,9 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     }
     final eligible = tasks.where(_canDeleteTask).toSet();
     if (eligible.isEmpty) return;
-    final deleteFiles = await confirmTaskDeletion(context, eligible.length);
+    final deleteFiles = widget.desktop
+        ? await confirmDesktopTaskDeletion(context, eligible.length, eligible.first.name)
+        : await confirmTaskDeletion(context, eligible.length);
     if (deleteFiles != null && mounted) {
       await _operateTasks(eligible, _TaskOperation.delete, deleteFiles: deleteFiles, exitSelection: true);
     }
@@ -677,7 +697,9 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   void _onTasksChanged() {
     if (mounted) {
       _refreshTransferRates();
-      setState(() => _selectedTasks.removeWhere((task) => task.taskStatus == TaskStatus.deleting));
+      setState(() {
+        _selectedTasks.removeWhere((task) => task.taskStatus == TaskStatus.deleting);
+      });
     }
   }
 

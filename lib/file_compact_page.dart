@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
 
+import 'components/file_import_card.dart';
 import 'components/file_operations.dart';
 import 'components/file_segment_bar.dart';
 import 'components/list_selection_checkbox.dart';
@@ -15,6 +16,7 @@ import 'components/local_video_player.dart';
 import 'components/middle_ellipsis_text.dart';
 
 import 'engine/download_wrapper_binding.dart';
+import 'mobile/file_import.dart';
 import 'settings_manager.dart';
 import 'task_manager.dart';
 import 'utils/app_colors.dart';
@@ -27,6 +29,7 @@ class FileCompactPage extends StatefulWidget {
     super.key,
     this.directory,
     this.title = '文件',
+    this.showRootTitle = true,
     this.onSelectModeChanged,
     this.bottomBar,
     this.bottomBarHeight = 0,
@@ -34,6 +37,7 @@ class FileCompactPage extends StatefulWidget {
 
   final String? directory;
   final String title;
+  final bool showRootTitle;
   final ValueChanged<bool>? onSelectModeChanged;
   final GlassTabBar? bottomBar;
   final double bottomBarHeight;
@@ -71,6 +75,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
   bool _ascending = false;
   FileCategory? _category;
   bool _selecting = false;
+  final _scroll = ScrollController();
   bool _deleting = false;
   final Set<String> _selectedPaths = {};
 
@@ -84,6 +89,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
   @override
   void initState() {
     super.initState();
+    FileImport.instance.busy.addListener(_importChanged);
     _tasks.addListener(_onTaskListChanged);
     if (widget.directory == null) SettingsManager.instance.addListener(_onDownloadDirectoryChanged);
     _load();
@@ -91,13 +97,28 @@ class _FileCompactPageState extends State<FileCompactPage> {
 
   @override
   void dispose() {
+    _scroll.dispose();
     _searchFocus.dispose();
     _searchController.dispose();
     _refreshTimer?.cancel();
+    FileImport.instance.busy.removeListener(_importChanged);
     _tasks.removeListener(_onTaskListChanged);
     if (widget.directory == null) SettingsManager.instance.removeListener(_onDownloadDirectoryChanged);
     _observedTasks?.removeListener(_scheduleRefresh);
     super.dispose();
+  }
+
+  void _importChanged() {
+    setState(() {
+      if (!FileImport.instance.busy.value) _load();
+    });
+  }
+
+  Future<void> _importFiles() async {
+    final folder = await chooseImportType(context);
+    if (folder == null || !mounted) return;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    await FileImport.instance.start(SettingsManager.instance.effectiveDownloadPath, folder: folder);
   }
 
   void _syncTaskListeners() {
@@ -148,7 +169,11 @@ class _FileCompactPageState extends State<FileCompactPage> {
       return;
     }
     _error = null;
-    _files = files;
+    _files = files
+        .where(
+          (file) => file.isDirectory || !file.name.startsWith('.leopard-import-') || !file.name.endsWith('.partial'),
+        )
+        .toList();
     _selectedPaths.retainAll(_files.map((file) => file.fullPath).toSet());
     if (_files.isEmpty) {
       _category = null;
@@ -209,7 +234,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
       _deleteFiles(_files.where((file) => _selectedPaths.contains(file.fullPath)).toList());
 
   Future<void> _deleteFiles(List<TaskFile> selected) async {
-    if (selected.isEmpty || _deleting) return;
+    if (selected.isEmpty || _deleting || FileImport.instance.busy.value) return;
     final navigator = Navigator.of(context, rootNavigator: true);
     final bool? confirmed = await GlassDialog.show<bool>(
       context: context,
@@ -278,6 +303,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
         )
         .toList();
     visible.sort(_compareFiles);
+    final desktop = SettingsManager.instance.isDesktop;
     final filterHeight = 40.0 + MediaQuery.textScalerOf(context).scale(14);
     final allSelected = visible.isNotEmpty && visible.every((file) => _selectedPaths.contains(file.fullPath));
     final selectionLabel = allSelected ? '取消全选' : '全选';
@@ -348,7 +374,11 @@ class _FileCompactPageState extends State<FileCompactPage> {
           ),
           GlassIconButton(icon: const Icon(CupertinoIcons.xmark), semanticLabel: '关闭搜索', onPressed: _closeSearch),
         ] else ...[
-          Expanded(child: widget.directory == null ? _headerTitle(widget.title) : const SizedBox.shrink()),
+          Expanded(
+            child: widget.directory == null && widget.showRootTitle
+                ? _headerTitle(widget.title)
+                : const SizedBox.shrink(),
+          ),
           GlassIconButton(
             icon: const Icon(CupertinoIcons.search),
             semanticLabel: '搜索文件名',
@@ -360,8 +390,13 @@ class _FileCompactPageState extends State<FileCompactPage> {
           GlassPullDownButton(
             icon: const Icon(CupertinoIcons.ellipsis),
             semanticLabel: '更多操作',
+            menuWidth: desktop ? 180 : 250,
+            menuBorderRadius: desktop ? 10 : 32,
             items: [
               GlassMenuItem(
+                height: desktop ? 34 : 44,
+                iconSize: desktop ? 16 : 20,
+                titleStyle: desktop ? const TextStyle(fontSize: 13) : null,
                 icon: const Icon(CupertinoIcons.checkmark_alt_circle),
                 title: '选择',
                 enabled: !_deleting && _files.isNotEmpty && _error == null,
@@ -370,7 +405,20 @@ class _FileCompactPageState extends State<FileCompactPage> {
                   setState(() => _setSelecting(true));
                 },
               ),
+              if (Platform.isAndroid || Platform.isIOS)
+                GlassMenuItem(
+                  icon: const Icon(CupertinoIcons.square_arrow_down),
+                  title: '导入',
+                  enabled:
+                      !_deleting &&
+                      !FileImport.instance.busy.value &&
+                      SettingsManager.instance.effectiveDownloadPath.isNotEmpty,
+                  onTap: _importFiles,
+                ),
               GlassMenuItem(
+                height: desktop ? 34 : 44,
+                iconSize: desktop ? 16 : 20,
+                titleStyle: desktop ? const TextStyle(fontSize: 13) : null,
                 icon: const Icon(CupertinoIcons.arrow_clockwise),
                 title: '刷新',
                 enabled: !_deleting,
@@ -467,6 +515,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
   GlassMenuItem _buildSortMenuItem(_FileSort mode) {
     final selected = _sort == mode;
     return sortMenuItem(
+      desktop: SettingsManager.instance.isDesktop,
       title: mode.label,
       selected: selected,
       ascending: _ascending,
@@ -510,10 +559,12 @@ class _FileCompactPageState extends State<FileCompactPage> {
     return IgnorePointer(
       ignoring: _deleting,
       child: CustomScrollView(
+        controller: _scroll,
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
         slivers: [
           SliverToBoxAdapter(child: SizedBox(height: topInset)),
           CupertinoSliverRefreshControl(onRefresh: _refreshFiles),
+          const SliverToBoxAdapter(child: FileImportCard()),
           if (visible.isNotEmpty) ...[
             SliverList.separated(
               separatorBuilder: (context, _) =>
@@ -563,7 +614,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
       child: GlassListTile(
         semanticsChecked: _selecting ? checked : null,
         allowsFullSwipe: false,
-        trailingSwipeActions: _selecting
+        trailingSwipeActions: _selecting || FileImport.instance.busy.value
             ? null
             : [
                 GlassSwipeAction(
@@ -657,7 +708,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
 
   Widget _buildFolderBar(BuildContext context, int visibleCount) {
     final colors = AppColors(context);
-    final canDelete = !_deleting && _selectedPaths.isNotEmpty && _error == null;
+    final canDelete = !_deleting && !FileImport.instance.busy.value && _selectedPaths.isNotEmpty && _error == null;
     final directory = widget.directory;
     final root = SettingsManager.instance.effectiveDownloadPath;
     final relative = directory == null

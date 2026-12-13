@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../playback_history.dart';
@@ -253,15 +252,13 @@ class EngineConfig extends ChangeNotifier {
     final settings = SettingsManager.instance;
     final documents = _documentsDir;
     if (documents == null) return -1;
-    settings.wrapperDocumentDownloadPath = p.join(documents, 'download');
 
     final int result = DownloadWrapperBinding.setConfig(
       clientId: settings.clientId,
       maxRetries: _maxRetries,
       maxConcurrentDownloads: _maxConcurrentDownloads,
       downloadRateLimit: _downloadRateLimit,
-      defaultSaveKey: settings.downloadPathKey,
-      savePathMap: {...settings.customDownloadPathMap, 'document': documents},
+      documentPath: documents,
     );
     if (result != 0) {
       LogManager.instance.e('引擎配置下发失败: code=$result');

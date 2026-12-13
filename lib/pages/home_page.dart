@@ -1,16 +1,13 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:download_app/pages/home_compact_page.dart';
 
-class HomePage extends StatefulWidget {
+import '../settings_manager.dart';
+import 'desktop/home_desktop_page.dart';
+import 'home_compact_page.dart';
+
+class HomePage extends StatelessWidget {
   const HomePage({super.key});
 
   @override
-  State<HomePage> createState() => _HomePageState();
-}
-
-class _HomePageState extends State<HomePage> {
-  @override
-  Widget build(BuildContext context) {
-    return HomeCompactPage();
-  }
+  Widget build(BuildContext context) =>
+      SettingsManager.instance.isDesktop ? const HomeDesktopPage() : const HomeCompactPage();
 }

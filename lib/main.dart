@@ -101,7 +101,6 @@ class _MyAppState extends State<MyApp> {
 
     // 首次下发配置到 wrapper
     if (EngineConfig.instance.apply() != 0) throw StateError('下载器初始化失败');
-    await SettingsManager.instance.commitDownloadLocations();
     await DownloadTaskHandler.instance.loadTasks();
   }
 
