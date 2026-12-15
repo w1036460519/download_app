@@ -7,6 +7,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'components/chart/download_speed_chart.dart';
 import 'components/delete_tasks_dialog.dart';
 import 'components/http_parts_card.dart';
+import 'components/local_image_viewer.dart';
 import 'components/local_video_player.dart';
 import 'components/mobile_download_confirmation.dart';
 import 'components/task_status_row.dart';
@@ -38,11 +39,16 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   static const _controlShape = LiquidRoundedRectangle(borderRadius: _controlRadius);
 
   TaskSnapshot? _detail;
+  late TaskStatus _loadedStatus;
   late int _selectedTab = widget.openFiles ? 1 : 0;
   bool _busy = false;
   Timer? _fileRefresh;
-  List<TaskFile> _files = const [];
-  String? _detailError;
+  final _fileState = ValueNotifier<({List<TaskFile> files, String? error})>((files: const [], error: null));
+  List<TaskFile> get _files => _fileState.value.files;
+
+  TaskFile? get _firstVideo => _files
+      .where((file) => LocalVideoPlayer.supportsFile(file) && file.name.toLowerCase().endsWith('.mp4'))
+      .firstOrNull;
   VoidCallback? _dismissToast;
   Timer? _copyToastTimer;
 
@@ -62,8 +68,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     _fileRefresh?.cancel();
     _fileRefresh = null;
     _detail = null;
-    _files = const [];
-    _detailError = null;
+    _fileState.value = (files: const [], error: null);
     _loadDetail();
   }
 
@@ -81,57 +86,57 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   void _onTaskChanged() {
     final task = widget.task;
     final snapshot = task.latestSnapshot;
-    final previous = _detail?.status;
     final metadataArrived = _files.isEmpty && (_detail?.totalSize ?? 0) <= 0 && task.totalSize > 0;
-    setState(() {
-      if (snapshot != null && snapshot.modifiedAtMs >= (_detail?.modifiedAtMs ?? 0)) {
-        _detail = snapshot;
-      }
-      if (task.taskStatus == TaskStatus.deleting) {
-        _fileRefresh?.cancel();
+    if (snapshot != null && snapshot.modifiedAtMs >= (_detail?.modifiedAtMs ?? 0)) {
+      _detail = snapshot;
+    }
+    // 进度与速度由下方的局部监听刷新。只有状态切换和文件信息变化需要更新操作区。
+    final key = task.key;
+    final canQuery = key != null && key.keyType != kKeyTypeLocal && task.taskStatus != TaskStatus.deleting;
+    if (_loadedStatus != task.taskStatus || (canQuery && metadataArrived)) {
+      setState(_loadDetail);
+    } else if (_showFiles && canQuery) {
+      _fileRefresh ??= Timer(const Duration(milliseconds: 500), () {
         _fileRefresh = null;
-        return;
-      }
-      // 元数据到达后更新播放入口，切换状态时同步最终文件进度。
-      if (previous != task.taskStatus || metadataArrived) {
+        if (!mounted || !_showFiles) return;
+        // 文件进度不影响页签和导航。只有播放入口出现或消失时才更新上方操作区。
+        final playable = widget.onCollapse == null && _firstVideo != null;
         _loadDetail();
-      } else if (_showFiles) {
-        _fileRefresh ??= Timer(const Duration(milliseconds: 500), () {
-          _fileRefresh = null;
-          if (mounted && _showFiles) setState(_loadDetail);
-        });
-      }
-    });
+        if (widget.onCollapse == null && playable != (_firstVideo != null)) setState(() {});
+      });
+    }
   }
 
   void _loadDetail() {
     _fileRefresh?.cancel();
     _fileRefresh = null;
+    _loadedStatus = widget.task.taskStatus;
     final TaskKey? key = widget.task.key;
-    if (key == null || key.keyType == kKeyTypeLocal) return;
+    if (key == null || key.keyType == kKeyTypeLocal || _loadedStatus == TaskStatus.deleting) return;
 
     final DwResult<TaskDetails> result = DownloadWrapperBinding.getTask(key);
     final TaskDetails? data = result.data;
     if (data == null) {
       final message = result.message.isEmpty ? '获取任务详情失败' : result.message;
-      if (_detailError != message) {
+      if (_fileState.value.error != message) {
         LogManager.instance.w('详情查询失败 文件=${widget.task.name} code=${result.code} $message');
       }
-      _detailError = message;
+      _fileState.value = (files: _files, error: message);
       return;
     }
-    _detailError = null;
     _detail = data.snapshot;
     // 文件树、首个可播放文件和播放列表共用同一份选择结果，保留种子原始索引。
-    _files = key.keyType == kKeyTypeBt
+    final files = key.keyType == kKeyTypeBt
         ? data.files.where((file) => (file.prioritize ?? 0) > 0).toList(growable: false)
         : data.files;
+    _fileState.value = (files: files, error: null);
   }
 
   @override
   void dispose() {
     widget.task.removeListener(_onTaskChanged);
     _fileRefresh?.cancel();
+    _fileState.dispose();
     _hideToast();
     super.dispose();
   }
@@ -272,6 +277,10 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     ),
   );
 
+  void _viewImage(TaskFile file) {
+    unawaited(LocalImageViewer.open(context, file, gallery: _files));
+  }
+
   Future<void> _playFile(TaskFile file) async {
     final String? error = await LocalVideoPlayer.open(
       context,
@@ -342,77 +351,49 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     }
   }
 
-  Widget _fileContent(TaskStatus status) => switch (_detailError) {
-    final String error => Center(
-      child: CupertinoButton(
-        onPressed: () {
-          HapticFeedback.mediumImpact();
-          setState(_loadDetail);
-        },
-        child: Text('$error，点按重试'),
+  Widget _fileContent(TaskStatus status) => ValueListenableBuilder(
+    valueListenable: _fileState,
+    builder: (_, data, _) => switch (data.error) {
+      final String error => Center(
+        child: CupertinoButton(
+          onPressed: () {
+            HapticFeedback.mediumImpact();
+            setState(_loadDetail);
+          },
+          child: Text('$error，点按重试'),
+        ),
       ),
-    ),
-    null when _files.isEmpty => const Center(child: Text('暂无文件')),
-    null when widget.onCollapse != null => DesktopTaskFiles(
-      files: _files,
-      onPlay: status == TaskStatus.deleting ? null : _playFile,
-      fileAction: status == TaskStatus.deleting ? null : _fileAction,
-    ),
-    null => TorrentFilePage(
-      files: _files,
-      fileTrailingBuilder: status == TaskStatus.deleting ? null : _fileAction,
-      onFileTap: status == TaskStatus.deleting
-          ? null
-          : (file) {
-              if (!LocalVideoPlayer.supportsFile(file)) return;
-              HapticFeedback.mediumImpact();
-              unawaited(_playFile(file));
-            },
-    ),
-  };
+      null when data.files.isEmpty => const Center(child: Text('暂无文件')),
+      null when widget.onCollapse != null => DesktopTaskFiles(
+        files: data.files,
+        onPlay: status == TaskStatus.deleting ? null : _playFile,
+        onViewImage: status == TaskStatus.deleting ? null : _viewImage,
+        fileAction: status == TaskStatus.deleting ? null : _fileAction,
+      ),
+      null => TorrentFilePage(
+        files: data.files,
+        fileTrailingBuilder: status == TaskStatus.deleting ? null : _fileAction,
+        onFileTap: status == TaskStatus.deleting
+            ? null
+            : (file) {
+                if (LocalImageViewer.supportsFile(file)) {
+                  HapticFeedback.mediumImpact();
+                  _viewImage(file);
+                } else if (LocalVideoPlayer.supportsFile(file)) {
+                  HapticFeedback.mediumImpact();
+                  unawaited(_playFile(file));
+                }
+              },
+      ),
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
-    final colors = AppColors(context);
-    final Color themeColor = colors.action;
-    final DownloadTask task = widget.task;
-    final TaskSnapshot? detail = _detail;
-    final String name = detail?.name ?? task.name;
-    final String magnetLink = detail?.magnetLink ?? '';
-    final String path = detail?.savePath ?? task.savePath;
-    final bool isDirectory = detail?.isDirectory ?? task.isDirectory;
-    final String iconKind = isDirectory ? 'folder' : FileIcon.kindForExtension(detail?.extension ?? task.extension);
-    final int totalSize = detail?.totalSize ?? task.totalSize;
-    final int totalDone = detail?.totalDone ?? task.totalDone;
-    final TaskStatus status = _currentStatus(task);
-    if (widget.onCollapse != null) {
-      return DesktopTaskInspector(
-        task: task,
-        detail: detail,
-        status: status,
-        fileCount: _files.length,
-        files: _showFiles ? _fileContent(status) : null,
-        tab: _selectedTab,
-        onTab: _selectTab,
-        onCopy: () => _copyValue(path),
-        onClose: widget.onCollapse!,
-      );
-    }
-    final bool completed = status == TaskStatus.completed;
-    final isBt = task.key?.keyType == kKeyTypeBt;
-    final bool downloading = status == TaskStatus.downloading;
-    final showParts = task.key?.keyType == kKeyTypeHttp && detail != null && detail.httpParts.length > 1;
-    final int downloadRate = downloading
-        ? (detail?.downloadRate ?? task.downloadRate)
-        : (detail?.maxDownloadRate ?? -1);
-    final int uploadRate = downloading ? (detail?.uploadRate ?? task.uploadRate) : (detail?.maxUploadRate ?? -1);
-    final int completedAtMs = detail?.completedAtMs ?? 0;
-    final bool paused = status == TaskStatus.paused;
-    final firstVideo = _files
-        .where((file) => LocalVideoPlayer.supportsFile(file) && file.name.toLowerCase().endsWith('.mp4'))
-        .firstOrNull;
-    final double progress = completed ? 1.0 : (detail?.progress ?? task.progress);
-    final progressPercent = FormatUtil.taskProgress(progress);
+    final task = widget.task;
+    final status = _currentStatus(task);
+    if (widget.onCollapse != null) return _desktopInspector(status);
+    final paused = status == TaskStatus.paused;
     final safeArea = MediaQuery.paddingOf(context);
     final appBar = GlassAppBar(
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -423,158 +404,226 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
         onPressed: () => Navigator.maybePop(context),
       ),
     );
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(20, safeArea.top + appBar.preferredSize.height + 20, 20, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _liveCard(_summary, padding: 16),
+          if (status != TaskStatus.deleting) ...[
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (_firstVideo != null)
+                  _control(
+                    CupertinoIcons.video_camera,
+                    '播放',
+                    _busy
+                        ? null
+                        : () {
+                            final video = _firstVideo;
+                            if (video != null) unawaited(_playFile(video));
+                          },
+                  ),
+                if (task.key != null &&
+                    task.key?.keyType != kKeyTypeLocal &&
+                    (status == TaskStatus.downloading || paused))
+                  _control(
+                    paused ? CupertinoIcons.play : CupertinoIcons.pause,
+                    paused ? '继续' : '暂停',
+                    _busy ? null : _toggleDownload,
+                  ),
+                _control(CupertinoIcons.trash, '删除', _busy ? null : _deleteTask, destructive: true),
+              ],
+            ),
+          ],
+          const SizedBox(height: 16),
+          GlassSegmentedControl(
+            height: 40,
+            borderRadius: 8,
+            indicatorBorderRadius: 6,
+            selectedTextStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            unselectedTextStyle: const TextStyle(fontSize: 16),
+            segments: const [
+              GlassSegment(label: '详情'),
+              GlassSegment(label: '文件'),
+            ],
+            selectedIndex: _selectedTab,
+            onSegmentSelected: _selectTab,
+          ),
+          const SizedBox(height: 12),
+        ],
+      ),
+    );
     return GlassScaffold(
       appBar: appBar,
       body: SafeArea(
         top: false,
-        child: Builder(
-          builder: (context) {
-            final Widget header = Padding(
-              padding: EdgeInsets.fromLTRB(20, safeArea.top + appBar.preferredSize.height + 20, 20, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  GlassContainer(
-                    shape: const LiquidRoundedRectangle(borderRadius: 14),
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        CupertinoListTile(
-                          padding: EdgeInsets.zero,
-                          leadingSize: 44,
-                          leadingToTitle: 8,
-                          leading: Center(child: FileIcon.build(iconKind, colors, size: 42)),
-                          title: Builder(
-                            builder: (context) => DefaultTextStyle(
-                              style: DefaultTextStyle.of(context).style,
-                              child: Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Semantics(
-                          label: '下载进度 $progressPercent',
-                          child: GlassProgressIndicator.linear(
-                            color: completed ? colors.success : themeColor,
-                            backgroundColor: colors.mutedSurface,
-                            minWidth: 0,
-                            value: progress.isFinite ? progress.clamp(0.0, 1.0) : 0,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        TaskStatusRow(
-                          status: status,
-                          size: completed
-                              ? FormatUtil.size(totalSize)
-                              : '${FormatUtil.size(totalDone)} / ${FormatUtil.size(totalSize)}',
-                          downloadRate: status == TaskStatus.downloading ? downloadRate : null,
-                          percent: progressPercent,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (status != TaskStatus.deleting) ...[
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (firstVideo != null)
-                          _control(
-                            CupertinoIcons.video_camera,
-                            '播放',
-                            _busy ? null : () => unawaited(_playFile(firstVideo)),
-                          ),
-                        if (task.key != null &&
-                            task.key?.keyType != kKeyTypeLocal &&
-                            (status == TaskStatus.downloading || paused))
-                          _control(
-                            paused ? CupertinoIcons.play : CupertinoIcons.pause,
-                            paused ? '继续' : '暂停',
-                            _busy ? null : _toggleDownload,
-                          ),
-                        _control(CupertinoIcons.trash, '删除', _busy ? null : _deleteTask, destructive: true),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  GlassTabBar.inline(
-                    barHeight: 40,
-                    barBorderRadius: 8,
-                    indicatorBorderRadius: 6,
-                    labelFontSize: 16,
-                    tabs: const [
-                      GlassTab(label: '详情'),
-                      GlassTab(label: '文件'),
-                    ],
-                    selectedIndex: _selectedTab,
-                    onTabSelected: _selectTab,
-                  ),
-                  const SizedBox(height: 12),
-                ],
-              ),
-            );
-            if (_selectedTab == 1) {
-              return Column(
+        child: _showFiles
+            ? Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   header,
                   Expanded(child: _fileContent(status)),
                 ],
-              );
-            }
-            return CustomScrollView(
-              slivers: [
-                SliverToBoxAdapter(child: header),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                  sliver: SliverList.list(
-                    children: [
-                      _row(context, '名称', name, copyable: true),
-                      _row(context, '保存路径', path, copyable: true),
-                      if (magnetLink.startsWith('magnet:')) _row(context, '链接', magnetLink, copyable: true),
-                      _row(context, '任务大小', FormatUtil.size(totalSize)),
-                      if (!completed) _row(context, '已下载', FormatUtil.size(totalDone)),
-                      _row(context, downloading ? '下载速度' : '最大下载速度', FormatUtil.speed(downloadRate)),
-                      if (isBt) _row(context, downloading ? '上传速度' : '最大上传速度', FormatUtil.speed(uploadRate)),
-                      if (downloading)
-                        _row(
-                          context,
-                          '剩余时间',
-                          totalSize < 0 || totalDone < 0
-                              ? '--'
-                              : FormatUtil.eta(remainingBytes: totalSize - totalDone, bytesPerSec: downloadRate),
-                        ),
-                      if (completed && completedAtMs > 0)
-                        _row(
-                          context,
-                          '完成时间',
-                          DateTime.fromMillisecondsSinceEpoch(completedAtMs).toString().split('.').first,
-                        ),
-                      _row(context, '任务状态', status.description),
-                      const SizedBox(height: 12),
-                      GlassContainer(
-                        shape: const LiquidRoundedRectangle(borderRadius: 14),
-                        padding: const EdgeInsets.all(14),
-                        child: DownloadSpeedChart(
-                          samples: detail?.downloadRateHistory ?? const [],
-                          uploadSamples: isBt ? detail?.uploadRateHistory ?? const [] : const [],
-                          completed: completed,
-                          color: CupertinoColors.systemBlue.resolveFrom(context),
-                          uploadColor: CupertinoColors.systemGreen.resolveFrom(context),
-                        ),
-                      ),
-                      if (showParts) ...[const SizedBox(height: 12), HttpPartsCard(parts: detail.httpParts)],
-                      const SizedBox(height: 8),
-                    ],
+              )
+            : CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(child: header),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                    sliver: SliverList.list(
+                      children: [
+                        ListenableBuilder(listenable: task, builder: (context, _) => _properties(context)),
+                        const SizedBox(height: 12),
+                        _liveCard(_speedChart),
+                        if (task.key?.keyType == kKeyTypeHttp)
+                          ListenableBuilder(
+                            listenable: task,
+                            builder: (_, _) {
+                              final parts = _detail?.httpParts;
+                              if (parts == null || parts.length < 2) return const SizedBox.shrink();
+                              return Padding(
+                                padding: const EdgeInsets.only(top: 12),
+                                child: HttpPartsCard(parts: parts),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            );
-          },
-        ),
+                ],
+              ),
       ),
+    );
+  }
+
+  Widget _desktopInspector(TaskStatus status) {
+    return DesktopTaskInspector(
+      task: widget.task,
+      readDetail: () => _detail,
+      status: status,
+      fileCount: _files.length,
+      files: _showFiles ? _fileContent(status) : null,
+      tab: _selectedTab,
+      onTab: _selectTab,
+      onCopy: () => _copyValue(_detail?.savePath ?? widget.task.savePath),
+      onClose: widget.onCollapse!,
+    );
+  }
+
+  // 玻璃外框保持不变，任务回调只更新卡片内容。
+  Widget _liveCard(WidgetBuilder content, {double padding = 14}) => GlassContainer(
+    shape: const LiquidRoundedRectangle(borderRadius: 14),
+    padding: EdgeInsets.all(padding),
+    child: RepaintBoundary(
+      child: ListenableBuilder(listenable: widget.task, builder: (context, _) => content(context)),
+    ),
+  );
+
+  Widget _summary(BuildContext context) {
+    final colors = AppColors(context);
+    final task = widget.task;
+    final detail = _detail;
+    final status = _currentStatus(task);
+    final completed = status == TaskStatus.completed;
+    final name = detail?.name ?? task.name;
+    final isDirectory = detail?.isDirectory ?? task.isDirectory;
+    final iconKind = isDirectory ? 'folder' : FileIcon.kindForExtension(detail?.extension ?? task.extension);
+    final totalSize = detail?.totalSize ?? task.totalSize;
+    final totalDone = detail?.totalDone ?? task.totalDone;
+    final downloadRate = detail?.downloadRate ?? task.downloadRate;
+    final progress = completed ? 1.0 : FormatUtil.taskFraction(detail?.progress ?? task.progress);
+    final progressPercent = progress == null ? FormatUtil.unknownText : FormatUtil.taskProgress(progress);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CupertinoListTile(
+          padding: EdgeInsets.zero,
+          leadingSize: 44,
+          leadingToTitle: 8,
+          leading: Center(child: FileIcon.build(iconKind, colors, size: 42)),
+          title: Builder(
+            builder: (context) => DefaultTextStyle(
+              style: DefaultTextStyle.of(context).style,
+              child: Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Semantics(
+          label: '下载进度 $progressPercent',
+          excludeSemantics: true,
+          child: CupertinoLinearActivityIndicator(
+            height: 4,
+            progress: progress ?? 0,
+            color: completed ? colors.success : colors.action,
+          ),
+        ),
+        const SizedBox(height: 8),
+        TaskStatusRow(
+          status: status,
+          size: completed
+              ? FormatUtil.size(totalSize)
+              : '${FormatUtil.size(totalDone)} / ${FormatUtil.size(totalSize)}',
+          downloadRate: status == TaskStatus.downloading ? downloadRate : null,
+          percent: progressPercent,
+        ),
+      ],
+    );
+  }
+
+  Widget _speedChart(BuildContext context) {
+    final isBt = widget.task.key?.keyType == kKeyTypeBt;
+    return DownloadSpeedChart(
+      samples: _detail?.downloadRateHistory ?? const [],
+      uploadSamples: isBt ? _detail?.uploadRateHistory ?? const [] : const [],
+      completed: _currentStatus(widget.task) == TaskStatus.completed,
+      color: CupertinoColors.systemBlue.resolveFrom(context),
+      uploadColor: CupertinoColors.systemGreen.resolveFrom(context),
+    );
+  }
+
+  Widget _properties(BuildContext context) {
+    final task = widget.task;
+    final detail = _detail;
+    final status = _currentStatus(task);
+    final name = detail?.name ?? task.name;
+    final magnetLink = detail?.magnetLink ?? '';
+    final path = detail?.savePath ?? task.savePath;
+    final totalSize = detail?.totalSize ?? task.totalSize;
+    final totalDone = detail?.totalDone ?? task.totalDone;
+    final completed = status == TaskStatus.completed;
+    final isBt = task.key?.keyType == kKeyTypeBt;
+    final downloading = status == TaskStatus.downloading;
+    final int downloadRate = downloading
+        ? (detail?.downloadRate ?? task.downloadRate)
+        : (detail?.maxDownloadRate ?? -1);
+    final int uploadRate = downloading ? (detail?.uploadRate ?? task.uploadRate) : (detail?.maxUploadRate ?? -1);
+    final int completedAtMs = detail?.completedAtMs ?? 0;
+    return Column(
+      children: [
+        _row(context, '名称', name, copyable: true),
+        _row(context, '保存路径', path, copyable: true),
+        if (magnetLink.startsWith('magnet:')) _row(context, '链接', magnetLink, copyable: true),
+        _row(context, '任务大小', FormatUtil.size(totalSize)),
+        if (!completed) _row(context, '已下载', FormatUtil.size(totalDone)),
+        _row(context, downloading ? '下载速度' : '最大下载速度', FormatUtil.speed(downloadRate)),
+        if (isBt) _row(context, downloading ? '上传速度' : '最大上传速度', FormatUtil.speed(uploadRate)),
+        if (downloading)
+          _row(
+            context,
+            '剩余时间',
+            totalSize < 0 || totalDone < 0
+                ? '--'
+                : FormatUtil.eta(remainingBytes: totalSize - totalDone, bytesPerSec: downloadRate),
+          ),
+        if (completed && completedAtMs > 0)
+          _row(context, '完成时间', DateTime.fromMillisecondsSinceEpoch(completedAtMs).toString().split('.').first),
+        _row(context, '任务状态', status.description),
+      ],
     );
   }
 }

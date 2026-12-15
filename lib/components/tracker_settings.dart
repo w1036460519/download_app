@@ -6,9 +6,10 @@ import '../utils/app_colors.dart';
 import 'multiline_input.dart';
 
 class TrackerSettings extends StatefulWidget {
-  const TrackerSettings({super.key, required this.engine});
+  const TrackerSettings({super.key, required this.engine, this.mobile = false});
 
   final EngineConfig engine;
+  final bool mobile;
 
   @override
   State<TrackerSettings> createState() => _TrackerSettingsState();
@@ -51,11 +52,15 @@ class _TrackerSettingsState extends State<TrackerSettings> {
       }
       trackers.add(value);
     }
-    setState(() {
-      _trackers = trackers.toList();
-      _invalid = invalid;
-      _error = null;
-    });
+    // 地址本身总要保存，只有提示、数量或保存按钮状态改变时才更新界面。
+    final changed = _trackers.length != trackers.length || _invalid != invalid || _error != null;
+    _trackers = trackers.toList();
+    if (changed) {
+      setState(() {
+        _invalid = invalid;
+        _error = null;
+      });
+    }
   }
 
   Future<void> _save() async {
@@ -106,12 +111,13 @@ class _TrackerSettingsState extends State<TrackerSettings> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: EdgeInsets.all(widget.mobile ? 16 : 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Expanded(
                     child: MultilineInput(
+                      glass: widget.mobile,
                       controller: _controller,
                       placeholder: '每行输入一个 Tracker 地址，支持 UDP、HTTP 和 HTTPS',
                       onChanged: _parse,

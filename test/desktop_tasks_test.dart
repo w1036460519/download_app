@@ -1,0 +1,340 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:download_app/pages/home_page.dart';
+import 'package:download_app/pages/desktop/delete_tasks_dialog.dart';
+import 'package:flutter/services.dart';
+import 'package:download_app/download_task.dart';
+import 'package:download_app/settings_manager.dart';
+import 'package:download_app/task_manager.dart';
+import 'package:download_app/task_status.dart';
+import 'package:download_app/utils/app_colors.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryMouseButton;
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show AdaptiveGlass, GlassContextMenuAction, GlassMenuItem, GlassPopover, GlassProgressIndicator, GlassTextField;
+
+void main() {
+  testWidgets('桌面搜索清空后恢复任务，排序弹窗可切换字段、反向和点外部关闭', (tester) async {
+    const key = TaskKey(clientId: 'test', keyType: kKeyTypeLocal, naturalKey: 'example');
+    TaskManager.instance.addTask(DownloadTask(key: key, savePath: '/Downloads', rootName: 'example.zip'));
+    final settings = SettingsManager.instance;
+    final previous = (settings.sortMode, settings.sortAscending);
+    addTearDown(() {
+      TaskManager.instance.removeTask(key);
+      settings.sortMode = previous.$1;
+      settings.sortAscending = previous.$2;
+    });
+    await tester.pumpWidget(const CupertinoApp(home: HomePage()));
+    await tester.enterText(find.byType(GlassTextField), 'missing');
+    await tester.pumpAndSettle();
+    expect(find.text('没有匹配的任务'), findsOneWidget);
+    await tester.tap(find.byIcon(CupertinoIcons.clear_circled_solid));
+    await tester.pumpAndSettle();
+    expect(find.text('example.zip'), findsOneWidget);
+    for (final ascending in [false, true]) {
+      await tester.tap(find.text(ascending ? '按名称排序' : '按时间排序'));
+      await tester.pumpAndSettle();
+      final option = find.widgetWithText(GlassMenuItem, '名称');
+      expect(option, findsOneWidget);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+      expect(settings.sortMode, TaskSortMode.name);
+      expect(settings.sortAscending, ascending);
+      expect(option, findsNothing);
+    }
+    await tester.tap(find.text('添加任务'));
+    await tester.pumpAndSettle();
+    expect(tester.widgetList<GlassPopover>(find.byType(GlassPopover)).every((menu) => menu.showArrow), isTrue);
+    await tester.tapAt(const Offset(20, 380));
+    await tester.pumpAndSettle();
+    expect(find.text('添加链接'), findsNothing);
+  });
+
+  testWidgets('右键菜单仅展示适用操作，删除仍需确认', (tester) async {
+    const key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: 'https://example.com/item.zip');
+    final task = DownloadTask(key: key, savePath: '/Downloads', rootName: 'item.zip');
+    TaskManager.instance.addTask(task);
+    addTearDown(() => TaskManager.instance.removeTask(key));
+    await tester.pumpWidget(const CupertinoApp(home: HomePage()));
+    final row = find.text('item.zip');
+    for (final status in [TaskStatus.paused, TaskStatus.downloading, TaskStatus.completed]) {
+      task.taskStatus = status;
+      await tester.pumpAndSettle();
+      await tester.tap(row, buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(find.text('暂停下载'), status == TaskStatus.downloading ? findsOneWidget : findsNothing);
+      expect(find.text('继续下载'), status == TaskStatus.paused ? findsOneWidget : findsNothing);
+      expect(find.text('复制下载链接'), findsOneWidget);
+      expect(find.text('查看任务文件'), findsOneWidget);
+      expect(find.text('实时速度'), findsNothing);
+      if (status == TaskStatus.completed) {
+        await tester.tap(find.text('删除任务'));
+        await tester.pumpAndSettle();
+        expect(find.text('同时删除文件'), findsOneWidget);
+        await tester.tap(find.text('取消'));
+      } else {
+        await tester.tapAt(const Offset(20, 380));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(GlassContextMenuAction), findsNothing);
+      expect(TaskManager.instance[key], same(task));
+    }
+  });
+
+  testWidgets('桌面删除框每次默认保留文件，支持勾选和 Esc 取消', (tester) async {
+    await tester.pumpWidget(const CupertinoApp(home: Text('demo')));
+    final context = tester.element(find.text('demo'));
+    for (final choice in <bool?>[true, false, null]) {
+      final response = confirmDesktopTaskDeletion(context, 2, 'demo.zip');
+      await tester.pumpAndSettle();
+      expect(find.text('删除 2 项任务'), findsOneWidget);
+      expect(tester.widget<CupertinoCheckbox>(find.byType(CupertinoCheckbox)).value, isFalse);
+      if (choice == true) {
+        await tester.tap(find.text('同时删除文件'));
+        await tester.pump();
+        expect(tester.widget<CupertinoCheckbox>(find.byType(CupertinoCheckbox)).value, isTrue);
+      }
+      if (choice == null) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      } else {
+        await tester.tap(find.text('删除'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('删除 2 项任务'), findsNothing);
+      expect(await response, choice);
+    }
+  });
+
+  testWidgets('底栏传输数包含解析中和下载中，只有解析中时仍显示绿色圆点', (tester) async {
+    for (final status in [TaskStatus.resolving, TaskStatus.paused, TaskStatus.downloading]) {
+      final key = TaskKey(clientId: 'test', keyType: kKeyTypeLocal, naturalKey: status.name);
+      TaskManager.instance.addTask(
+        DownloadTask(key: key, savePath: '/Downloads', rootName: status.name, totalSize: 100)..taskStatus = status,
+      );
+      addTearDown(() => TaskManager.instance.removeTask(key));
+    }
+    await tester.pumpWidget(const CupertinoApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    expect(find.text('2 个任务正在传输'), findsOneWidget);
+    TaskManager.instance.removeTask(const TaskKey(clientId: 'test', keyType: kKeyTypeLocal, naturalKey: 'downloading'));
+    await tester.pumpAndSettle();
+    final label = find.text('1 个任务正在传输');
+    final row = find.ancestor(of: label, matching: find.byType(Row)).first;
+    final dot = find.descendant(of: row, matching: find.byIcon(CupertinoIcons.circle_fill));
+    expect(tester.widget<Icon>(dot).color, AppColors(tester.element(label)).uploadData);
+  });
+
+  testWidgets('任务进度变化时，不重建桌面操作按钮和底部玻璃', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 850));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    void insertTask(int i) {
+      final key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: 'https://example.com/$i.zip');
+      TaskManager.instance.addTask(
+        DownloadTask(key: key, savePath: '/Downloads', rootName: 'file$i.zip')..taskStatus = TaskStatus.paused,
+      );
+      addTearDown(() => TaskManager.instance.removeTask(key));
+    }
+
+    insertTask(0);
+    await tester.pumpWidget(const CupertinoApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    for (var i = 1; i < 10; i++) {
+      insertTask(i);
+    }
+    await tester.pumpAndSettle();
+    expect(find.byIcon(CupertinoIcons.cloud_download), findsNWidgets(10));
+    expect(find.byIcon(CupertinoIcons.trash), findsNWidgets(10));
+    final footer = find.ancestor(of: find.text('暂无传输任务'), matching: find.byType(AdaptiveGlass)).first;
+    final glass = tester.widget<AdaptiveGlass>(footer);
+    final action = tester.widget<Icon>(find.byIcon(CupertinoIcons.cloud_download).first);
+    TaskManager.instance.tasks.first.progress = .42;
+    await tester.pump();
+    expect(find.text('42.0%'), findsOneWidget);
+    expect(tester.widget<Icon>(find.byIcon(CupertinoIcons.cloud_download).first), same(action));
+    expect(tester.widget<AdaptiveGlass>(footer), same(glass));
+  });
+
+  testWidgets('暂停任务显示云下载，悬停操作按钮高亮并提示', (tester) async {
+    const key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: 'https://example.com/paused.zip');
+    TaskManager.instance.addTask(
+      DownloadTask(key: key, savePath: '/Downloads', rootName: 'paused.zip', totalSize: 100)
+        ..taskStatus = TaskStatus.paused,
+    );
+    addTearDown(() => TaskManager.instance.removeTask(key));
+    await tester.pumpWidget(const CupertinoApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    for (final (icon, label) in [(CupertinoIcons.cloud_download, '继续下载'), (CupertinoIcons.trash, '删除任务')]) {
+      final target = find.byIcon(icon);
+      final normal = tester.widget<Icon>(target).color;
+      await mouse.moveTo(tester.getCenter(target));
+      await tester.pump(const Duration(milliseconds: 999));
+      expect(tester.widget<Icon>(target).color, isNot(normal));
+      expect(find.text(label), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
+      final tip = tester.getRect(find.text(label));
+      expect(tip.bottom, lessThan(tester.getTopLeft(target).dy));
+      if (icon == CupertinoIcons.cloud_download) {
+        expect(tip.center.dx, closeTo(tester.getCenter(target).dx, .5));
+      }
+      expect(tip.right, lessThanOrEqualTo(tester.getSize(find.byType(HomePage)).width - 20));
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Icon>(target).color, normal);
+    }
+    await mouse.removePointer();
+  });
+
+  testWidgets('桌面操作列直接打开删除确认，取消保留任务', (tester) async {
+    const key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: 'https://example.com/demo.zip');
+    TaskManager.instance.addTask(DownloadTask(key: key, savePath: '/Downloads', rootName: 'demo.zip', totalSize: 100));
+    addTearDown(() => TaskManager.instance.removeTask(key));
+    await tester.pumpWidget(const CupertinoApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(CupertinoIcons.pause), findsOneWidget);
+    await tester.tap(find.byIcon(CupertinoIcons.trash));
+    await tester.pumpAndSettle();
+    expect(find.text('删除任务'), findsOneWidget);
+    expect(find.text('demo.zip'), findsNWidgets(2));
+    expect(tester.widget<CupertinoCheckbox>(find.byType(CupertinoCheckbox)).value, isFalse);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('demo.zip'), findsOneWidget);
+  });
+
+  testWidgets('已完成任务只显示总大小和完成百分比', (tester) async {
+    const key = TaskKey(clientId: 'test', keyType: kKeyTypeLocal, naturalKey: 'completed');
+    TaskManager.instance.addTask(
+      DownloadTask(key: key, savePath: '/Downloads', rootName: 'done.zip', totalSize: 100, totalDone: 100, progress: 1)
+        ..taskStatus = TaskStatus.completed,
+    );
+    addTearDown(() => TaskManager.instance.removeTask(key));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    await tester.pumpWidget(const CupertinoApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    expect(find.text('100 B'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('桌面任务页 $brightness 支持详情展开与窗口缩放', (tester) async {
+      const key = TaskKey(clientId: 'test', keyType: kKeyTypeLocal, naturalKey: 'demo');
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      await tester.pumpWidget(
+        CupertinoApp(
+          theme: CupertinoThemeData(brightness: brightness),
+          home: const HomePage(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('暂无传输任务'), findsOneWidget);
+      final statusLeft = tester.getTopLeft(find.text('暂无传输任务')).dx;
+      expect(find.text('—'), findsNWidgets(3));
+      expect(find.text('可用 —'), findsOneWidget);
+      expect(
+        tester.getCenter(find.text('暂无传输任务')).dx,
+        lessThan(tester.getCenter(find.byIcon(CupertinoIcons.clock)).dx),
+      );
+      TaskManager.instance.addTask(
+        DownloadTask(
+          key: key,
+          savePath: '/Downloads',
+          rootName: 'demo.zip',
+          totalSize: 100,
+          totalDone: 64,
+          downloadRate: 1024,
+          progress: .64,
+        ),
+      );
+      addTearDown(() => TaskManager.instance.removeTask(key));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('1 个任务正在传输')).dx, statusLeft);
+      for (final label in ['全部 1', '下载中 1']) {
+        final text = find.text(label);
+        expect(text, findsOneWidget);
+        final paragraph = find.descendant(of: text, matching: find.byType(RichText));
+        expect(tester.renderObject<RenderParagraph>(paragraph).didExceedMaxLines, isFalse, reason: label);
+      }
+      for (final label in ['全部暂停', '全部开始', '添加任务']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      await tester.tap(find.text('添加任务'));
+      await tester.pumpAndSettle();
+      expect(find.text('添加链接'), findsOneWidget);
+      expect(find.text('添加文件'), findsOneWidget);
+      await tester.tap(find.text('添加链接'));
+      await tester.pumpAndSettle();
+      expect(find.text('0 / 50'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      for (final label in ['任务名称', '状态', '大小', '进度', '剩余时间', '操作']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(find.text('下载速度'), findsNothing);
+      expect(tester.getCenter(find.text('大小')).dx, tester.getCenter(find.text('64 B / 100 B')).dx);
+      expect(find.text('1.0 KB/s · 64.0%'), findsOneWidget);
+      expect(tester.getCenter(find.text('下载中')).dy, tester.getCenter(find.text('demo.zip')).dy);
+      expect(tester.widget<Text>(find.text('demo.zip')).style?.fontSize, 14);
+      final title = tester.widget<Text>(find.text('demo.zip'));
+      TaskManager.instance.tasks.single.downloadRate = 0;
+      await tester.pump();
+      expect(tester.widget<Text>(find.text('demo.zip')), same(title));
+      final track = find.byType(CupertinoLinearActivityIndicator);
+      expect(find.byType(GlassProgressIndicator), findsNothing);
+      expect(tester.widget<CupertinoLinearActivityIndicator>(track).progress, .64);
+      final percent = find.text('64.0%');
+      final center = tester.getCenter(find.text('进度')).dx;
+      expect(tester.getCenter(track).dx, closeTo(center, .5));
+      expect(tester.getTopLeft(percent).dx, closeTo(tester.getTopLeft(track).dx, .5));
+      final groupCenter = (tester.getTopLeft(track).dy + tester.getBottomLeft(percent).dy) / 2;
+      expect(groupCenter, closeTo(tester.getCenter(find.text('demo.zip')).dy, .5));
+      expect(find.textContaining('0 B/s ·'), findsNothing);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      await mouse.moveTo(tester.getCenter(find.text('demo.zip')));
+      await tester.pump(const Duration(milliseconds: 999));
+      expect(find.text('demo.zip'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('demo.zip'), findsNWidgets(2));
+      final name = tester.getRect(find.text('demo.zip').first);
+      final tooltip = tester.getRect(
+        find.ancestor(of: find.text('demo.zip').last, matching: find.byType(Container)).first,
+      );
+      expect(tooltip.left, closeTo(name.left, .5));
+      expect(tooltip.top, greaterThan(name.bottom));
+      await mouse.removePointer();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('demo.zip'));
+      await tester.pumpAndSettle();
+      expect(find.text('实时速度'), findsOneWidget);
+      for (final size in [const Size(800, 600), const Size(540, 500), const Size(600, 500), const Size(660, 400)]) {
+        await tester.binding.setSurfaceSize(size);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.text('大小'), findsWidgets);
+        expect(find.text('64 B /\n100 B'), findsOneWidget);
+      }
+      await tester.tap(find.byIcon(CupertinoIcons.xmark).last);
+      await tester.pumpAndSettle();
+      expect(find.text('实时速度'), findsNothing);
+      expect(find.text('已暂停'), findsOneWidget);
+      expect(find.text('已暂停 0'), findsNothing);
+      await tester.tap(find.text('下载中 1'));
+      await tester.pumpAndSettle();
+      TaskManager.instance.removeTask(key);
+      await tester.pump();
+      for (final label in ['全部', '下载中', '已暂停', '已完成']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(find.text('暂无任务'), findsOneWidget);
+    });
+  }
+}

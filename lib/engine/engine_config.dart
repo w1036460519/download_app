@@ -234,8 +234,8 @@ class EngineConfig extends ChangeNotifier {
   /// 防抖调度：取消前一次待执行的 apply，400ms 后统一批量下发
   void _scheduleApply() {
     _pending?.cancel();
-    _pending = Timer(_debounce, () {
-      final int result = apply();
+    _pending = Timer(_debounce, () async {
+      final int result = await apply();
       if (result != 0) {
         LogManager.instance.e('引擎配置热更新失败: code=$result');
       } else {
@@ -248,16 +248,17 @@ class EngineConfig extends ChangeNotifier {
   /// 组装当前设置并下发到引擎
   ///
   /// @return 0=成功，非 0=库内返回的错误码。
-  int apply() {
+  Future<int> apply() async {
     final settings = SettingsManager.instance;
     final documents = _documentsDir;
     if (documents == null) return -1;
 
-    final int result = DownloadWrapperBinding.setConfig(
+    final int result = await DownloadWrapperBinding.setConfig(
       clientId: settings.clientId,
       maxRetries: _maxRetries,
       maxConcurrentDownloads: _maxConcurrentDownloads,
       downloadRateLimit: _downloadRateLimit,
+      seedRatioLimit: _seedingEnabled ? _seedRatioLimit : 0,
       documentPath: documents,
     );
     if (result != 0) {

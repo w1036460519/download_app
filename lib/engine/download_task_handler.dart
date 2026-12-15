@@ -174,9 +174,27 @@ class DownloadTaskHandler {
 
   /// 先注册当前 isolate 的回调，避免读取快照后漏掉任务变化。
   Future<void> loadTasks() async {
-    DownloadWrapperBinding.setProgressCallback(_onProgressUpdate);
+    // 查询异步执行时，先缓存到达的变更，快照落地后按顺序补上，避免覆盖进度或恢复已删除的任务。
+    List<TaskSnapshot>? pending = [];
+    DownloadWrapperBinding.setProgressCallback((task) {
+      final queue = pending;
+      if (queue != null) {
+        queue.add(task);
+      } else {
+        _onProgressUpdate(task);
+      }
+    });
     try {
-      await _loadTasksFromSnapshot();
+      final prepared = _prepareTasks(await DownloadWrapperBinding.loadInitialTasks());
+      TaskManager.instance.install(
+        prepared,
+        replay: () {
+          for (final task in pending!) {
+            _onProgressUpdate(task);
+          }
+          pending = null;
+        },
+      );
     } catch (_) {
       DownloadWrapperBinding.setProgressCallback(null);
       rethrow;
@@ -188,21 +206,17 @@ class DownloadTaskHandler {
     final catalogPath = SettingsManager.instance.effectiveDownloadPath;
     if (catalogPath.isEmpty) return;
     try {
-      await _loadTasksFromSnapshot();
+      TaskManager.instance.install(_prepareTasks(DownloadWrapperBinding.listTasks()));
     } catch (e) {
       LogManager.instance.e('本地文件扫描失败: $e');
     }
   }
 
-  /// 从库内一次性拉取任务快照填充 TaskManager
-  Future<void> _loadTasksFromSnapshot() async {
-    final snapshots = DownloadWrapperBinding.listTasks();
-    final taskList = snapshots.map(_buildTaskFromSnapshot).whereType<DownloadTask>().toList();
-    TaskManager.instance.loadAll(taskList);
-  }
+  static PreparedTasks _prepareTasks(List<TaskSnapshot> snapshots) =>
+      TaskManager.prepare(snapshots.map(_buildTaskFromSnapshot).whereType<DownloadTask>());
 
   /// 根据 wrapper 记录构造任务实例
-  DownloadTask? _buildTaskFromSnapshot(TaskSnapshot s) {
+  static DownloadTask? _buildTaskFromSnapshot(TaskSnapshot s) {
     if (s.key.naturalKey.isEmpty) return null;
 
     final createTime = DateTime.fromMillisecondsSinceEpoch(

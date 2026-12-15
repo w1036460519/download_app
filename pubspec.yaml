@@ -19,7 +19,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.14.0
+  sdk: ^3.14.3
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -49,7 +49,7 @@ dependencies:
   cupertino_icons: ^2.0.0
   font_awesome_flutter: ^11.0.0
   flutter_svg: ^2.5.1
-  liquid_glass_widgets: ^1.28.0
+  liquid_glass_widgets: ^1.29.0
   fl_chart: ^1.3.2
 
 dev_dependencies:
@@ -70,8 +70,8 @@ icons_launcher:
   platforms:
     android:
       enable: true
-      adaptive_background_color: "#070E51"
-      adaptive_foreground_image: "assets/qingqu_app_icon.png"
+      adaptive_background_color: "#FFEFB9"
+      adaptive_foreground_image: "assets/qingqu_adaptive.png"
     ios:
       enable: true
     web:
@@ -88,6 +88,9 @@ icons_launcher:
 
 # The following section is specific to Flutter packages.
 flutter:
+  # Let Xcode manage iOS device debugging to avoid intermittent LLDB attach stalls.
+  config:
+    enable-lldb-debugging: false
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
@@ -97,6 +100,7 @@ flutter:
   assets:
     - assets/icons/file-multiselect.svg
     - assets/icons/file_types/
+    - assets/icons/player/
 
 
   # An image asset can refer to one or more resolution-specific "variants", see

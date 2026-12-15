@@ -36,11 +36,18 @@ class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
   static const _totalSlots = _capacity * 2;
   late List<double> _values;
   late List<double> _uploads;
+  Widget? _chart;
 
   @override
   void initState() {
     super.initState();
     _updateWindow();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _chart = null;
   }
 
   @override
@@ -50,6 +57,11 @@ class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
         !listEquals(widget.samples, oldWidget.samples) ||
         !listEquals(widget.uploadSamples, oldWidget.uploadSamples)) {
       _updateWindow();
+      _chart = null;
+    } else if (widget.color != oldWidget.color ||
+        widget.uploadColor != oldWidget.uploadColor ||
+        widget.height != oldWidget.height) {
+      _chart = null;
     }
   }
 
@@ -69,8 +81,11 @@ class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
     _uploads = [for (var i = start; i < end; i++) rateAt(uploads, i)];
   }
 
+  // 进度通知比速率采样频繁。保留同一份曲线和提示配置，避免无变化时重复构造 FlSpot。
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _chart ??= _buildChart(context);
+
+  Widget _buildChart(BuildContext context) {
     final colors = AppColors(context);
     final values = _values;
     final uploads = _uploads;
@@ -80,7 +95,7 @@ class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
     final hasDownloads = values.any((value) => value >= 0);
     final hasUploads = uploads.any((value) => value >= 0);
     final available = hasDownloads || hasUploads;
-    final maxRate = [...values, ...uploads].fold<double>(0, math.max);
+    final maxRate = math.max(values.fold<double>(0, math.max), uploads.fold<double>(0, math.max));
 
     LineChartBarData series(List<double> rates, Color lineColor) => LineChartBarData(
       spots: [
@@ -114,31 +129,34 @@ class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
         height: widget.height,
         width: double.infinity,
         child: available
-            ? LineChart(
-                LineChartData(
-                  minX: 0,
-                  maxX: math.max(1, count - 1).toDouble(),
-                  minY: 0,
-                  maxY: maxRate == 0 ? 1 : maxRate,
-                  borderData: FlBorderData(show: false),
-                  gridData: const FlGridData(show: false),
-                  titlesData: const FlTitlesData(show: false),
-                  lineTouchData: LineTouchData(
-                    touchTooltipData: LineTouchTooltipData(
-                      getTooltipColor: (_) => colors.elevatedSurface,
-                      tooltipBorder: BorderSide(color: colors.separator, width: 0.5),
-                      fitInsideHorizontally: true,
-                      fitInsideVertically: true,
-                      getTooltipItems: (spots) => [
-                        for (final spot in spots)
-                          LineTooltipItem(
-                            '${spot.barIndex == 0 && hasDownloads ? '下载' : '上传'} ${FormatUtil.speed(spot.y.round())}',
-                            TextStyle(color: spot.bar.color, fontWeight: FontWeight.w600),
-                          ),
-                      ],
+            ? RepaintBoundary(
+                child: LineChart(
+                  LineChartData(
+                    minX: 0,
+                    maxX: math.max(1, count - 1).toDouble(),
+                    minY: 0,
+                    maxY: maxRate == 0 ? 1 : maxRate,
+                    borderData: FlBorderData(show: false),
+                    gridData: const FlGridData(show: false),
+                    titlesData: const FlTitlesData(show: false),
+                    lineTouchData: LineTouchData(
+                      touchTooltipData: LineTouchTooltipData(
+                        getTooltipColor: (_) => colors.elevatedSurface,
+                        tooltipBorder: BorderSide(color: colors.separator, width: 0.5),
+                        fitInsideHorizontally: true,
+                        fitInsideVertically: true,
+                        getTooltipItems: (spots) => [
+                          for (final spot in spots)
+                            LineTooltipItem(
+                              '${spot.barIndex == 0 && hasDownloads ? '下载' : '上传'} ${FormatUtil.speed(spot.y.round())}',
+                              TextStyle(color: spot.bar.color, fontWeight: FontWeight.w600),
+                            ),
+                        ],
+                      ),
                     ),
+                    lineBarsData: [if (hasDownloads) series(values, tint), if (hasUploads) series(uploads, green)],
                   ),
-                  lineBarsData: [if (hasDownloads) series(values, tint), if (hasUploads) series(uploads, green)],
+                  duration: Duration.zero,
                 ),
               )
             : Center(

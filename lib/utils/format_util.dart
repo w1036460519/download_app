@@ -19,6 +19,12 @@ class FormatUtil {
     return '${tenths ~/ 10}.${tenths % 10}%';
   }
 
+  /// 兼容旧任务的百分数，用同一比例绘制进度条和格式化文本。
+  static double? taskFraction(double progress) {
+    if (!progress.isFinite || progress < 0) return null;
+    return progress <= 1 ? progress : (progress / 100).clamp(0.0, 1.0);
+  }
+
   /// 将进度比例换算成百分比，舍去一位小数之后的数字。
   static String taskProgress(double progress, {String unknown = unknownText}) {
     if (!progress.isFinite || progress < 0) return unknown;
