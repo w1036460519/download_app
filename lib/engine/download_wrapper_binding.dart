@@ -29,6 +29,7 @@ typedef _EngineConfig = ({
   int maxConcurrentDownloads,
   int maxRetries,
   int downloadRateLimit,
+  int seedRatioLimit,
 });
 
 /// 通过 UTF-8 JSON 和 Rust 交换数据。
@@ -119,35 +120,43 @@ class DownloadWrapperBinding {
     }
   }
 
-  static int setConfig({
+  static Future<int> setConfig({
     required String clientId,
     required String documentPath,
     int maxRetries = 10,
     int maxConcurrentDownloads = 5,
     int downloadRateLimit = 0,
-  }) {
+    int seedRatioLimit = 0,
+  }) async {
     final config = (
       appId: clientId,
       documentPath: documentPath,
       maxConcurrentDownloads: maxConcurrentDownloads,
       maxRetries: maxRetries,
       downloadRateLimit: downloadRateLimit,
+      seedRatioLimit: seedRatioLimit,
     );
-    final code = _applyConfig(config, _config == null);
-    if (code == 0) _config = config;
-    return code;
+    // 初次启动让出事件循环，再读取最新网络策略。热更新保持原有调用顺序。
+    if (_config == null) await Future<void>.delayed(Duration.zero);
+    final code = _sendConfig(_config == null ? _init : _configure, _configRequest(config));
+    if (code != 0) return code;
+    _config = config;
+    return 0;
   }
 
-  static int _applyConfig(_EngineConfig config, bool initializing) {
-    final result = _invoke<void>(initializing ? _init : _configure, {
-      'client_id': config.appId,
-      'document_path': config.documentPath,
-      'max_concurrent_downloads': config.maxConcurrentDownloads,
-      'max_retries': config.maxRetries,
-      'dl_rate_limit': config.downloadRateLimit,
-      'network_type': _networkType,
-      'allow_mobile_data': _allowMobileData,
-    }, (_) {});
+  static _Json _configRequest(_EngineConfig config) => {
+    'client_id': config.appId,
+    'document_path': config.documentPath,
+    'max_concurrent_downloads': config.maxConcurrentDownloads,
+    'max_retries': config.maxRetries,
+    'dl_rate_limit': config.downloadRateLimit,
+    'seed_ratio_limit': config.seedRatioLimit,
+    'network_type': _networkType,
+    'allow_mobile_data': _allowMobileData,
+  };
+
+  static int _sendConfig(_TaskCall call, _Json request) {
+    final result = _invoke<void>(call, request, (_) {});
     if (!result.isSuccess) debugPrint('[DownloadWrapper] ${result.message}');
     return result.code;
   }
@@ -162,7 +171,7 @@ class DownloadWrapperBinding {
     final current = _config;
     if (current == null) return 0;
 
-    final code = _applyConfig(current, false);
+    final code = _sendConfig(_configure, _configRequest(current));
     if (code != 0) {
       _networkType = previousType;
       _allowMobileData = previousPermission;
@@ -239,6 +248,16 @@ class DownloadWrapperBinding {
     final appId = _config?.appId;
     if (appId == null) return const [];
     return _invoke(_listTasks, {'app_id': appId}, _tasks).data ?? const [];
+  }
+
+  /// 下一轮事件循环读取启动快照，保留原生错误供启动页重试。
+  static Future<List<TaskSnapshot>> loadInitialTasks() async {
+    await Future<void>.delayed(Duration.zero);
+    final appId = _config?.appId;
+    if (appId == null) throw StateError('下载引擎尚未初始化');
+    final result = _invoke(_listTasks, {'app_id': appId}, _tasks);
+    if (!result.isSuccess) throw StateError('读取任务失败：${result.message}');
+    return result.data!;
   }
 
   static DwResult<TaskDetails> getTask(TaskKey key) => _task(

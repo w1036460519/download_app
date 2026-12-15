@@ -159,7 +159,7 @@ class DownloadTask extends ChangeNotifier {
   String get taskId => key?.naturalKey ?? '';
 
   /// 是否已完成
-  bool get isCompleted => progress >= 0.0 && progress >= 1.0;
+  bool get isCompleted => FormatUtil.taskFraction(progress) == 1;
 
   /// 是否正在下载
   bool get isDownloading => taskStatus == TaskStatus.downloading;
@@ -174,7 +174,7 @@ class DownloadTask extends ChangeNotifier {
 
   /// 获取进度百分比字符串；未知时返回空字符串
   String get progressPercent {
-    final rawProgress = progress > 1.0 ? progress / 100.0 : progress;
-    return FormatUtil.taskProgress(rawProgress, unknown: '');
+    final fraction = FormatUtil.taskFraction(progress);
+    return fraction == null ? '' : FormatUtil.taskProgress(fraction);
   }
 }

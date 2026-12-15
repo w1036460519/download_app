@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show kDebugMode, kProfileMode;
 // ignore: deprecated_member_use
 import 'package:flutter_localizations/flutter_localizations.dart' show GlobalMaterialLocalizations;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import 'components/app_splash.dart';
 import 'engine/download_task_handler.dart';
 import 'engine/engine_config.dart';
 import 'log_manager.dart';
@@ -15,22 +18,17 @@ import 'utils/app_colors.dart';
 import 'utils/responsive_layout.dart';
 
 void main() async {
+  final startupClock = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
   await LiquidGlassWidgets.initialize();
-  runApp(
-    LiquidGlassWidgets.wrap(
-      adaptiveConfig: const GlassAdaptiveScopeConfig(
-        minQuality: GlassQuality.standard,
-        maxQuality: GlassQuality.premium,
-      ),
-      adaptiveQuality: true,
-      child: const MyApp(),
-    ),
-  );
+  // 使用各组件的默认画质，不根据帧耗时动态降级。
+  runApp(LiquidGlassWidgets.wrap(child: MyApp(startupClock: startupClock)));
 }
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key});
+  const MyApp({super.key, this.startupClock});
+
+  final Stopwatch? startupClock;
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -40,6 +38,11 @@ class _MyAppState extends State<MyApp> {
   late final AppLifecycleListener _lifecycleListener;
   bool _exiting = false;
   late Future<void> _ready;
+  late Completer<void> _splashEnd;
+
+  void _releaseStartup() {
+    if (!_splashEnd.isCompleted) _splashEnd.complete();
+  }
 
   // ============================================================
   // 应用生命周期
@@ -53,43 +56,59 @@ class _MyAppState extends State<MyApp> {
       onExitRequested: () async {
         if (!_exiting) {
           _exiting = true;
-          DownloadTaskHandler.instance.destroy();
+          _releaseStartup();
+          // 等待正在执行的原生调用返回，避免销毁后又启动调度器。
+          try {
+            await _ready;
+          } catch (_) {
+            // 失败时 _bootstrap 已清理本次启动的资源。
+            return AppExitResponse.exit;
+          }
+          _shutdown();
           LogManager.instance.i('[EXIT] 应用退出，引擎已销毁');
         }
         return AppExitResponse.exit;
       },
     );
-    _ready = _bootstrap();
+    _ready = _bootstrap(startupClock: widget.startupClock);
   }
 
   @override
   void dispose() {
+    _releaseStartup();
     _lifecycleListener.dispose();
     super.dispose();
   }
 
-  Future<void> _bootstrap() async {
+  void _shutdown() {
+    NetworkManager.instance.destroy();
+    DownloadTaskHandler.instance.destroy();
+  }
+
+  Future<void> _bootstrap({Stopwatch? startupClock}) async {
+    _splashEnd = Completer<void>();
+    final clock = startupClock ?? (Stopwatch()..start());
     try {
-      await _initialize();
+      await _initialize(clock, retry: startupClock == null);
     } catch (error, stackTrace) {
+      _shutdown();
       debugPrint('下载器初始化失败：$error\n$stackTrace');
       rethrow;
+    } finally {
+      clock.stop();
     }
   }
 
-  Future<void> _initialize() async {
-    // 初始化日志管理器
+  Future<void> _initialize(Stopwatch clock, {required bool retry}) async {
+    final startMs = clock.elapsedMilliseconds;
+    // 首帧提交与业务就绪分别计时，避免将开屏最短播放时长计入初始化。
+    int? frameMs;
+    WidgetsBinding.instance.addPostFrameCallback((_) => frameMs = clock.elapsedMilliseconds);
+
     await LogManager.instance.initialize();
-
-    // 初始化设置管理器
-    await SettingsManager.instance.initialize();
-
-    // 初始化引擎配置（加载持久化设置 + 获取工作目录）
-    await EngineConfig.instance.initialize();
+    // 两组偏好共用 LocalStore，目录探测和播放记录恢复可独立执行。
+    await Future.wait([SettingsManager.instance.initialize(), EngineConfig.instance.initialize()]);
     if (!mounted || _exiting) return;
-
-    // 初始化统一任务处理器（FFI 库加载），必须在 apply 之前确保函数指针就绪
-    DownloadTaskHandler.instance.initialize();
 
     // 在启动原生调度器前取得网络策略，避免恢复任务时抢先使用蜂窝网络。
     try {
@@ -99,9 +118,30 @@ class _MyAppState extends State<MyApp> {
     }
     if (!mounted || _exiting) return;
 
-    // 首次下发配置到 wrapper
-    if (EngineConfig.instance.apply() != 0) throw StateError('下载器初始化失败');
+    // 原生 ABI 同步返回。先提交末帧，避免动态库加载、init 和 list_tasks 打断动画。
+    final waitStart = clock.elapsedMilliseconds;
+    await _splashEnd.future;
+    if (!mounted || _exiting) return;
+    final ffiStartMs = clock.elapsedMilliseconds;
+    DownloadTaskHandler.instance.initialize();
+    final ffiEndMs = clock.elapsedMilliseconds;
+
+    final rustStartMs = clock.elapsedMilliseconds;
+    if (await EngineConfig.instance.apply() != 0) throw StateError('下载器初始化失败');
+    final rustEndMs = clock.elapsedMilliseconds;
+    if (!mounted || _exiting) return;
     await DownloadTaskHandler.instance.loadTasks();
+    if (!mounted || _exiting) return;
+    final readyMs = clock.elapsedMilliseconds;
+    final mode = kDebugMode ? 'debug' : (kProfileMode ? 'profile' : 'release');
+    final summary =
+        '[STARTUP] mode=$mode retry=$retry readyMs=$readyMs '
+        'firstFrameMs=${frameMs ?? "pending"} splashWaitMs=${readyMs - (frameMs ?? readyMs)} '
+        'bootstrapMs=${readyMs - startMs - (ffiStartMs - waitStart)} animationWaitMs=${ffiStartMs - waitStart} '
+        'ffiMs=${ffiEndMs - ffiStartMs} '
+        'rustInitMs=${rustEndMs - rustStartMs} loadTasksMs=${readyMs - rustEndMs}';
+    LogManager.instance.i(summary);
+    if (kProfileMode) debugPrint(summary);
   }
 
   @override
@@ -109,6 +149,7 @@ class _MyAppState extends State<MyApp> {
     return ListenableBuilder(
       listenable: SettingsManager.instance,
       builder: (context, child) {
+        final isDesktop = SettingsManager.instance.isDesktop;
         final brightness = switch (SettingsManager.instance.themeMode) {
           AppThemeMode.light => Brightness.light,
           AppThemeMode.dark => Brightness.dark,
@@ -120,39 +161,47 @@ class _MyAppState extends State<MyApp> {
             debugShowCheckedModeBanner: false,
             localizationsDelegates: const [
               GlobalCupertinoLocalizations.delegate,
-              // Chewie 的 Material 菜单通过 Navigator 打开独立路由。
+              // 视频进度条仍使用支持缓存区间的 Material Slider。
               // ignore: deprecated_member_use
               GlobalMaterialLocalizations.delegate,
             ],
             supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
             theme: CupertinoThemeData(brightness: brightness, primaryColor: AppColors.primary),
-            // liquid_glass_widgets 仍从 Flutter SDK 读取 Cupertino 主题和本地化。
+            // 只有移动端导航栏需要跨路由固定和空间不足时的操作折叠。
             // ignore: deprecated_member_use
-            builder: (context, child) => CupertinoUiCompatibilityBridge(child: child!),
-            home: FutureBuilder<void>(
-              future: _ready,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return CupertinoPageScaffold(
-                    child: Center(
-                      child: CupertinoButton(
-                        onPressed: () {
-                          final ready = _bootstrap();
-                          setState(() {
-                            _ready = ready;
-                          });
-                        },
-                        child: const Text('下载器初始化失败，点击重试'),
-                      ),
-                    ),
+            builder: (context, child) => CupertinoUiCompatibilityBridge(
+              // Glass 固定按钮绘制在 Navigator 上方，开屏要覆盖整个导航层。
+              child: FutureBuilder<void>(
+                future: _ready,
+                builder: (context, snapshot) {
+                  // 业务就绪后由 AppSplash 在动画结束时挂载导航树。
+                  final done = snapshot.connectionState == ConnectionState.done;
+                  final home = isDesktop
+                      ? child!
+                      : GlassNavigationShell(enableBackButtonHistoryMenu: false, child: child!);
+                  return AppSplash(
+                    key: ObjectKey(_ready),
+                    isDesktop: isDesktop,
+                    ready: done,
+                    onSettled: _releaseStartup,
+                    page: done && snapshot.hasError
+                        ? CupertinoPageScaffold(
+                            child: Center(
+                              child: CupertinoButton(
+                                onPressed: () {
+                                  final ready = _bootstrap();
+                                  setState(() => _ready = ready);
+                                },
+                                child: const Text('下载器初始化失败，点击重试'),
+                              ),
+                            ),
+                          )
+                        : home,
                   );
-                }
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const CupertinoPageScaffold(child: Center(child: CupertinoActivityIndicator()));
-                }
-                return const HomePage();
-              },
+                },
+              ),
             ),
+            home: const HomePage(),
           ),
         );
       },

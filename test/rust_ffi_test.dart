@@ -13,7 +13,7 @@ void main() {
     DownloadWrapperBinding.initialize();
     try {
       expect(DownloadWrapperBinding.setNetworkPolicy(networkType: 2, allowMobileData: false), 0);
-      expect(DownloadWrapperBinding.setConfig(clientId: 'bridge-test', documentPath: directory.path), 0);
+      expect(await DownloadWrapperBinding.setConfig(clientId: 'bridge-test', documentPath: directory.path), 0);
 
       expect(File('${directory.path}/application/db/tasks.sqlite3').existsSync(), isTrue);
       expect(Directory('${directory.path}/application/logs').existsSync(), isTrue);
@@ -140,14 +140,14 @@ void main() {
         // 暂停时引擎主动断开未完成的分片。
       }
     });
-    void start() {
+    Future<void> start() async {
       DownloadWrapperBinding.initialize();
-      expect(DownloadWrapperBinding.setConfig(clientId: 'parts', documentPath: dir.path), 0);
+      expect(await DownloadWrapperBinding.setConfig(clientId: 'parts', documentPath: dir.path), 0);
     }
 
     TaskSnapshot read() => DownloadWrapperBinding.getTask(key).data!.snapshot;
     try {
-      start();
+      await start();
       final live = Completer<TaskSnapshot>();
       DownloadWrapperBinding.setProgressCallback((s) {
         if (!live.isCompleted &&
@@ -166,7 +166,7 @@ void main() {
       expect(paused.status, TaskStatus.paused);
       expect(paused.httpParts.map((p) => p.downloaded), [65536, 65536, 65536]);
       DownloadWrapperBinding.destroy();
-      start();
+      await start();
       final restored = read();
       expect(restored.status, TaskStatus.paused);
       expect(
@@ -204,7 +204,7 @@ void main() {
     final url = 'http://127.0.0.1:${server.port}/redirect';
     try {
       DownloadWrapperBinding.initialize();
-      expect(DownloadWrapperBinding.setConfig(clientId: 'diagnostics', documentPath: dir.path), 0);
+      expect(await DownloadWrapperBinding.setConfig(clientId: 'diagnostics', documentPath: dir.path), 0);
       final failure = Completer<TaskSnapshot>();
       DownloadWrapperBinding.setProgressCallback((s) {
         if (s.status == TaskStatus.error && !failure.isCompleted) failure.complete(s);

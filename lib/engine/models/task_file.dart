@@ -23,6 +23,13 @@ class FileSegment {
   /// 区间下载状态，对应 wrapper 的 status。
   final FileSegmentStatus status;
 
+  @override
+  bool operator ==(Object other) =>
+      other is FileSegment && start == other.start && end == other.end && status == other.status;
+
+  @override
+  int get hashCode => Object.hash(start, end, status);
+
   factory FileSegment.fromJson(Map<String, dynamic> json) => FileSegment(
     start: (json['start'] as num).toInt(),
     end: (json['end'] as num).toInt(),

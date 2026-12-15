@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'download_task.dart';
 import 'task_status.dart';
 
+typedef PreparedTasks = ({Map<TaskKey, DownloadTask> tasks, List<TaskKey> keys});
+
 /// 下载任务数据管理器
 ///
 /// 使用 ChangeNotifier + Map 方式管理下载任务数据。
@@ -16,22 +18,21 @@ class TaskManager extends ChangeNotifier {
   static TaskManager get instance => _instance ??= TaskManager._();
 
   /// 任务数据存储（TaskKey -> DownloadTask）
-  final Map<TaskKey, DownloadTask> _taskMap = {};
+  Map<TaskKey, DownloadTask> _taskMap = {};
 
   /// 有序的 TaskKey 列表（按 createTime 倒序）
-  final List<TaskKey> _orderedKeys = [];
+  List<TaskKey> _orderedKeys = [];
   final Map<TaskKey, VoidCallback> _taskListeners = {};
 
-  // 状态、名称和大小影响筛选或排序。速度和进度由各行自行刷新。
+  // 列表只监听排序、筛选和静态列依赖的字段。进度、速度、已下载量由各行局部刷新。
   void _observeTask(TaskKey key, DownloadTask task) {
-    TaskStatus status = task.taskStatus;
-    var name = task.name;
-    var size = task.totalSize;
+    (TaskStatus, String, int, bool, String) rowState() =>
+        (task.taskStatus, task.name, task.totalSize, task.isDirectory, task.extension);
+    var previous = rowState();
     void onChanged() {
-      if (status == task.taskStatus && name == task.name && size == task.totalSize) return;
-      status = task.taskStatus;
-      name = task.name;
-      size = task.totalSize;
+      final current = rowState();
+      if (previous == current) return;
+      previous = current;
       notifyListeners();
     }
 
@@ -77,18 +78,38 @@ class TaskManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 从快照加载任务，并按创建时间倒序排列。
-  void loadAll(List<DownloadTask> taskList) {
-    _clearRecords();
-    for (final task in taskList) {
+  static PreparedTasks prepare(Iterable<DownloadTask> tasks) {
+    final records = <TaskKey, DownloadTask>{};
+    for (final task in tasks) {
       final key = task.key;
-      if (key != null && !_taskMap.containsKey(key)) {
-        _taskMap[key] = task;
-        _orderedKeys.add(key);
-        _observeTask(key, task);
-      }
+      if (key != null) records.putIfAbsent(key, () => task);
     }
-    _orderedKeys.sort((left, right) => _taskMap[right]!.createTime.compareTo(_taskMap[left]!.createTime));
+    final keys = records.keys.toList()
+      ..sort((left, right) => records[right]!.createTime.compareTo(records[left]!.createTime));
+    return (tasks: records, keys: keys);
+  }
+
+  void loadAll(List<DownloadTask> taskList) => install(prepare(taskList));
+
+  bool _restoring = false;
+
+  @override
+  void notifyListeners() {
+    if (!_restoring) super.notifyListeners();
+  }
+
+  /// 先接管任务索引，再按到达顺序回放恢复期间的事件，列表仅刷新一次。
+  void install(PreparedTasks prepared, {VoidCallback? replay}) {
+    _clearRecords();
+    _taskMap = prepared.tasks;
+    _orderedKeys = prepared.keys;
+    _taskMap.forEach(_observeTask);
+    _restoring = true;
+    try {
+      replay?.call();
+    } finally {
+      _restoring = false;
+    }
     notifyListeners();
   }
 

@@ -54,6 +54,16 @@ class HttpPart {
   final int end;
   final int downloaded;
 
+  double get fraction => end <= start ? 0 : (downloaded / (end - start)).clamp(0.0, 1.0);
+
+  // 每次回调都会重新解析分片，按区间与已下载量判断是否需要刷新。
+  @override
+  bool operator ==(Object other) =>
+      other is HttpPart && start == other.start && end == other.end && downloaded == other.downloaded;
+
+  @override
+  int get hashCode => Object.hash(start, end, downloaded);
+
   static List<HttpPart> read(Object? data) => [
     if (data is List)
       for (final part in data)

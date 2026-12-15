@@ -14,9 +14,11 @@ enum _TaskSource { link, file }
 
 /// 链接与种子文件两种添加入口。
 class AddTask extends StatefulWidget {
-  const AddTask({super.key, this.avoidBottomInset = false});
+  const AddTask({super.key, this.avoidBottomInset = false, this.pickTorrent, this.handler});
 
   final bool avoidBottomInset;
+  final Future<XFile?> Function()? pickTorrent;
+  final DownloadTaskHandler? handler;
 
   @override
   State<AddTask> createState() => _AddTaskState();
@@ -44,10 +46,9 @@ class _AddTaskState extends State<AddTask> {
         links.add(link);
       }
     }
-    setState(() {
-      _links = links;
-      _message = null;
-    });
+    final changed = links.length != _links.length || _message != null;
+    _links = links;
+    if (changed) setState(() => _message = null);
   }
 
   @override
@@ -106,6 +107,9 @@ class _AddTaskState extends State<AddTask> {
   /// 添加文件
   Future<void> _pickFile() async {
     if (_busy) return;
+    final route = ModalRoute.of(context);
+    // 弹窗退出动画期间仍可能 mounted，已关闭的窗口不再消费解析结果。
+    bool active() => mounted && route?.isActive == true;
     FocusScope.of(context).unfocus();
     setState(() {
       _busy = true;
@@ -113,33 +117,35 @@ class _AddTaskState extends State<AddTask> {
     });
     ({String infoHash, String name, List<TaskFile> files})? parsed;
     try {
-      final XFile? file = await openFile(
-        acceptedTypeGroups: [
-          const XTypeGroup(
-            label: 'Torrent',
-            extensions: ['torrent'],
-            uniformTypeIdentifiers: ['com.bittorrent.torrent'],
-          ),
-        ],
-      );
-      if (file == null || !mounted) return;
+      final XFile? file =
+          await (widget.pickTorrent?.call() ??
+              openFile(
+                acceptedTypeGroups: [
+                  const XTypeGroup(
+                    label: 'Torrent',
+                    extensions: ['torrent'],
+                    uniformTypeIdentifiers: ['com.bittorrent.torrent'],
+                  ),
+                ],
+              ));
+      if (file == null || !active()) return;
       setState(() {
         _torrentFile = file;
         _torrentSize = null;
         _torrentError = null;
       });
       final size = await file.length();
-      if (!mounted) return;
-      parsed = await DownloadTaskHandler.instance.prepareTorrentFile(file.path);
-      if (!mounted) return;
+      if (!active()) return;
+      parsed = await (widget.handler ?? DownloadTaskHandler.instance).prepareTorrentFile(file.path);
+      if (!active()) return;
       setState(() {
         _torrentSize = size;
         if (parsed?.files.isNotEmpty != true) _torrentError = '文件可能已损坏，请重新选择有效的种子文件。';
       });
     } catch (_) {
-      if (mounted) setState(() => _torrentError = '无法读取文件，请重新选择。');
+      if (active()) setState(() => _torrentError = '无法读取文件，请重新选择。');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (active()) setState(() => _busy = false);
     }
     final file = _torrentFile;
     final torrent = parsed;
@@ -163,7 +169,7 @@ class _AddTaskState extends State<AddTask> {
         if (!allSelected && (indexes.length != selected.length || indexes.any((index) => index < 0))) {
           throw StateError('无法识别所选文件，请重新选择种子文件或选择全部文件。');
         }
-        return DownloadTaskHandler.instance.addTorrentFiles(
+        return (widget.handler ?? DownloadTaskHandler.instance).addTorrentFiles(
           torrentFile: file.path,
           infoHash: torrent.infoHash,
           fileIndexes: allSelected ? null : (indexes.toList()..sort()),
@@ -359,7 +365,7 @@ class _AddTaskState extends State<AddTask> {
       // 空间不足时允许滚动，加载遮罩仍覆盖整个可见区域。
       final bottomInset = widget.avoidBottomInset ? MediaQuery.paddingOf(context).bottom : 0.0;
       return PopScope(
-        canPop: !_busy,
+        canPop: !_busy || _source == _TaskSource.file,
         child: Stack(
           children: [
             ExcludeSemantics(

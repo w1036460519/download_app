@@ -14,7 +14,8 @@ class FileIcon {
     // 图片
     'jpg': 'image', 'jpeg': 'image', 'png': 'image', 'gif': 'image',
     'webp': 'image', 'bmp': 'image', 'svg': 'image', 'heic': 'image',
-    'tiff': 'image', 'ico': 'image',
+    'tiff': 'image', 'tif': 'image', 'ico': 'image', 'wbmp': 'image',
+    'avif': 'image', 'heif': 'image',
     // 视频
     'mp4': 'video', 'mkv': 'video', 'avi': 'video', 'mov': 'video',
     'flv': 'video', 'wmv': 'video', 'webm': 'video', 'm4v': 'video',

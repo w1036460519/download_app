@@ -22,6 +22,8 @@ import '../playback_history.dart';
 import '../engine/download_wrapper_binding.dart';
 import '../local_store.dart';
 import '../log_manager.dart';
+import 'media_rotation_icon.dart';
+import 'player/player_level_slider.dart';
 import 'player/player_session.dart';
 import '../utils/app_colors.dart';
 
@@ -108,14 +110,15 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
   bool _controls = true;
   bool _orientationChanged = false;
   bool _brightnessChanged = false;
-  bool _draggingPanel = false;
   bool _holdSpeed = false;
   String? _error;
   _Panel? _panel;
   _Panel _panelContent = _Panel.playlist;
   double _speed = 1;
-  double _brightness = 0.5;
-  double _volume = 0.5;
+  final _brightness = ValueNotifier(0.5);
+  final _volume = ValueNotifier(0.5);
+  final _playback = ValueNotifier((playing: false, duration: Duration.zero));
+  final _buffering = ValueNotifier(false);
   final _seekMs = ValueNotifier<double?>(null);
   bool _horizontalSeeking = false;
   bool? _brightnessGesture;
@@ -180,10 +183,8 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
     final brightness = await ScreenBrightness.instance.application;
     final volume = await VolumeController.instance.getVolume();
     if (!mounted || _closing || revision != _levelRevision) return;
-    setState(() {
-      _brightness = brightness.clamp(0.0, 1.0);
-      _volume = volume.clamp(0.0, 1.0);
-    });
+    _brightness.value = brightness.clamp(0.0, 1.0);
+    _volume.value = volume.clamp(0.0, 1.0);
   });
 
   bool _current(int request) => mounted && !_closing && request == _request;
@@ -243,6 +244,7 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
       if (!_current(request)) return;
 
       video.addListener(_videoChanged);
+      _updateIndicators(video.value);
       setState(() => _ready = true);
       await _play(video);
       if (_current(request)) _scheduleControls();
@@ -267,9 +269,16 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
     return '无法播放此文件，文件可能损坏或格式不受支持';
   }
 
+  // 仅在播放状态或时长改变时通知底栏，常规位置更新由进度条自己监听。
+  void _updateIndicators(VideoPlayerValue value) {
+    _playback.value = (playing: value.isPlaying, duration: value.duration);
+    _buffering.value = value.isBuffering;
+  }
+
   void _videoChanged() {
     final value = _video?.value;
     if (value == null || _closing) return;
+    _updateIndicators(value);
     if (value.errorDescription case final String error) {
       final request = _request;
       scheduleMicrotask(() {
@@ -392,6 +401,10 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
     _closing = true;
     unawaited(_restoreStatusBar());
     unawaited(_restoreBrightness());
+    _brightness.dispose();
+    _volume.dispose();
+    _playback.dispose();
+    _buffering.dispose();
     _seekMs.dispose();
     _gestureLabel.dispose();
     super.dispose();
@@ -443,28 +456,24 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
 
   void _schedulePanel() {
     _panelTimer?.cancel();
-    if (!_draggingPanel && _panel != null) _panelTimer = Timer(_panelDelay, _hidePanel);
+    if (_panel != null) _panelTimer = Timer(_panelDelay, _hidePanel);
   }
 
   void _hidePanel() {
     _panelTimer?.cancel();
     if (!mounted || _closing || _panel == null) return;
-    setState(() {
-      _panel = null;
-      _draggingPanel = false;
-    });
+    setState(() => _panel = null);
     _scheduleControls();
   }
 
   void _setLevel(bool brightness, double value) {
     _levelRevision++;
     if (brightness) {
-      _brightness = value;
+      _brightness.value = value;
       _brightnessChanged = true;
     } else {
-      _volume = value;
+      _volume.value = value;
     }
-    if (_panel == _Panel.settings) setState(() {});
     _levelTimer ??= Timer(const Duration(milliseconds: 40), () => _writeLevel(brightness));
   }
 
@@ -475,13 +484,13 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
       (_) => _run(() async {
         if (_closing) return;
         if (brightness) {
-          await ScreenBrightness.instance.setApplicationScreenBrightness(_brightness);
+          await ScreenBrightness.instance.setApplicationScreenBrightness(_brightness.value);
         } else {
           final volume = VolumeController.instance;
           final showSystemUI = volume.showSystemUI;
           volume.showSystemUI = false;
           try {
-            await volume.setVolume(_volume);
+            await volume.setVolume(_volume.value);
           } finally {
             volume.showSystemUI = showSystemUI;
           }
@@ -626,17 +635,18 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
                             ),
                           )
                         else
-                          ValueListenableBuilder<VideoPlayerValue>(
-                            valueListenable: video!,
-                            builder: (_, value, _) => IgnorePointer(
-                              child: value.isBuffering && _seekMs.value == null
-                                  ? Center(
-                                      child: Semantics(
-                                        label: '正在缓冲',
-                                        child: const CupertinoActivityIndicator(radius: 12),
-                                      ),
-                                    )
-                                  : const SizedBox.shrink(),
+                          ValueListenableBuilder<bool>(
+                            valueListenable: _buffering,
+                            builder: (_, buffering, indicator) => buffering
+                                ? ValueListenableBuilder<double?>(
+                                    valueListenable: _seekMs,
+                                    builder: (_, seek, _) => seek == null ? indicator! : const SizedBox.shrink(),
+                                  )
+                                : const SizedBox.shrink(),
+                            child: IgnorePointer(
+                              child: Center(
+                                child: Semantics(label: '正在缓冲', child: const CupertinoActivityIndicator(radius: 12)),
+                              ),
                             ),
                           ),
                         _controlsOverlay(video, landscape),

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
@@ -11,6 +11,7 @@ import 'components/file_import_card.dart';
 import 'components/file_operations.dart';
 import 'components/file_segment_bar.dart';
 import 'components/list_selection_checkbox.dart';
+import 'components/local_image_viewer.dart';
 import 'components/sort_menu_item.dart';
 import 'components/local_video_player.dart';
 import 'components/middle_ellipsis_text.dart';
@@ -28,6 +29,7 @@ class FileCompactPage extends StatefulWidget {
   const FileCompactPage({
     super.key,
     this.directory,
+    this.readFiles = DownloadWrapperBinding.getFiles,
     this.title = '文件',
     this.showRootTitle = true,
     this.onSelectModeChanged,
@@ -36,6 +38,7 @@ class FileCompactPage extends StatefulWidget {
   });
 
   final String? directory;
+  final DwResult<List<TaskFile>> Function(String) readFiles;
   final String title;
   final bool showRootTitle;
   final ValueChanged<bool>? onSelectModeChanged;
@@ -55,12 +58,16 @@ enum _FileSort {
   final String label;
 }
 
+typedef _DirectoryInfo = ({int count, int bytes});
+typedef _FileRowData = ({TaskFile file, _DirectoryInfo? info});
+
 class _FileCompactPageState extends State<FileCompactPage> {
   static const double _trailingSize = 44;
 
   List<TaskFile> _files = const [];
   String? _error;
-  Map<String, ({int count, int bytes})> _directoryInfo = const {};
+  // 只有关联下载任务的文件和等待目录统计的文件夹需要独立更新。
+  final _liveRows = <String, ValueNotifier<_FileRowData>>{};
   int _loadVersion = 0;
   final TaskManager _tasks = TaskManager.instance;
   List<Listenable> _sources = const [];
@@ -97,6 +104,9 @@ class _FileCompactPageState extends State<FileCompactPage> {
 
   @override
   void dispose() {
+    for (final row in _liveRows.values) {
+      row.dispose();
+    }
     _scroll.dispose();
     _searchFocus.dispose();
     _searchController.dispose();
@@ -109,9 +119,11 @@ class _FileCompactPageState extends State<FileCompactPage> {
   }
 
   void _importChanged() {
-    setState(() {
-      if (!FileImport.instance.busy.value) _load();
-    });
+    if (FileImport.instance.busy.value) {
+      setState(() {});
+    } else {
+      _load();
+    }
   }
 
   Future<void> _importFiles() async {
@@ -132,14 +144,13 @@ class _FileCompactPageState extends State<FileCompactPage> {
 
   void _onDownloadDirectoryChanged() {
     if (_loadedPath == SettingsManager.instance.effectiveDownloadPath) return;
-    setState(() {
-      _setSelecting(false);
-      _selectedPaths.clear();
-      _load();
-    });
+    _setSelecting(false);
+    _selectedPaths.clear();
+    _load();
   }
 
   void _onTaskListChanged() {
+    _syncTaskListeners();
     _scheduleRefresh();
   }
 
@@ -148,7 +159,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
     _refreshTimer ??= Timer(const Duration(milliseconds: 500), () {
       _refreshTimer = null;
       if (mounted && ModalRoute.of(context)?.isCurrent != false) {
-        setState(() => _load(refreshDirectoryInfo: false));
+        _load(refreshDirectoryInfo: false);
       }
     });
   }
@@ -158,36 +169,96 @@ class _FileCompactPageState extends State<FileCompactPage> {
     _refreshTimer = null;
     final String path = widget.directory ?? SettingsManager.instance.effectiveDownloadPath;
     _loadedPath = path;
-    if (path.isEmpty) {
-      _error = '下载目录不可用';
-      return;
-    }
-    final DwResult<List<TaskFile>> result = DownloadWrapperBinding.getFiles(path);
-    final List<TaskFile>? files = result.data;
+    final result = path.isEmpty ? null : widget.readFiles(path);
+    final files = result?.data;
     if (files == null) {
-      _error = result.message.isEmpty ? '无法读取文件列表' : result.message;
+      setState(
+        () => _error = result == null
+            ? '下载目录不可用'
+            : result.message.isEmpty
+            ? '无法读取文件列表'
+            : result.message,
+      );
       return;
     }
-    _error = null;
-    _files = files
+    final next = files
         .where(
           (file) => file.isDirectory || !file.name.startsWith('.leopard-import-') || !file.name.endsWith('.partial'),
         )
         .toList();
-    _selectedPaths.retainAll(_files.map((file) => file.fullPath).toSet());
-    if (_files.isEmpty) {
-      _category = null;
+    if (!refreshDirectoryInfo && _error == null && _sameListing(next)) {
+      _files = next;
+      for (final file in next) {
+        final row = _liveRows[file.fullPath];
+        if (row == null) continue;
+        final old = row.value.file;
+        if (file.totalDone != old.totalDone ||
+            file.totalSize != old.totalSize ||
+            file.prioritize != old.prioritize ||
+            file.playbackPositionMs != old.playbackPositionMs ||
+            file.playbackDurationMs != old.playbackDurationMs ||
+            !listEquals(file.segments, old.segments)) {
+          row.value = (file: file, info: row.value.info);
+        }
+      }
+      return;
     }
-    _syncTaskListeners();
-    if (refreshDirectoryInfo) {
-      // 刷新期间保留仍存在的目录统计，避免返回时右侧信息先消失再出现。
-      final Set<String> paths = _files.where((file) => file.isDirectory).map((file) => file.fullPath).toSet();
-      _directoryInfo = {
-        for (final entry in _directoryInfo.entries)
-          if (paths.contains(entry.key)) entry.key: entry.value,
-      };
-      unawaited(_loadDirectoryInfo(++_loadVersion));
+
+    final directories = {
+      for (final file in next)
+        if (file.isDirectory) file.fullPath,
+    };
+    final rescan =
+        refreshDirectoryInfo ||
+        !setEquals(directories, {
+          for (final file in _files)
+            if (file.isDirectory) file.fullPath,
+        });
+    setState(() {
+      _error = null;
+      _files = next;
+      _selectedPaths.retainAll(_files.map((file) => file.fullPath).toSet());
+      if (_files.isEmpty) _category = null;
+      // 手动刷新时复用已完成的统计，避免信息闪烁。
+      final previous = Map.of(_liveRows);
+      _liveRows.clear();
+      for (final file in _files) {
+        if (!file.isDirectory && file.taskId == null) continue;
+        final old = previous[file.fullPath]?.value;
+        final info = file.isDirectory ? old?.info : null;
+        _liveRows[file.fullPath] = ValueNotifier<_FileRowData>((file: file, info: info));
+      }
+      for (final row in previous.values) {
+        row.dispose();
+      }
+      _syncTaskListeners();
+    });
+    if (rescan) unawaited(_loadDirectoryInfo(++_loadVersion));
+  }
+
+  // 下载写入会改变修改时间。仅影响排序、分类和静态行的变化才需要重建页面。
+  bool _sameListing(List<TaskFile> next) {
+    if (next.length != _files.length) return false;
+    for (var i = 0; i < next.length; i++) {
+      final old = _files[i];
+      final file = next[i];
+      if (file.fullPath != old.fullPath ||
+          file.name != old.name ||
+          file.isDirectory != old.isDirectory ||
+          file.taskId != old.taskId ||
+          file.fileIndex != old.fileIndex ||
+          (_sort == _FileSort.created && file.createdAtMs != old.createdAtMs) ||
+          (_sort == _FileSort.size && file.totalSize != old.totalSize)) {
+        return false;
+      }
+      if (!_liveRows.containsKey(file.fullPath) &&
+          (file.totalSize != old.totalSize ||
+              file.playbackPositionMs != old.playbackPositionMs ||
+              file.playbackDurationMs != old.playbackDurationMs)) {
+        return false;
+      }
     }
+    return true;
   }
 
   Future<void> _loadDirectoryInfo(int version) async {
@@ -214,9 +285,10 @@ class _FileCompactPageState extends State<FileCompactPage> {
       }
       if (!mounted || version != _loadVersion) return;
       final info = (count: count, bytes: bytes);
-      if (_directoryInfo[file.fullPath] != info) {
-        setState(() => _directoryInfo = {..._directoryInfo, file.fullPath: info});
-      }
+      final row = _liveRows[file.fullPath];
+      if (row == null || row.value.info == info) continue;
+      row.value = (file: row.value.file, info: info);
+      if (_sort == _FileSort.size) setState(() {});
     }
   }
 
@@ -224,10 +296,10 @@ class _FileCompactPageState extends State<FileCompactPage> {
     if (file.fullPath.isEmpty) return;
     await Navigator.of(context).push<void>(
       CupertinoPageRoute<void>(
-        builder: (_) => FileCompactPage(directory: file.fullPath, title: file.name),
+        builder: (_) => FileCompactPage(directory: file.fullPath, title: file.name, readFiles: widget.readFiles),
       ),
     );
-    if (mounted) setState(_load);
+    if (mounted) _load();
   }
 
   Future<void> _deleteSelected() =>
@@ -276,11 +348,9 @@ class _FileCompactPageState extends State<FileCompactPage> {
       }
     }
     if (!mounted) return;
-    setState(() {
-      _deleting = false;
-      _load();
-      if (failures.isEmpty && _selecting) _setSelecting(false);
-    });
+    _deleting = false;
+    if (failures.isEmpty && _selecting) _setSelecting(false);
+    _load();
     if (failures.isNotEmpty) {
       await showCupertinoDialog<void>(
         context: context,
@@ -367,12 +437,15 @@ class _FileCompactPageState extends State<FileCompactPage> {
             child: GlassSearchBar(
               controller: _searchController,
               focusNode: _searchFocus,
+              showsCancelButton: true,
+              cancelButtonAlwaysVisible: true,
+              cancelButtonSemanticLabel: '关闭搜索',
+              onCancel: _closeSearch,
               placeholder: '搜索文件名',
               onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
               onSubmitted: (_) => _searchFocus.unfocus(),
             ),
           ),
-          GlassIconButton(icon: const Icon(CupertinoIcons.xmark), semanticLabel: '关闭搜索', onPressed: _closeSearch),
         ] else ...[
           Expanded(
             child: widget.directory == null && widget.showRootTitle
@@ -480,8 +553,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
   );
 
   void _closeSearch() {
-    _searchFocus.unfocus();
-    _searchController.clear();
+    if (_searchController.text.isNotEmpty) _searchController.clear();
     setState(() {
       _searching = false;
       _query = '';
@@ -492,12 +564,12 @@ class _FileCompactPageState extends State<FileCompactPage> {
     final leftValue = _sort == _FileSort.created
         ? left.createdAtMs
         : left.isDirectory
-        ? _directoryInfo[left.fullPath]?.bytes
+        ? _liveRows[left.fullPath]?.value.info?.bytes
         : left.totalSize;
     final rightValue = _sort == _FileSort.created
         ? right.createdAtMs
         : right.isDirectory
-        ? _directoryInfo[right.fullPath]?.bytes
+        ? _liveRows[right.fullPath]?.value.info?.bytes
         : right.totalSize;
     final byName = left.name.toLowerCase().compareTo(right.name.toLowerCase());
     int order;
@@ -529,7 +601,15 @@ class _FileCompactPageState extends State<FileCompactPage> {
   /// 刷新文件
   Future<void> _refreshFiles() async {
     if (!mounted || _deleting) return;
-    setState(_load);
+    _load();
+  }
+
+  Future<void> _viewImage(TaskFile file, List<TaskFile> visible) async {
+    _searchFocus.unfocus();
+    // 保留当前筛选和排序，进度变化不会重建列表，点击时再取各行的最新状态。
+    final gallery = [for (final item in visible) _liveRows[item.fullPath]?.value.file ?? item];
+    await LocalImageViewer.open(context, file, gallery: gallery);
+    if (mounted) _load(refreshDirectoryInfo: false);
   }
 
   /// 播放文件
@@ -542,7 +622,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
     );
     if (!mounted) return;
     if (error == null) {
-      setState(() => _load(refreshDirectoryInfo: false));
+      _load(refreshDirectoryInfo: false);
       return;
     }
     await showCupertinoDialog<void>(
@@ -570,7 +650,15 @@ class _FileCompactPageState extends State<FileCompactPage> {
               separatorBuilder: (context, _) =>
                   GlassDivider(height: 0.5, indent: 52, endIndent: 8, color: AppColors(context).separator),
               itemCount: visible.length,
-              itemBuilder: (context, index) => _buildFileRow(context, visible[index]),
+              itemBuilder: (context, index) {
+                final file = visible[index];
+                final row = _liveRows[file.fullPath];
+                if (row == null) return _buildFileRow(context, file, visible);
+                return ValueListenableBuilder<_FileRowData>(
+                  valueListenable: row,
+                  builder: (context, data, _) => _buildFileRow(context, data.file, visible, data.info),
+                );
+              },
             ),
             SliverToBoxAdapter(child: SizedBox(height: bottomInset)),
           ],
@@ -580,8 +668,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
   }
 
   /// 文件列表项
-  Widget _buildFileRow(BuildContext context, TaskFile file) {
-    final info = _directoryInfo[file.fullPath];
+  Widget _buildFileRow(BuildContext context, TaskFile file, List<TaskFile> visible, [_DirectoryInfo? info]) {
     final bool checked = _selectedPaths.contains(file.fullPath);
     void toggle() {
       HapticFeedback.selectionClick();
@@ -680,6 +767,8 @@ class _FileCompactPageState extends State<FileCompactPage> {
             ? toggle
             : file.isDirectory
             ? () => unawaited(_openDirectory(file))
+            : LocalImageViewer.supportsFile(file)
+            ? () => unawaited(_viewImage(file, visible))
             : LocalVideoPlayer.supportsFile(file)
             ? () => unawaited(_playFile(file))
             : null,
