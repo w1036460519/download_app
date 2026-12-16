@@ -3,6 +3,7 @@
 
 import argparse
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -66,16 +67,67 @@ def check_bundle(bundle, target, arch):
     return engine
 
 
+def check_apple_bundle(app, target):
+    ios = target == 'ios'
+    contents = app if ios else app / 'Contents'
+    with (contents / 'Info.plist').open('rb') as stream:
+        executable = plistlib.load(stream)['CFBundleExecutable']
+    binary = (contents if ios else contents / 'MacOS') / executable
+    frameworks = contents / 'Frameworks'
+    engine = binary if ios else frameworks / 'download-macos-universal.dylib'
+    flutter = 'Flutter' if ios else 'FlutterMacOS'
+    aot = frameworks / 'App.framework'
+    resources = aot if ios else aot / 'Resources'
+    for path in [binary, engine, frameworks / f'{flutter}.framework' / flutter,
+                 aot / 'App', resources / 'flutter_assets/AssetManifest.bin']:
+        if not path.is_file() or not path.stat().st_size:
+            raise FileNotFoundError(f"发布目录缺少有效文件：{path}")
+    if (resources / 'flutter_assets/kernel_blob.bin').exists():
+        raise ValueError(f"不能使用 Flutter Debug 包：{app}")
+    archs = subprocess.check_output(['xcrun', 'lipo', '-archs', binary], text=True).split()
+    if 'arm64' not in archs:
+        raise ValueError(f"缺少 arm64 架构：{binary}")
+    for path in {engine, aot / 'App', frameworks / f'{flutter}.framework' / flutter}:
+        subprocess.run(['xcrun', 'lipo', path, '-verify_arch', *archs], check=True)
+    if ios:
+        symbols = subprocess.check_output(['xcrun', 'nm', '-gU', binary], text=True)
+        flags = (PROJECT / 'ios/Flutter/native.xcconfig').read_text().split()
+        required = {flag.split(',')[-1] for flag in flags if flag.startswith('-Wl,-u,_')}
+        missing = (required | {'_download_abi_version'}) - set(symbols.split())
+        if missing:
+            raise ValueError(f"iOS 下载库缺少导出符号：{sorted(missing)}")
+    else:
+        subprocess.run(['codesign', '--verify', '--deep', '--strict', app], check=True)
+
+
+def package_apple(app, target, staging):
+    check_apple_bundle(app, target)
+    if target == 'ios':
+        source = staging / 'Payload'
+        source.mkdir()
+        shutil.copytree(app, source / app.name, symlinks=True)
+        artifact = staging / '轻取-ios-unsigned.ipa'
+    else:
+        source = app
+        artifact = staging / '轻取-macos.zip'
+    # ditto 保留 macOS Framework 的符号链接和可执行权限。
+    subprocess.run(['ditto', '-c', '-k', '--norsrc', '--keepParent', source, artifact], check=True)
+    with zipfile.ZipFile(artifact) as archive:
+        if archive.testzip():
+            raise ValueError(f"压缩包损坏：{artifact}")
+    return artifact
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("platform", choices=("android", "windows", "linux"))
+    parser.add_argument("platform", choices=("android", "windows", "linux", "ios", "macos"))
     parser.add_argument("--flutter", default="flutter", help="Flutter 可执行文件")
     parser.add_argument("--skip-build", action="store_true", help="只校验和打包现有构建")
     parser.add_argument("--arch", choices=("x64", "arm64"), help="指定已有桌面构建的架构")
     args = parser.parse_args()
     target = args.platform
-    if args.arch and (not args.skip_build or target == 'android'):
-        parser.error("--arch 仅用于桌面端 --skip-build")
+    if args.arch and (not args.skip_build or target not in ('linux', 'windows')):
+        parser.error("--arch 仅用于 Windows、Linux 的 --skip-build")
     try:
         arch = args.arch or {"x86_64": "x64", "amd64": "x64", "arm64": "arm64",
                              "aarch64": "arm64"}.get(platform.machine().lower())
@@ -88,6 +140,8 @@ def main():
             command = [flutter, "build", "apk" if target == "android" else target, "--release"]
             if target == "android":
                 command.append("--target-platform=android-arm64,android-x64")
+            elif target == 'ios':
+                command.append("--no-codesign")
             subprocess.run(command, cwd=PROJECT, check=True)
 
         OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -98,6 +152,10 @@ def main():
                 check_apk(apk)
                 artifact = staging / "轻取.apk"
                 shutil.copyfile(apk, artifact)
+            elif target in ('ios', 'macos'):
+                app = PROJECT / ('build/ios/iphoneos/Runner.app' if target == 'ios' else
+                                 'build/macos/Build/Products/Release/download_app.app')
+                artifact = package_apple(app, target, staging)
             else:
                 windows = target == 'windows'
                 bundle = PROJECT / 'build' / target / arch / ('runner/Release' if windows else 'release/bundle')

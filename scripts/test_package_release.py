@@ -1,10 +1,13 @@
 """Exercise the release checks without requiring a Flutter SDK."""
+import stat
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
-from package_release import ANDROID, PROJECT, check_apk, check_bundle
+from package_release import ANDROID, PROJECT, check_apk, check_bundle, package_apple
 
 
 def elf(arch):
@@ -61,3 +64,33 @@ class PackageTests(unittest.TestCase):
                     with (PROJECT / target / 'runner' / name).open('rb') as source:
                         engine.write_bytes(source.read(4096))
                     self.assertEqual(check_bundle(root, target, arch), engine)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'Requires macOS ditto')
+    @patch('package_release.check_apple_bundle')
+    def test_apple_archives(self, validate):
+        for target, executable, prefix in [
+            ('ios', 'Runner', 'Payload/Runner.app/'),
+            ('macos', 'Contents/MacOS/download_app', 'download_app.app/'),
+        ]:
+            with self.subTest(target=target):
+                app = self.root / ('Runner.app' if target == 'ios' else 'download_app.app')
+                binary = app / executable
+                binary.parent.mkdir(parents=True)
+                binary.write_bytes(b'test')
+                binary.chmod(0o755)
+                if target == 'macos':
+                    (app / 'link').symlink_to(executable)
+                archive = package_apple(app, target, self.root)
+                validate.assert_called_with(app, target)
+                with zipfile.ZipFile(archive) as package:
+                    info = package.getinfo(prefix + executable)
+                    self.assertTrue((info.external_attr >> 16) & stat.S_IXUSR)
+                    if target == 'macos':
+                        link = package.getinfo(prefix + 'link')
+                        self.assertTrue(stat.S_ISLNK(link.external_attr >> 16))
+                        self.assertEqual(package.read(link), executable.encode())
+
+    def test_apple_missing_bundle(self):
+        for target in ('ios', 'macos'):
+            with self.assertRaises(FileNotFoundError):
+                package_apple(self.root / 'missing.app', target, self.root)
