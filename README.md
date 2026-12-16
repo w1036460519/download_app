@@ -2,7 +2,7 @@
 
 ## GitHub Actions
 
-推送到 main 或手动运行 **Build App** 时，五个 Release 任务独立执行。Flutter 版本固定为 3.50.3，Android 使用 Temurin 21。
+仅支持手动触发。在 **Actions → Build App → Run workflow** 选择分支和构建平台。默认选项 `all` 并行构建五个平台，单选 `android`、`ios`、`macos`、`linux` 或 `windows` 时只启动对应平台的 Release 任务。Flutter 版本固定为 3.50.3，Android 使用 Temurin 21。
 
 | 任务 | 架构 | 产物 | 原生库来源 |
 | --- | --- | --- | --- |
@@ -14,9 +14,9 @@
 
 Android 使用调试签名，仅用于测试。iOS 产物为未签名 IPA，需要签名和对应的描述文件才能安装。macOS ZIP 内含完整 .app，使用本地签名，未做公证。桌面端需要解压整个目录运行，CI 会从打包目录加载下载库执行启动测试。
 
-- main 推送时，公开仓库默认上传五端产物，私有仓库默认仅构建和校验。Actions 仓库变量 `UPLOAD_ARTIFACTS` 可设为 `true` 或 `false` 覆盖默认值。公开仓库的产物会包含下载引擎二进制文件。
+- 公开仓库上传的产物会包含下载引擎二进制文件。
 - 手动运行默认上传，取消勾选即可只验证。上传的制品保留 3 天，上传仍受 GitHub 存储配额限制。
-- 仓库变量 `WRAPPER_TAG` 可固定 Android、iOS 和 macOS 的依赖版本，留空选择最新正式 wrapper-v*。私有依赖仓库需在 Secrets 设置具有该仓库 Contents 只读权限的 `WRAPPER_TOKEN`。
+- 仓库变量 `WRAPPER_TAG` 可固定 Android、iOS 和 macOS 的依赖版本，留空选择最新正式 wrapper-v*。公开依赖默认使用 Actions 自带的 `github.token`，无需手动创建令牌。私有依赖仓库需在 App 仓库的 Actions Secrets 设置具有该仓库 Contents 只读权限的 `WRAPPER_TOKEN`。
 - 更新 Rust 接口时，同时核对 Android、iOS、macOS 的 Wrapper Release 和桌面 runner 中的库与 Dart 绑定是否兼容。
 
 ## 本地复现

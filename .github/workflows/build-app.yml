@@ -1,10 +1,20 @@
 name: Build App
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
+      platform:
+        description: 构建平台（all 为全部平台）
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - android
+          - ios
+          - macos
+          - linux
+          - windows
       upload_artifacts:
         description: 上传校验通过的安装包
         type: boolean
@@ -19,21 +29,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: android
-            os: ubuntu-24.04
-          - target: ios
-            os: macos-26
-          - target: macos
-            os: macos-26
-            library: build/macos/Build/Products/Release/download_app.app/Contents/Frameworks/download-macos-universal.dylib
-          - target: linux
-            os: ubuntu-24.04
-            library: build/linux/x64/release/bundle/lib/download-linux-x64.so
-          - target: windows
-            os: windows-2022
-            library: build/windows/x64/runner/Release/download-windows-x64.dll
-    runs-on: ${{ matrix.os }}
+        target: >-
+          ${{ fromJSON(inputs.platform == 'all'
+              && '["android","ios","macos","linux","windows"]'
+              || format('[{0}]', toJSON(inputs.platform))) }}
+    runs-on: >-
+      ${{ fromJSON('{"android":"ubuntu-24.04","ios":"macos-26","macos":"macos-26",
+                     "linux":"ubuntu-24.04","windows":"windows-2022"}')[matrix.target] }}
     env:
       PYTHONUTF8: "1"
     steps:
@@ -62,22 +64,24 @@ jobs:
       - name: Fetch native libraries
         if: matrix.target == 'android' || matrix.target == 'ios' || matrix.target == 'macos'
         env:
-          GITHUB_TOKEN: ${{ secrets.WRAPPER_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.WRAPPER_TOKEN || github.token }}
           WRAPPER_TAG: ${{ vars.WRAPPER_TAG }}
         run: python scripts/fetch_native_libs.py --platform ${{ matrix.target }} ${{ matrix.target == 'ios' && '--arch arm64' || '' }}
       - run: flutter pub get
       - name: Build and validate release
         run: python scripts/package_release.py ${{ matrix.target }}
       - name: Test packaged download engine
-        if: matrix.library != ''
+        if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
         env:
-          DW_LIB_PATH: ${{ github.workspace }}/${{ matrix.library }}
+          DW_LIB_PATH: >-
+            ${{ github.workspace }}/${{ fromJSON('{
+              "macos":"build/macos/Build/Products/Release/download_app.app/Contents/Frameworks/download-macos-universal.dylib",
+              "linux":"build/linux/x64/release/bundle/lib/download-linux-x64.so",
+              "windows":"build/windows/x64/runner/Release/download-windows-x64.dll"
+            }')[matrix.target] }}
         run: flutter test test/startup_ffi_test.dart
       - uses: actions/upload-artifact@v4
-        if: >-
-          (github.event_name == 'workflow_dispatch' && inputs.upload_artifacts) ||
-          (github.event_name == 'push' && (vars.UPLOAD_ARTIFACTS == 'true' ||
-          (github.event.repository.visibility == 'public' && vars.UPLOAD_ARTIFACTS == '')))
+        if: inputs.upload_artifacts
         with:
           name: release-${{ matrix.target }}
           path: build/distribution/*
