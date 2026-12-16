@@ -9,10 +9,10 @@
 | Android | arm64-v8a、x86_64 | 轻取.apk | w1036460519/download 的 Wrapper Release |
 | iOS | arm64 真机 | 轻取-ios-unsigned.ipa | Wrapper Release 的 ios-arm64 静态库 |
 | macOS | Apple Silicon Runner | 轻取-macos.zip | Wrapper Release 的 macos-universal 动态库 |
-| Windows | x64 | 轻取-windows-x64.zip | windows/runner |
+| Windows | x64 | 轻取-1.0.0-windows-x64-setup.exe | windows/runner |
 | Linux | x64 | 轻取-linux-x64.tar.gz | linux/runner |
 
-Android 使用调试签名，仅用于测试。iOS 产物为未签名 IPA，需要签名和对应的描述文件才能安装。macOS ZIP 内含完整 .app，使用本地签名，未做公证。桌面端需要解压整个目录运行，CI 会从打包目录加载下载库执行启动测试。
+Android 使用调试签名，仅用于测试。iOS 产物为未签名 IPA，需要签名和对应的描述文件才能安装。macOS ZIP 内含完整 .app，使用本地签名，未做公证。Linux 和 macOS 解压后运行。Windows 直接下载并运行安装程序，文件名中的版本取自 pubspec.yaml。
 
 - 公开仓库上传的产物会包含下载引擎二进制文件。
 - 手动运行默认上传，取消勾选即可只验证。上传的制品保留 3 天，上传仍受 GitHub 存储配额限制。
@@ -36,6 +36,8 @@ python scripts/package_release.py ios
 python scripts/fetch_native_libs.py --platform macos
 python scripts/package_release.py macos
 ```
+
+Windows 构建需安装 Inno Setup 6.3 或更新版本（可运行 `choco install innosetup -y`）。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\QingQu`，支持更改目录、开始菜单快捷方式、可选桌面快捷方式和覆盖安装。可在 Windows 已安装的应用中卸载。安装程序尚未做代码签名。Windows CI 在临时目录中验证安装、重复安装、下载引擎初始化和卸载。
 
 Windows 和 Linux 在各自系统运行 `python scripts/package_release.py windows` 或 `python scripts/package_release.py linux`。脚本按宿主架构选取桌面构建，输出到 `build/distribution/`。已有 Release 构建可追加 `--skip-build` 仅校验并打包。
 

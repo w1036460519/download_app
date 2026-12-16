@@ -7,7 +7,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from package_release import ANDROID, PROJECT, check_apk, check_bundle, package_apple
+from package_release import (ANDROID, PROJECT, check_apk, check_bundle, package_apple,
+                             package_windows, windows_version)
 
 
 def elf(arch):
@@ -40,6 +41,35 @@ class PackageTests(unittest.TestCase):
     def test_android_missing_engine(self):
         with self.assertRaises(KeyError):
             check_apk(self.apk(omit='download-android-x64.so'))
+
+    def test_windows_version(self):
+        spec = self.root / 'pubspec.yaml'
+        spec.write_text('version: 1.2.3-beta.2+42\n', encoding='utf-8')
+        self.assertEqual(windows_version(spec), ('1.2.3-beta.2', '1.2.3.42'))
+        for invalid in ('1.2.3+65536', '1.2.3/invalid', 'unknown'):
+            spec.write_text(f'version: {invalid}', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                windows_version(spec)
+
+    @patch('package_release.find_iscc', return_value='ISCC.exe')
+    @patch('package_release.subprocess.run')
+    def test_windows_installer(self, run, _compiler):
+        version, numeric = windows_version(PROJECT / 'pubspec.yaml')
+        bundle = self.root / '轻取 Release'
+        for arch, allowed in [('x64', 'x64compatible'), ('arm64', 'arm64')]:
+            name = f'轻取-{version}-windows-{arch}-setup'
+            installer = self.root / f'{name}.exe'
+            installer.write_bytes(b'MZ')
+            self.assertEqual(package_windows(bundle, arch, self.root), installer)
+            args = run.call_args.args[0]
+            self.assertIn(f'/DSetupArch={allowed}', args)
+            self.assertIn(f'/DBundle={bundle}', args)
+            self.assertIn(f'/DFileVersion={numeric}', args)
+            self.assertIn(f'/DSetupName={name}', args)
+            self.assertTrue(args[-1].is_file())
+            installer.write_bytes(b'bad')
+            with self.assertRaises(ValueError):
+                package_windows(bundle, arch, self.root)
 
     def test_desktop_bundles(self):
         for target in ['linux', 'windows']:
