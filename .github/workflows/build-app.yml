@@ -48,6 +48,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Install Inno Setup
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
       - name: Install Linux dependencies
         if: matrix.target == 'linux'
         run: |
@@ -70,18 +74,27 @@ jobs:
       - run: flutter pub get
       - name: Build and validate release
         run: python scripts/package_release.py ${{ matrix.target }}
+      - name: Verify Windows installation, upgrade, engine and uninstall
+        if: matrix.target == 'windows'
+        run: python scripts/verify_windows_setup.py
       - name: Test packaged download engine
-        if: matrix.target == 'linux' || matrix.target == 'windows' || matrix.target == 'macos'
+        if: matrix.target == 'linux' || matrix.target == 'macos'
         env:
           DW_LIB_PATH: >-
             ${{ github.workspace }}/${{ fromJSON('{
               "macos":"build/macos/Build/Products/Release/download_app.app/Contents/Frameworks/download-macos-universal.dylib",
-              "linux":"build/linux/x64/release/bundle/lib/download-linux-x64.so",
-              "windows":"build/windows/x64/runner/Release/download-windows-x64.dll"
+              "linux":"build/linux/x64/release/bundle/lib/download-linux-x64.so"
             }')[matrix.target] }}
         run: flutter test test/startup_ffi_test.dart
+      - uses: actions/upload-artifact@v7
+        if: inputs.upload_artifacts && matrix.target == 'windows'
+        with:
+          path: build/distribution/*-windows-x64-setup.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/upload-artifact@v4
-        if: inputs.upload_artifacts
+        if: inputs.upload_artifacts && matrix.target != 'windows'
         with:
           name: release-${{ matrix.target }}
           path: build/distribution/*

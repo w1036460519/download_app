@@ -2,8 +2,10 @@
 """构建并校验轻取发布包。示例：python3 scripts/package_release.py linux"""
 
 import argparse
+import os
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -118,6 +120,52 @@ def package_apple(app, target, staging):
     return artifact
 
 
+def windows_version(pubspec):
+    match = re.search(
+        r"^version:[ \t]*['\"]?(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?(?:\+(\d+))?['\"]?[ \t]*(?:#.*)?$",
+        pubspec.read_text(encoding='utf-8'), re.MULTILINE)
+    if not match:
+        raise ValueError("无法读取 pubspec.yaml 的版本号")
+    base, suffix, build = match.groups()
+    numeric = f"{base}.{build or '0'}"
+    if any(int(part) > 65535 for part in numeric.split('.')):
+        raise ValueError(f"Windows 版本号各段必须在 0 到 65535 之间：{numeric}")
+    return base + (suffix or ''), numeric
+
+
+def find_iscc():
+    compiler = shutil.which('ISCC.exe')
+    if compiler:
+        return compiler
+    for key in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'):
+        if not os.environ.get(key):
+            continue
+        root = Path(os.environ[key])
+        if key == 'LOCALAPPDATA':
+            root /= 'Programs'
+        for path in sorted(root.glob('Inno Setup */ISCC.exe'), reverse=True):
+            if path.is_file():
+                return str(path)
+    raise FileNotFoundError("找不到 ISCC.exe，请安装 Inno Setup 6.3 或更高版本")
+
+
+def package_windows(bundle, arch, staging):
+    version, numeric = windows_version(PROJECT / 'pubspec.yaml')
+    name = f"轻取-{version}-windows-{arch}-setup"
+    setup_arch = {'x64': 'x64compatible', 'arm64': 'arm64'}[arch]
+    subprocess.run([
+        find_iscc(), '/Qp', f'/O{staging}', f'/DBundle={bundle}',
+        f'/DAppVersion={version}', f'/DFileVersion={numeric}',
+        f'/DSetupName={name}', f'/DSetupArch={setup_arch}',
+        PROJECT / 'windows/setup.iss',
+    ], check=True)
+    artifact = staging / f'{name}.exe'
+    with artifact.open('rb') as stream:
+        if stream.read(2) != b'MZ':
+            raise ValueError(f"安装程序格式错误：{artifact}")
+    return artifact
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=("android", "windows", "linux", "ios", "macos"))
@@ -160,9 +208,12 @@ def main():
                 windows = target == 'windows'
                 bundle = PROJECT / 'build' / target / arch / ('runner/Release' if windows else 'release/bundle')
                 check_bundle(bundle, target, arch)
-                name = f"轻取-{target}-{arch}"
-                artifact = Path(shutil.make_archive(str(staging / name), 'zip' if windows else 'gztar',
-                                                    root_dir=bundle.parent, base_dir=bundle.name))
+                if windows:
+                    artifact = package_windows(bundle, arch, staging)
+                else:
+                    name = f"轻取-{target}-{arch}"
+                    artifact = Path(shutil.make_archive(str(staging / name), 'gztar',
+                                                        root_dir=bundle.parent, base_dir=bundle.name))
             artifact.replace(OUTPUT / artifact.name)
             print(OUTPUT / artifact.name)
     except (OSError, KeyError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
