@@ -40,18 +40,16 @@ class HttpPartsCard extends StatelessWidget {
         Table(
           columnWidths: const {1: IntrinsicColumnWidth()},
           defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-          children: [for (final (index, part) in parts.indexed) _part(context, colors, index + 1, part)],
+          children: [for (final (index, part) in parts.indexed) _part(colors, index + 1, part)],
         ),
       ],
     );
   }
 
-  static TableRow _part(BuildContext context, AppColors colors, int number, HttpPart part) {
+  static TableRow _part(AppColors colors, int number, HttpPart part) {
     final size = part.end - part.start;
     final percent = FormatUtil.fileProgress(part.downloaded, size);
-    final color = part.downloaded == size
-        ? CupertinoColors.systemGreen.resolveFrom(context)
-        : CupertinoColors.systemBlue.resolveFrom(context);
+    final color = part.downloaded == size ? colors.success : colors.action;
     return TableRow(
       children: [
         ExcludeSemantics(

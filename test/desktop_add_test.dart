@@ -29,13 +29,66 @@ class _Handler extends Fake implements DownloadTaskHandler {
 }
 
 void main() {
+  testWidgets('桌面添加链接输入框聚焦时 Esc 关闭弹窗，重新打开不保留磁力链接', (tester) async {
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: Builder(
+          builder: (context) =>
+              CupertinoButton(onPressed: () => DesktopLinkDialog.show(context), child: const Text('打开')),
+        ),
+      ),
+    );
+    for (final value in ['magnet:?xt=urn:btih:test', '']) {
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      final field = find.byType(GlassTextArea);
+      expect(tester.widget<GlassTextArea>(field).controller!.text, isEmpty);
+      if (value.isNotEmpty) {
+        await tester.enterText(field, value);
+        await tester.pumpAndSettle();
+        expect(find.text('添加 1 个任务'), findsOneWidget);
+      }
+      expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(DesktopLinkDialog), findsNothing);
+      expect(find.text('打开').hitTestable(), findsOneWidget);
+    }
+  });
+
+  testWidgets('小窗口中加高的链接输入框仍能滚动到提交按钮', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(480, 300));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const CupertinoApp(home: DesktopLinkDialog()));
+    final field = find.byType(GlassTextArea);
+    expect(tester.widget<GlassTextArea>(field).minLines, 8);
+    expect(tester.widget<GlassTextArea>(field).maxLines, 9);
+    await tester.enterText(field, List.generate(10, (i) => 'https://example.com/$i').join('\n'));
+    await tester.pumpAndSettle();
+    final submit = find.text('添加 10 个任务');
+    await tester.ensureVisible(submit);
+    await tester.pumpAndSettle();
+    expect(submit.hitTestable(), findsOneWidget);
+  });
+
   testWidgets('链接去重和数量上限', (tester) async {
     await tester.pumpWidget(const CupertinoApp(home: DesktopLinkDialog()));
     final field = find.byType(GlassTextArea);
     expect(tester.getSize(field).width, lessThan(480));
+    expect(find.text('取消'), findsNothing);
+    expect(find.text('0 / 50'), findsNothing);
+    expect(find.text('已识别 0 个链接'), findsOneWidget);
+    final area = tester.widget<GlassTextArea>(field);
+    expect(area.textStyle?.fontSize, 13);
+    expect(area.placeholderStyle?.fontSize, area.textStyle?.fontSize);
+    expect(area.placeholderStyle?.height, area.textStyle?.height);
     await tester.enterText(field, 'https://example.com/a\nhttps://example.com/a\nmagnet:?xt=urn:btih:test');
     await tester.pump();
-    expect(find.text('添加 2 个任务'), findsOneWidget);
+    final count = find.text('已识别 2 个链接');
+    final submit = find.text('添加 2 个任务');
+    expect(find.text('2 / 50'), findsNothing);
+    expect(tester.getCenter(count).dy, closeTo(tester.getCenter(submit).dy, 1));
+    expect(tester.getTopRight(count).dx, lessThan(tester.getTopLeft(submit).dx));
     final original = tester.widget<GlassTextArea>(field);
     await tester.enterText(field, 'https://example.com/b\nhttps://example.com/c');
     await tester.pump();

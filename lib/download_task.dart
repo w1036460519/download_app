@@ -23,6 +23,7 @@ class DownloadTask extends ChangeNotifier {
   ///   - BT    任务：naturalKey = info_hash
   ///   - LOCAL 条目：naturalKey = root_name
   final TaskKey? key;
+  final String _magnetLink;
 
   /// 保存目录
   String savePath;
@@ -53,6 +54,7 @@ class DownloadTask extends ChangeNotifier {
 
   DownloadTask({
     this.key,
+    this._magnetLink = '',
     this.modifiedAtMs = 0,
     required this.savePath,
     this._rootName = '',
@@ -157,6 +159,29 @@ class DownloadTask extends ChangeNotifier {
   /// 注意：naturalKey 在 keyType 间不冲突（url / info_hash / root_name
   /// 三类取值域互不相交），所以用 naturalKey 字符串作主键不会跨类型冲突。
   String get taskId => key?.naturalKey ?? '';
+
+  /// 保留原始参数和编码。BT 任务的主键是哈希，不能直接作为下载链接。
+  String? downloadLink([TaskSnapshot? detail]) {
+    switch (key?.keyType) {
+      case kKeyTypeHttp:
+        return _httpLink;
+      case kKeyTypeBt:
+        for (final value in [detail?.magnetLink, latestSnapshot?.magnetLink, _magnetLink]) {
+          if (value != null && _magnetScheme.hasMatch(value)) return value;
+        }
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  static final _magnetScheme = RegExp(r'^magnet:', caseSensitive: false);
+  late final String? _httpLink = _validatedUrl(taskId);
+
+  static String? _validatedUrl(String value) {
+    final uri = Uri.tryParse(value);
+    return uri != null && (uri.isScheme('http') || uri.isScheme('https')) && uri.host.isNotEmpty ? value : null;
+  }
 
   /// 是否已完成
   bool get isCompleted => FormatUtil.taskFraction(progress) == 1;

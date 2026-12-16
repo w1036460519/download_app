@@ -1,44 +1,78 @@
 name: Build App
 
-# download_app 构建 CI
-# 原生库从 Rust Wrapper 的 GitHub Release 拉取（fetch_native_libs.py）。
-# 公开仓库匿名可用；闭源后在仓库 Secrets 配置 WRAPPER_TOKEN
-# （仅授予 Rust Wrapper 仓库只读 Contents 权限的 fine-grained PAT）。
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      upload_artifacts:
+        description: 上传校验通过的安装包
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
 
 jobs:
-  android:
-    name: Android (debug APK)
-    runs-on: ubuntu-latest
+  release:
+    name: Release (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: android
+            os: ubuntu-24.04
+          - target: linux
+            os: ubuntu-24.04
+            library: build/linux/x64/release/bundle/lib/download-linux-x64.so
+          - target: windows
+            os: windows-2022
+            library: build/windows/x64/runner/Release/download-windows-x64.dll
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v5
-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: actions/setup-java@v4
+        if: matrix.target == 'android'
         with:
           distribution: temurin
-          java-version: "17"
-
+          java-version: "21"
+      - name: Install Linux dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: "3.50.3"
           channel: stable
           cache: true
-
-      # 显式预拉取（早失败）；gradle preBuild 钩子会再跑一次，幂等跳过
-      - name: Fetch native libs
+      - name: Test packaging checks
+        run: python -m unittest discover -s scripts
+      # Desktop libraries are versioned in runner/. Android jniLibs are ignored.
+      - name: Fetch Android libraries
+        if: matrix.target == 'android'
         env:
-          # 闭源后：WRAPPER_TOKEN 为跨仓库只读 PAT；公开仓库留空走匿名
           GITHUB_TOKEN: ${{ secrets.WRAPPER_TOKEN }}
-        run: python3 scripts/fetch_native_libs.py --platform android
-
-      - name: Build APK
-        run: |
-          flutter pub get
-          flutter build apk --debug
-
+          WRAPPER_TAG: ${{ vars.WRAPPER_TAG }}
+        run: python scripts/fetch_native_libs.py --platform android
+      - run: flutter pub get
+      - name: Build and validate release
+        run: python scripts/package_release.py ${{ matrix.target }}
+      - name: Test packaged download engine
+        if: matrix.target != 'android'
+        env:
+          DW_LIB_PATH: ${{ github.workspace }}/${{ matrix.library }}
+        run: flutter test test/startup_ffi_test.dart
       - uses: actions/upload-artifact@v4
+        if: (github.event_name == 'workflow_dispatch' && inputs.upload_artifacts) || (github.event_name == 'push' && vars.UPLOAD_ARTIFACTS == 'true')
         with:
-          name: app-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: release-${{ matrix.target }}
+          path: build/distribution/*
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

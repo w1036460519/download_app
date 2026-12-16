@@ -1,0 +1,52 @@
+Animated Noto Emoji © Google — CC BY 4.0
+https://googlefonts.github.io/noto-emoji-files/?view=docs
+https://creativecommons.org/licenses/by/4.0/
+Original animations, files renamed only.
+
+鼠 rat U+1F400
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f400/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f400/512.gif
+
+牛 ox U+1F402
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f402/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f402/512.gif
+
+虎 tiger U+1F405
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f405/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f405/512.gif
+
+兔 rabbit U+1F407
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f407/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f407/512.gif
+
+龙 dragon U+1F409
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f409/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f409/512.gif
+
+蛇 snake U+1F40D
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f40d/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f40d/512.gif
+
+马 horse U+1F40E
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f40e/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f40e/512.gif
+
+羊 goat U+1F410
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f410/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f410/512.gif
+
+猴 monkey U+1F412
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f412/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f412/512.gif
+
+鸡 rooster U+1F413
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f413/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f413/512.gif
+
+狗 dog U+1F415
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f415/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f415/512.gif
+
+猪 pig U+1F416
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f416/lottie.json
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f416/512.gif

@@ -6,16 +6,17 @@
   # 自动检测当前宿主平台并同步（macOS/Linux/Windows）
   python3 scripts/fetch_native_libs.py
 
-  # 同步全平台（macOS + iOS + Android）
+  # 同步全平台
+  python3 scripts/fetch_native_libs.py --platform all
 
 
 用法模型（每次执行都会真实执行一次同步动作）：
 
 - 默认（无参数）  Release 模式：从 GitHub Release 下载当前宿主平台的库并覆盖安装。
 - --local [DIR]   调试模式：从本地 wrapper dist 目录复制覆盖（默认取
-                  ../../rust/download/dist，可指定其他目录）。无网络依赖，
+                  ../download_wrapper/dist，可指定其他目录）。无网络依赖，
                   wrapper 重编译后执行一次即完成同步。
-- --platform P    选择目标平台（auto / all / macos / ios / android），默认 auto。
+- --platform P    选择目标平台（auto / all / macos / ios / android / linux / windows），默认 auto。
 
 Token 解析链（闭源后需要）：--token > $GITHUB_TOKEN > $GH_TOKEN > `gh auth token` > 匿名。
 公开仓库匿名可用；闭源后配置仅授予 Rust Wrapper 仓库只读（Contents: Read）的
@@ -159,7 +160,7 @@ def gh_api(url: str, token: str | None, accept: str = "application/vnd.github+js
         "Accept": accept,
     })
     if token:
-        request.add_header("Authorization", f"Bearer {token}")
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=60, context=ssl_context()) as response:
             return response.read()
@@ -234,8 +235,15 @@ def sync_from_release(app_root: Path, release: dict, token: str | None,
                               accept="application/octet-stream")
                 archive.write_bytes(body)
                 with tarfile.open(archive, "r:gz") as tar:
-                    tar.extractall(tmp, filter="data")
-            except (RuntimeError, tarfile.TarError, OSError) as e:
+                    try:
+                        member = tar.getmember(target["lib"])
+                    except KeyError:
+                        member = tar.getmember("./" + target["lib"])
+                    if not member.isfile():
+                        raise RuntimeError(f"无效的库文件：{member.name}")
+                    with tar.extractfile(member) as source, (Path(tmp) / target["lib"]).open("wb") as out:
+                        shutil.copyfileobj(source, out)
+            except (KeyError, RuntimeError, tarfile.TarError, OSError) as e:
                 log("ERROR", f"下载/解压 {asset_name} 失败：{e}")
                 sys.exit(1)
             src = Path(tmp) / target["lib"]
@@ -262,10 +270,11 @@ def main() -> None:
     parser.add_argument("--platform", default="auto",
                         choices=["auto", "all", *INSTALL_TARGETS.keys()],
                         help="目标平台（auto=当前宿主，all=全部已配置平台）")
+    parser.add_argument("--arch", choices=("x64", "arm64"), help="仅同步指定架构的 Windows 或 Linux 库")
     parser.add_argument("--local", nargs="?", const="", metavar="DIR",
                         help="调试模式：从本地 wrapper dist 目录复制覆盖（默认取 "
-                             "../../rust/download/dist，可指定其他目录）")
-    parser.add_argument("--tag", help="钉住 Wrapper Release tag（默认最新正式 Wrapper Release）")
+                             "../download_wrapper/dist，可指定其他目录）")
+    parser.add_argument("--tag", default=os.environ.get("WRAPPER_TAG"), help="钉住 Wrapper Release tag（默认最新正式 Wrapper Release）")
     parser.add_argument("--token", help="GitHub token（默认走环境变量 / gh CLI）")
     args = parser.parse_args()
 
@@ -278,6 +287,9 @@ def main() -> None:
         platforms = [detect_platform()]
     else:
         platforms = [args.platform]
+
+    if args.arch and (len(platforms) != 1 or platforms[0] not in ("windows", "linux")):
+        parser.error("--arch 仅用于 Windows 或 Linux 单平台同步")
 
     # 解析 token（Release 模式需要）
     token = None
@@ -301,10 +313,12 @@ def main() -> None:
         if targets is None:
             log("ERROR", f"平台 {platform} 的安装目标尚未配置")
             sys.exit(1)
+        if args.arch:
+            targets = [t for t in targets if t["asset"] == f"{platform}-{args.arch}"]
         log("INFO", f"平台: {platform}")
 
         if args.local is not None:
-            local_dir = Path(args.local) if args.local else app_root.parents[2] / "rust" / "download" / "dist"
+            local_dir = Path(args.local) if args.local else app_root.parent / "download_wrapper" / "dist"
             sync_from_local(app_root, local_dir, targets)
         else:
             sync_from_release(app_root, release, token, targets)

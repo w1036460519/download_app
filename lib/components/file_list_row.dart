@@ -121,7 +121,7 @@ class FileListRow extends StatelessWidget {
             ListSelectionCheckbox(
               value: checked,
               tristate: true,
-              activeColor: CupertinoColors.systemBlue.resolveFrom(context),
+              activeColor: colors.action,
               onChanged: (_) => onToggle?.call(),
             ),
         ],

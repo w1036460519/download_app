@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/gestures.dart' show GestureBinding, PointerDeviceKind, PointerScrollEvent, PointerSignalEvent;
 
 import '../../engine/models/task_file.dart';
 import 'local_image.dart';
@@ -13,7 +12,6 @@ class ThumbnailStrip extends StatefulWidget {
     super.key,
     required this.files,
     required this.selected,
-    required this.desktop,
     required this.width,
     required this.onSelected,
     required this.retries,
@@ -21,14 +19,12 @@ class ThumbnailStrip extends StatefulWidget {
 
   final List<TaskFile> files;
   final int selected;
-  final bool desktop;
   final double width;
   final ValueChanged<int> onSelected;
   final Map<int, int> retries;
 
-  static double height(bool desktop) => desktop ? 64 : 52;
-  static double itemWidth(bool desktop) => height(desktop) + 2;
-  double get stride => itemWidth(desktop);
+  static const height = 52.0;
+  static const itemWidth = height + 2;
 
   @override
   State<ThumbnailStrip> createState() => _ThumbnailStripState();
@@ -38,7 +34,7 @@ class _ThumbnailStripState extends State<ThumbnailStrip> {
   late final _scroll = ScrollController(initialScrollOffset: _target, keepScrollOffset: false);
 
   double get _target {
-    final stride = widget.stride;
+    final stride = ThumbnailStrip.itemWidth;
     final end = math.max(0.0, stride * widget.files.length - widget.width);
     return ((widget.selected + .5) * stride - widget.width / 2).clamp(0.0, end);
   }
@@ -66,36 +62,21 @@ class _ThumbnailStripState extends State<ThumbnailStrip> {
     super.dispose();
   }
 
-  // 横向触控板由 ListView 处理。普通鼠标的纵向滚轮在此区域用于浏览小图。
-  void _wheel(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent || event.scrollDelta.dx != 0 || event.scrollDelta.dy == 0) return;
-    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-      if (_scroll.hasClients) _scroll.position.pointerScroll(event.scrollDelta.dy);
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
-    final behavior = ScrollConfiguration.of(context);
     return SizedBox(
       width: widget.width,
-      height: ThumbnailStrip.height(widget.desktop),
-      child: Listener(
-        onPointerSignal: widget.desktop ? _wheel : null,
-        child: ScrollConfiguration(
-          behavior: behavior.copyWith(
-            scrollbars: false,
-            dragDevices: {...behavior.dragDevices, PointerDeviceKind.mouse},
-          ),
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            controller: _scroll,
-            padding: EdgeInsets.zero,
-            itemCount: widget.files.length,
-            itemExtent: widget.stride,
-            scrollCacheExtent: ScrollCacheExtent.pixels(widget.stride),
-            itemBuilder: _thumbnail,
-          ),
+      height: ThumbnailStrip.height,
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+        child: ListView.builder(
+          scrollDirection: Axis.horizontal,
+          controller: _scroll,
+          padding: EdgeInsets.zero,
+          itemCount: widget.files.length,
+          itemExtent: ThumbnailStrip.itemWidth,
+          scrollCacheExtent: ScrollCacheExtent.pixels(ThumbnailStrip.itemWidth),
+          itemBuilder: _thumbnail,
         ),
       ),
     );
@@ -124,11 +105,7 @@ class _ThumbnailStripState extends State<ThumbnailStrip> {
               position: DecorationPosition.foreground,
               decoration: BoxDecoration(color: selected ? CupertinoColors.transparent : const Color(0x33000000)),
               child: SizedBox.expand(
-                child: LocalImage.thumbnail(
-                  key: ValueKey((file.fullPath, widget.retries[index])),
-                  path: file.fullPath,
-                  desktop: widget.desktop,
-                ),
+                child: LocalImage.thumbnail(key: ValueKey((file.fullPath, widget.retries[index])), path: file.fullPath),
               ),
             ),
           ),

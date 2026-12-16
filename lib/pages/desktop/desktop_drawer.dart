@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+
+import '../../utils/app_colors.dart';
 
 /// 遮罩覆盖整个应用，只有抽屉自身参与滑动，列表保留原有布局和滚动位置。
 class DesktopDrawer extends StatelessWidget {
@@ -37,10 +38,10 @@ class DesktopDrawer extends StatelessWidget {
         autofocus: true,
         child: LayoutBuilder(
           builder: (_, constraints) => SizedBox(
-            width: (constraints.maxWidth * .42).clamp(420.0, 620.0),
+            width: (constraints.maxWidth * .48).clamp(480.0, 720.0),
             height: double.infinity,
-            child: GlassContainer(
-              shape: const LiquidRoundedRectangle(borderRadius: 0),
+            child: ColoredBox(
+              color: AppColors(context).surface,
               child: SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.all(18),

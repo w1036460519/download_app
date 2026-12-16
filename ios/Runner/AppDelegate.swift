@@ -3,6 +3,7 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var playerBrightness: PlayerBrightness?
   private var fileImport: FileImport?
 
   override func application(
@@ -14,6 +15,7 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    playerBrightness = PlayerBrightness(messenger: engineBridge.applicationRegistrar.messenger())
     fileImport = FileImport(messenger: engineBridge.applicationRegistrar.messenger())
     let channel = FlutterMethodChannel(
       name: "leopard/disk_space",

@@ -237,6 +237,7 @@ class DownloadTaskHandler {
       totalDone: s.totalDone,
       downloadRate: s.downloadRate,
       uploadRate: s.uploadRate,
+      magnetLink: s.magnetLink,
     );
   }
 

@@ -156,8 +156,8 @@ class _MultilineInputState extends State<MultilineInput> {
                 runSpacing: 8,
                 children: [
                   _button(colors, '换行', () => _insertText('\n')),
-                  _button(colors, '删除行', hasText ? _deleteCurrentLine : null, color: colors.destructiveLabel),
-                  _button(colors, '清空', hasText ? _controller.clear : null, color: colors.destructiveLabel),
+                  _button(colors, '删除行', hasText ? _deleteCurrentLine : null, color: colors.destructive),
+                  _button(colors, '清空', hasText ? _controller.clear : null, color: colors.destructive),
                   _button(colors, '粘贴', _paste),
                 ],
               ),

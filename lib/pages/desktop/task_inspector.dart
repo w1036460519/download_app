@@ -31,7 +31,7 @@ class DesktopTaskInspector extends StatelessWidget {
   final Widget? files;
   final int tab;
   final ValueChanged<int> onTab;
-  final VoidCallback onCopy;
+  final ValueChanged<String> onCopy;
   final VoidCallback onClose;
 
   bool get isBt => task.key?.keyType == kKeyTypeBt;
@@ -86,6 +86,7 @@ class DesktopTaskInspector extends StatelessWidget {
     return SingleChildScrollView(
       key: const PageStorageKey('desktop-task-properties'),
       primary: false,
+      padding: const EdgeInsetsDirectional.only(end: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 16,
@@ -104,6 +105,7 @@ class DesktopTaskInspector extends StatelessWidget {
   }
 
   Widget _properties(AppColors c, TaskSnapshot? detail, int parts) {
+    final link = task.downloadLink(detail);
     final path = detail?.savePath ?? task.savePath;
     final size = detail?.totalSize ?? task.totalSize;
     final done = detail?.totalDone ?? task.totalDone;
@@ -115,18 +117,14 @@ class DesktopTaskInspector extends StatelessWidget {
     };
     final style = c.itemMetadataStyle.copyWith(fontSize: 13);
     final progress = FormatUtil.taskFraction(task.progress);
-    Widget field(String label, String value, {bool copy = false, double? fraction}) => SizedBox(
+    Widget field(String label, String value, {String? copyLabel, double? fraction}) => SizedBox(
       height: 26,
       child: Row(
         children: [
           SizedBox(width: 76, child: Text(label, style: style)),
           if (fraction != null) ...[
             Expanded(
-              child: CupertinoLinearActivityIndicator(
-                height: 4,
-                progress: fraction,
-                color: status == TaskStatus.downloading ? c.action : c.disabled,
-              ),
+              child: CupertinoLinearActivityIndicator(height: 4, progress: fraction, color: c.progressColor(status)),
             ),
             SizedBox(
               width: 64,
@@ -148,13 +146,13 @@ class DesktopTaskInspector extends StatelessWidget {
                 ),
               ),
             ),
-          if (copy)
+          if (copyLabel != null)
             DesktopNameTooltip.action(
-              message: '复制路径',
+              message: copyLabel,
               child: CupertinoButton(
                 padding: EdgeInsets.zero,
                 minimumSize: const Size.square(26),
-                onPressed: onCopy,
+                onPressed: () => onCopy(value),
                 child: Icon(CupertinoIcons.doc_on_doc, size: 15, color: c.action),
               ),
             ),
@@ -168,7 +166,8 @@ class DesktopTaskInspector extends StatelessWidget {
         field('任务状态', status.description),
         if (!completed) field('下载进度', progress == null ? '—' : FormatUtil.taskProgress(progress), fraction: progress),
         field('下载大小', completed ? FormatUtil.size(size) : '${FormatUtil.size(done)} / ${FormatUtil.size(size)}'),
-        field('保存位置', path.isEmpty ? '—' : path, copy: path.isNotEmpty),
+        field('保存位置', path.isEmpty ? '—' : path, copyLabel: path.isNotEmpty ? '复制路径' : null),
+        if (link != null) field('下载链接', link, copyLabel: '复制下载链接'),
         field('传输协议', protocol),
         if (isBt) field('已选文件', '$fileCount 项') else if (parts > 0) field('下载线程', '$parts 个'),
         field('最高速度', FormatUtil.speed(detail?.maxDownloadRate ?? -1)),
@@ -189,10 +188,9 @@ class DesktopTaskInspector extends StatelessWidget {
         Text('实时速度', style: c.itemNameStyle.copyWith(fontSize: 13)),
         DownloadSpeedChart(
           height: 152,
+          compactTooltip: true,
           samples: detail?.downloadRateHistory ?? const [],
           uploadSamples: isBt ? detail?.uploadRateHistory ?? const [] : const [],
-          color: c.action,
-          uploadColor: c.uploadData,
           completed: completed,
         ),
       ],
@@ -212,7 +210,7 @@ class DesktopTaskInspector extends StatelessWidget {
                 child: CupertinoLinearActivityIndicator(
                   height: 4,
                   progress: part.fraction,
-                  color: part.downloaded == part.end - part.start ? c.uploadData : c.action,
+                  color: part.downloaded == part.end - part.start ? c.success : c.action,
                 ),
               ),
               SizedBox(

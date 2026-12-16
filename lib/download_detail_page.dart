@@ -15,6 +15,7 @@ import 'download_task.dart';
 import 'engine/download_task_handler.dart';
 import 'engine/download_wrapper_binding.dart';
 import 'log_manager.dart';
+import 'pages/desktop/feedback.dart';
 import 'pages/desktop/task_inspector.dart';
 import 'pages/desktop/task_files.dart';
 import 'task_status.dart';
@@ -164,14 +165,20 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     }
   }
 
-  Future<void> _showError(String message) => showCupertinoDialog<void>(
-    context: context,
-    builder: (context) => CupertinoAlertDialog(
-      title: const Text('操作失败'),
-      content: Text(message),
-      actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(context), child: const Text('好'))],
-    ),
-  );
+  Future<void> _showError(String message) async {
+    if (widget.onCollapse != null) {
+      desktopError(context, message);
+      return;
+    }
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        title: const Text('操作失败'),
+        content: Text(message),
+        actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(context), child: const Text('好'))],
+      ),
+    );
+  }
 
   Future<void> _deleteTask() async {
     final deleteFiles = await confirmTaskDeletion(context, 1);
@@ -196,7 +203,12 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   Widget _control(IconData icon, String title, VoidCallback? action, {bool destructive = false}) {
     final colors = AppColors(context);
     final enabledColor = destructive ? colors.destructive : colors.action;
-    final color = action == null ? colors.disabled : enabledColor;
+    final iconColor = action == null ? colors.disabled : enabledColor;
+    final labelColor = action == null
+        ? colors.disabled
+        : destructive
+        ? colors.destructive
+        : colors.actionLabel;
     return GlassButton.custom(
       size: GlassButtonSize.medium,
       height: 44,
@@ -210,11 +222,11 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 20, color: color),
+          Icon(icon, size: 20, color: iconColor),
           const SizedBox(width: 6),
           Text(
             title,
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: color),
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: labelColor),
           ),
         ],
       ),
@@ -236,7 +248,12 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       _dismissToast ??= GlassToast.show(context, message: '已复制', duration: Duration.zero, dismissible: false);
       _copyToastTimer = Timer(const Duration(seconds: 2), _hideToast);
     } catch (error) {
-      if (mounted) await _showError('复制失败：$error');
+      if (!mounted) return;
+      if (widget.onCollapse != null) {
+        desktopError(context, '复制失败', error);
+      } else {
+        await _showError('复制失败：$error');
+      }
     }
   }
 
@@ -326,7 +343,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   }
 
   Future<void> _updateFileSelection(TaskKey key, int index, {required bool selected}) async {
-    HapticFeedback.mediumImpact();
+    if (widget.onCollapse == null) HapticFeedback.mediumImpact();
     final indexes = {
       for (final file in _files)
         if (file.fileIndex >= 0 && (file.prioritize ?? 4) > 0) file.fileIndex,
@@ -357,17 +374,19 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       final String error => Center(
         child: CupertinoButton(
           onPressed: () {
-            HapticFeedback.mediumImpact();
+            if (widget.onCollapse == null) HapticFeedback.mediumImpact();
             setState(_loadDetail);
           },
-          child: Text('$error，点按重试'),
+          minimumSize: widget.onCollapse == null ? null : Size.zero,
+          child: widget.onCollapse == null
+              ? Text('$error，点按重试')
+              : const Text('读取失败，点击重试', style: TextStyle(fontSize: 13)),
         ),
       ),
       null when data.files.isEmpty => const Center(child: Text('暂无文件')),
       null when widget.onCollapse != null => DesktopTaskFiles(
         files: data.files,
         onPlay: status == TaskStatus.deleting ? null : _playFile,
-        onViewImage: status == TaskStatus.deleting ? null : _viewImage,
         fileAction: status == TaskStatus.deleting ? null : _fileAction,
       ),
       null => TorrentFilePage(
@@ -458,6 +477,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       ),
     );
     return GlassScaffold(
+      statusBarStyle: GlassStatusBarStyle.auto,
       appBar: appBar,
       body: SafeArea(
         top: false,
@@ -509,7 +529,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       files: _showFiles ? _fileContent(status) : null,
       tab: _selectedTab,
       onTab: _selectTab,
-      onCopy: () => _copyValue(_detail?.savePath ?? widget.task.savePath),
+      onCopy: _copyValue,
       onClose: widget.onCollapse!,
     );
   }
@@ -559,7 +579,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
           child: CupertinoLinearActivityIndicator(
             height: 4,
             progress: progress ?? 0,
-            color: completed ? colors.success : colors.action,
+            color: colors.progressColor(status),
           ),
         ),
         const SizedBox(height: 8),
@@ -581,8 +601,6 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       samples: _detail?.downloadRateHistory ?? const [],
       uploadSamples: isBt ? _detail?.uploadRateHistory ?? const [] : const [],
       completed: _currentStatus(widget.task) == TaskStatus.completed,
-      color: CupertinoColors.systemBlue.resolveFrom(context),
-      uploadColor: CupertinoColors.systemGreen.resolveFrom(context),
     );
   }
 
@@ -591,7 +609,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     final detail = _detail;
     final status = _currentStatus(task);
     final name = detail?.name ?? task.name;
-    final magnetLink = detail?.magnetLink ?? '';
+    final link = task.downloadLink(detail);
     final path = detail?.savePath ?? task.savePath;
     final totalSize = detail?.totalSize ?? task.totalSize;
     final totalDone = detail?.totalDone ?? task.totalDone;
@@ -607,7 +625,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       children: [
         _row(context, '名称', name, copyable: true),
         _row(context, '保存路径', path, copyable: true),
-        if (magnetLink.startsWith('magnet:')) _row(context, '链接', magnetLink, copyable: true),
+        if (link != null) _row(context, '下载链接', link, copyable: true),
         _row(context, '任务大小', FormatUtil.size(totalSize)),
         if (!completed) _row(context, '已下载', FormatUtil.size(totalDone)),
         _row(context, downloading ? '下载速度' : '最大下载速度', FormatUtil.speed(downloadRate)),

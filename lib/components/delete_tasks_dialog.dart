@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../utils/app_colors.dart';
 import 'list_selection_checkbox.dart';
 
 /// 返回是否同时删除文件，取消时返回 null。
@@ -29,10 +30,7 @@ Future<bool?> confirmTaskDeletion(BuildContext context, int taskCount) {
               mainAxisSize: MainAxisSize.min,
               spacing: 8,
               children: [
-                ListSelectionIcon(
-                  value: deleteFiles,
-                  activeColor: CupertinoColors.systemBlue.resolveFrom(context),
-                ),
+                ListSelectionIcon(value: deleteFiles, activeColor: AppColors(context).action),
                 Flexible(child: Text('同时删除文件', style: DefaultTextStyle.of(context).style)),
               ],
             ),
@@ -44,7 +42,7 @@ Future<bool?> confirmTaskDeletion(BuildContext context, int taskCount) {
       GlassDialogAction(label: '取消', onPressed: () => navigator.pop()),
       GlassDialogAction(
         label: '删除',
-        isDestructive: true,
+        foregroundColor: AppColors(context).destructive,
         onPressed: () {
           HapticFeedback.mediumImpact();
           navigator.pop(deleteFiles);

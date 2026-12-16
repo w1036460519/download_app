@@ -75,6 +75,16 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
 
+# Flutter passes the target architecture, which can differ from the host.
+if(NOT FLUTTER_TARGET_PLATFORM MATCHES "^windows-(x64|arm64)$")
+  message(FATAL_ERROR "Unsupported download engine target: ${FLUTTER_TARGET_PLATFORM}")
+endif()
+set(DOWNLOAD_ENGINE "${CMAKE_CURRENT_SOURCE_DIR}/runner/download-${FLUTTER_TARGET_PLATFORM}.dll")
+if(NOT EXISTS "${DOWNLOAD_ENGINE}")
+  message(FATAL_ERROR "Missing ${DOWNLOAD_ENGINE}. Run python scripts/fetch_native_libs.py --platform windows")
+endif()
+install(FILES "${DOWNLOAD_ENGINE}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 

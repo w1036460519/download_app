@@ -15,10 +15,10 @@ enum FileCategory {
 
   final String label;
 
-  Color get color => switch (this) {
-    video => const Color(0xFF1296DB),
-    image => const Color(0xFFFFC757),
-    other => const Color(0xFFCCCCCC),
+  Color color(AppColors colors) => switch (this) {
+    video => colors.videoAccent,
+    image => colors.imageAccent,
+    other => colors.unknownAccent,
   };
 
   static FileCategory of(TaskFile file) {
@@ -64,7 +64,7 @@ class FileOperations extends StatelessWidget {
                     if (index > 0) const SizedBox(width: 2),
                     Expanded(
                       flex: sizes[segments[index]]!,
-                      child: ColoredBox(color: segments[index].color),
+                      child: ColoredBox(color: segments[index].color(colors)),
                     ),
                   ],
                 ],
@@ -83,7 +83,7 @@ class FileOperations extends StatelessWidget {
                   children: [
                     TextSpan(
                       text: '● ',
-                      style: TextStyle(color: category.color),
+                      style: TextStyle(color: category.color(colors)),
                     ),
                     TextSpan(
                       text: '${category.label} ${FormatUtil.size(sizes[category]!)}',

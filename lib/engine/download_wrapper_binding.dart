@@ -113,6 +113,10 @@ class DownloadWrapperBinding {
     };
     debugPrint('[DownloadWrapper] libName=$name');
     try {
+      // 桌面发布包以可执行文件为基准，启动目录和 Flutter 引擎的 RUNPATH 均不可靠。
+      final directory = p.dirname(Platform.resolvedExecutable);
+      if (Platform.isLinux) return DynamicLibrary.open(p.join(directory, 'lib', name));
+      if (Platform.isWindows) return DynamicLibrary.open(p.join(directory, name));
       return DynamicLibrary.open(name);
     } on ArgumentError {
       if (Platform.isMacOS) return DynamicLibrary.process();

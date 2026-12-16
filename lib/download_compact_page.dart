@@ -5,6 +5,7 @@ import 'package:download_app/utils/file_icon.dart';
 import 'package:download_app/utils/format_util.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 import 'components/add_task_dialog.dart';
@@ -17,9 +18,13 @@ import 'components/task_status_row.dart';
 import 'download_detail_page.dart';
 import 'download_task.dart';
 import 'engine/download_task_handler.dart';
+import 'engine/download_wrapper_binding.dart' show DownloadWrapperBinding;
+import 'pages/desktop/feedback.dart';
+import 'pages/desktop/action_button.dart';
 import 'pages/desktop/delete_tasks_dialog.dart';
 import 'pages/desktop/desktop_drawer.dart';
 import 'pages/desktop/disk_icon.dart';
+import 'pages/desktop/hover_row.dart';
 import 'pages/desktop/name_tooltip.dart';
 import 'pages/desktop/task_toolbar.dart';
 import 'settings_manager.dart';
@@ -56,6 +61,13 @@ enum DownloadFilterEnum {
     completed => task.taskStatus == TaskStatus.completed,
   };
 }
+
+String _transferStatus(int count, int resolving) => switch ((count, resolving)) {
+  (0, 0) => '暂无传输任务',
+  (0, final resolving) => '$resolving 个任务正在解析',
+  (final downloading, 0) => '$downloading 个任务正在传输',
+  (final downloading, final resolving) => '$downloading 个传输中 · $resolving 个解析中',
+};
 
 class _DownloadCompactPageState extends State<DownloadCompactPage> {
   DownloadFilterEnum _selectedFilterEnum = DownloadFilterEnum.all;
@@ -110,7 +122,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     final tasks = _getTasks;
     if (widget.desktop) return _desktop(context, tasks);
     final safeArea = MediaQuery.paddingOf(context);
-    final backgroundColor = CupertinoColors.systemBackground.resolveFrom(context);
+    final backgroundColor = AppColors(context).page;
     final appBar = _buildNavigationBar(context, tasks);
     final optBar = _buildBottomOperationBar(context);
     final btmBar = widget.bottomBar;
@@ -217,7 +229,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
                     exitSelection: true,
                   );
                 },
-                child: Text(pause ? '暂停所选' : '继续所选', style: operationTS.copyWith(color: colors.action)),
+                child: Text(pause ? '暂停所选' : '继续所选', style: operationTS.copyWith(color: colors.actionLabel)),
               ),
               CupertinoButton(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -300,12 +312,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
           valueListenable: _transfer,
           builder: (context, value, _) {
             final active = value.count > 0 || value.resolving > 0;
-            final status = switch ((value.count, value.resolving)) {
-              (0, 0) => '暂无传输任务',
-              (0, final resolving) => '$resolving 个任务正在解析',
-              (final downloading, 0) => '$downloading 个任务正在传输',
-              (final downloading, final resolving) => '$downloading 个传输中 · $resolving 个解析中',
-            };
+            final status = _transferStatus(value.count, value.resolving);
             final statusColor = active ? colors.success : colors.secondary;
             return Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -548,7 +555,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     final bool selected = _isSelectMode && _selectedTasks.contains(task);
     final trailing = _buildTaskTrailing(context, task);
     return Container(
-      color: selected ? CupertinoColors.systemFill.resolveFrom(context) : null,
+      color: selected ? colors.selectedRowFill : null,
       child: GlassListTile(
         semanticsChecked: _isSelectMode && task.taskStatus != TaskStatus.deleting ? selected : null,
         allowsFullSwipe: false,
@@ -604,10 +611,10 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   }
 
   Widget _taskProgress(BuildContext context) {
-    final (progress, active) = context.select(
-      (DownloadTask task) => (FormatUtil.taskFraction(task.progress), task.isDownloading),
+    final (progress, status) = context.select(
+      (DownloadTask task) => (FormatUtil.taskFraction(task.progress), task.taskStatus),
     );
-    if (progress == 1) return const SizedBox.shrink();
+    if (status == TaskStatus.completed) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 5),
       child: Semantics(
@@ -617,7 +624,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
         child: CupertinoLinearActivityIndicator(
           height: 4,
           progress: progress ?? 0,
-          color: (active ? CupertinoColors.systemBlue : CupertinoColors.inactiveGray).resolveFrom(context),
+          color: AppColors(context).progressColor(status),
         ),
       ),
     );
@@ -642,10 +649,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       return SizedBox.square(
         dimension: 44,
         child: Center(
-          child: ListSelectionIcon(
-            value: _selectedTasks.contains(task),
-            activeColor: CupertinoColors.systemBlue.resolveFrom(context),
-          ),
+          child: ListSelectionIcon(value: _selectedTasks.contains(task), activeColor: AppColors(context).action),
         ),
       );
     }
@@ -667,9 +671,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       return SizedBox(
         width: 44,
         height: 44,
-        child: Center(
-          child: Icon(CupertinoIcons.clock, size: 26, color: CupertinoColors.systemGrey.resolveFrom(context)),
-        ),
+        child: Center(child: Icon(CupertinoIcons.clock, size: 26, color: AppColors(context).secondary)),
       );
     }
 
@@ -678,9 +680,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       return SizedBox(
         width: 44,
         height: 44,
-        child: Center(
-          child: CupertinoActivityIndicator(radius: 11, color: CupertinoColors.systemGrey.resolveFrom(context)),
-        ),
+        child: Center(child: CupertinoActivityIndicator(radius: 11, color: AppColors(context).secondary)),
       );
     }
     return SizedBox(width: 44, height: 44);
@@ -702,7 +702,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     final eligible = tasks.where(_canDeleteTask).toSet();
     if (eligible.isEmpty) return;
     final deleteFiles = widget.desktop
-        ? await confirmDesktopTaskDeletion(context, eligible.length, eligible.first.name)
+        ? await confirmDesktopTaskDeletion(context, eligible.length)
         : await confirmTaskDeletion(context, eligible.length);
     if (deleteFiles != null && mounted) {
       await _operateTasks(eligible, _TaskOperation.delete, deleteFiles: deleteFiles, exitSelection: true);
@@ -790,8 +790,16 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
         if (mounted) setState(() => _pendingActions.remove(task));
       }
     }
-    // if (exitSelection && mounted && _isSelectMode) _exitSelectMode();
     if (errors.isNotEmpty && mounted) {
+      if (widget.desktop) {
+        final action = switch (operation) {
+          _TaskOperation.delete => '删除',
+          _TaskOperation.resume => '继续',
+          _TaskOperation.pause => '暂停',
+        };
+        desktopError(context, '${errors.length} 项任务$action失败', errors.take(5).join('\n'));
+        return;
+      }
       await showCupertinoDialog<void>(
         context: context,
         builder: (context) => CupertinoAlertDialog(

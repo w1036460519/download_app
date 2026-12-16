@@ -12,6 +12,7 @@ import '../../utils/app_colors.dart';
 import '../../utils/file_icon.dart';
 import '../../utils/format_util.dart';
 import 'disk_icon.dart';
+import 'feedback.dart';
 import 'file_entry.dart';
 import 'name_tooltip.dart';
 
@@ -36,14 +37,7 @@ class DesktopFileDialog extends StatefulWidget {
       );
     } catch (e) {
       if (!context.mounted) return;
-      await showCupertinoDialog<void>(
-        context: context,
-        builder: (ctx) => CupertinoAlertDialog(
-          title: const Text('无法打开种子文件'),
-          content: Text('$e'),
-          actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(ctx), child: const Text('好'))],
-        ),
-      );
+      desktopError(context, '无法打开种子文件', e);
     }
   }
 
@@ -104,7 +98,8 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
       root = DesktopFileEntry.fromFiles(result.files);
       selected.addAll(root.files);
     } catch (e) {
-      error = '解析失败：$e';
+      if (mounted) desktopError(context, '无法解析种子文件', e);
+      error = '请重新选择种子文件';
     } finally {
       if (mounted) setState(() => parsing = false);
     }
@@ -116,7 +111,7 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
     try {
       await work();
     } catch (e) {
-      error = '操作失败：$e';
+      if (mounted) desktopError(context, '操作失败', e);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -178,27 +173,15 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
     final locked = busy || parsing;
     final canAdd = !locked && selected.isNotEmpty;
     const shape = LiquidRoundedRectangle(borderRadius: 8);
-    Widget button(String text, VoidCallback? tap, {double width = 66, bool primary = false, bool outlined = false}) =>
-        GlassButton.custom(
-          tintColor: outlined ? c.action.withValues(alpha: .12) : null,
-          shape: shape,
-          width: width,
-          height: 30,
-          enabled: tap != null,
-          onTap: tap ?? () {},
-          style: primary ? GlassButtonStyle.prominent : GlassButtonStyle.clear,
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 13,
-              color: outlined && tap != null
-                  ? c.action
-                  : primary && tap != null
-                  ? CupertinoColors.white
-                  : c.label,
-            ),
-          ),
-        );
+    Widget button(String text, VoidCallback? tap, {double width = 66, bool primary = false}) => GlassButton.custom(
+      shape: shape,
+      width: width,
+      height: 30,
+      enabled: tap != null,
+      onTap: tap ?? () {},
+      style: primary ? GlassButtonStyle.prominent : GlassButtonStyle.clear,
+      child: Text(text, style: TextStyle(fontSize: 13, color: primary && tap != null ? c.onFilledAction : c.label)),
+    );
     Widget? quickSelect(FileCategory? category) {
       final group = category == null ? root.files : root.files.where((f) => FileCategory.of(f) == category).toList();
       if (category != null && group.isEmpty) return null;
@@ -358,23 +341,15 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
                                   style: c.itemMetadataStyle,
                                 ),
                               ),
-                              DecoratedBox(
-                                position: DecorationPosition.foreground,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: (locked ? c.secondary : c.action).withValues(alpha: .42)),
-                                ),
-                                child: button(
-                                  '重新选择',
-                                  locked
-                                      ? null
-                                      : () => run(() async {
-                                          final file = await DesktopFileDialog._pick();
-                                          if (file != null && mounted) await load(file);
-                                        }),
-                                  width: 84,
-                                  outlined: true,
-                                ),
+                              button(
+                                '重新选择',
+                                locked
+                                    ? null
+                                    : () => run(() async {
+                                        final file = await DesktopFileDialog._pick();
+                                        if (file != null && mounted) await load(file);
+                                      }),
+                                width: 84,
                               ),
                             ],
                           ),
@@ -443,10 +418,14 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
                                   mainAxisSize: MainAxisSize.min,
                                   spacing: 4,
                                   children: [
-                                    DesktopDiskIcon(size: 15, color: total > bytes ? c.error : c.secondary),
+                                    DesktopDiskIcon(size: 15, color: total > bytes ? c.warning : c.secondary),
                                     Text(
-                                      '可用 ${FormatUtil.size(bytes)}',
-                                      style: c.itemMetadataStyle.copyWith(color: total > bytes ? c.error : c.secondary),
+                                      total > bytes
+                                          ? '空间不足 · ${FormatUtil.size(bytes)} 可用'
+                                          : '可用 ${FormatUtil.size(bytes)}',
+                                      style: c.itemMetadataStyle.copyWith(
+                                        color: total > bytes ? c.warning : c.secondary,
+                                      ),
                                     ),
                                   ],
                                 ),

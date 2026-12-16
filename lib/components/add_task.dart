@@ -346,7 +346,6 @@ class _AddTaskState extends State<AddTask> {
                   height: 44,
                   shape: const LiquidRoundedRectangle(borderRadius: 22),
                   style: GlassButtonStyle.prominent,
-                  tintColor: colors.action,
                   enabled: !_busy,
                   onTap: _addLinks,
                   child: _downloadButtonContent('开始下载（${_links.length}）'),

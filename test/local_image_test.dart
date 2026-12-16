@@ -8,23 +8,17 @@ import 'package:download_app/components/viewer/local_image.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('手机和桌面的预览同时限制单帧像素和长边，不放大小图', () {
-    const mobile = ImagePreviewLimits.mobile;
-    const desktop = ImagePreviewLimits.desktop;
-    expect(mobile.target(64, 40), const Size(64, 40));
-    expect(mobile.target(10000, 1), const Size(4096, 1));
-    expect(desktop.target(10, 10000), const Size(8, 8192));
-    expect(mobile.target(4000, 2000), const Size(4000, 2000));
-    expect(desktop.target(8000, 8000), const Size(4000, 4000));
-    for (final limits in ImagePreviewLimits.values) {
-      final target = limits.target(12000, 8000);
-      expect(target.width * target.height, lessThanOrEqualTo(limits.previewPixels));
-      expect(target.aspectRatio, closeTo(1.5, .001));
-      expect(() => limits.target(0, 1), throwsException);
-      expect(() => limits.target(20000, 20000), throwsException);
-    }
-    expect(() => mobile.target(10001, 10000), throwsException);
-    expect(desktop.target(10001, 10000).isEmpty, isFalse);
+  test('手机的预览同时限制单帧像素和长边，不放大小图', () {
+    expect(ImagePreviewLimits.target(64, 40), const Size(64, 40));
+    expect(ImagePreviewLimits.target(10000, 1), const Size(4096, 1));
+    expect(ImagePreviewLimits.target(4000, 2000), const Size(4000, 2000));
+
+    final target = ImagePreviewLimits.target(12000, 8000);
+    expect(target.width * target.height, lessThanOrEqualTo(ImagePreviewLimits.previewPixels));
+    expect(target.aspectRatio, closeTo(1.5, .001));
+    expect(() => ImagePreviewLimits.target(0, 1), throwsException);
+    expect(() => ImagePreviewLimits.target(20000, 20000), throwsException);
+    expect(() => ImagePreviewLimits.target(10001, 10000), throwsException);
   });
 
   testWidgets('缩略图最多同时读取两项，移除排队的项不会阻塞主图', (tester) async {
@@ -38,7 +32,7 @@ void main() {
             textDirection: TextDirection.ltr,
             child: Stack(
               children: [
-                for (var i = 0; i < 5; i++) LocalImage.thumbnail(path: 'thumb-$i.png', desktop: false),
+                for (var i = 0; i < 5; i++) LocalImage.thumbnail(path: 'thumb-$i.png'),
                 LocalImage(path: 'main.png', onDimensions: (_) {}, onError: (_) {}),
               ],
             ),
@@ -71,10 +65,7 @@ void main() {
       Directionality(
         textDirection: TextDirection.ltr,
         child: Row(
-          children: [
-            for (final path in paths)
-              SizedBox.square(dimension: 60, child: LocalImage.thumbnail(path: path, desktop: true)),
-          ],
+          children: [for (final path in paths) SizedBox.square(dimension: 60, child: LocalImage.thumbnail(path: path))],
         ),
       ),
     );
@@ -111,7 +102,6 @@ void main() {
     final errors = <String>[];
     Widget preview(String path, {bool animate = true}) => LocalImage(
       path: path,
-      desktop: false,
       animate: animate,
       onDimensions: sizes.add,
       onDecodedSize: previews.add,
@@ -159,7 +149,7 @@ void main() {
     final sizes = <Size>[];
     final errors = <String>[];
     Widget preview(File file, {required bool active}) =>
-        LocalImage(path: file.path, desktop: false, animate: active, onDimensions: sizes.add, onError: errors.add);
+        LocalImage(path: file.path, animate: active, onDimensions: sizes.add, onError: errors.add);
     ui.Image frame() => tester.widget<RawImage>(find.byType(RawImage)).image!;
     await tester.pumpWidget(preview(file, active: false));
     await _waitFor(tester, () => sizes.isNotEmpty || errors.isNotEmpty);
@@ -178,7 +168,7 @@ void main() {
 
     Widget thumbnail(File source) => Directionality(
       textDirection: TextDirection.ltr,
-      child: LocalImage.thumbnail(path: source.path, desktop: false),
+      child: LocalImage.thumbnail(path: source.path),
     );
     await tester.pumpWidget(thumbnail(file));
     await _waitFor(tester, () => find.byType(RawImage).evaluate().isNotEmpty);

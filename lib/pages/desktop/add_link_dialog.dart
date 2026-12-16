@@ -1,15 +1,24 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../engine/download_task_handler.dart';
 import '../../settings_manager.dart';
 import '../../utils/app_colors.dart';
+import 'feedback.dart';
 
 class DesktopLinkDialog extends StatefulWidget {
   const DesktopLinkDialog({super.key});
 
-  static Future<void> show(BuildContext context) =>
-      showCupertinoDialog<void>(context: context, builder: (_) => const DesktopLinkDialog());
+  static Future<void> show(BuildContext context) => showCupertinoDialog<void>(
+    context: context,
+    builder: (context) => CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): () => Navigator.of(context).maybePop(),
+      },
+      child: const DesktopLinkDialog(),
+    ),
+  );
 
   @override
   State<DesktopLinkDialog> createState() => _DesktopLinkDialogState();
@@ -55,14 +64,7 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
       folder = await SettingsManager.instance.pickTaskFolder() ?? folder;
     } catch (e) {
       if (!mounted) return;
-      await showCupertinoDialog<void>(
-        context: context,
-        builder: (ctx) => CupertinoAlertDialog(
-          title: const Text('无法选择目录'),
-          content: Text('$e'),
-          actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(ctx), child: const Text('好'))],
-        ),
-      );
+      desktopError(context, '无法选择目录', e);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -100,6 +102,7 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
     final c = AppColors(context);
     final canSubmit = !busy && !invalid && links.isNotEmpty && links.length <= 50;
     const shape = LiquidRoundedRectangle(borderRadius: 8);
+    final linkStyle = TextStyle(fontSize: 13, height: 1.35, color: c.label);
     return PopScope(
       canPop: !busy,
       child: Center(
@@ -148,28 +151,18 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
                     enabled: !busy,
                     autocorrect: false,
                     enableSuggestions: false,
-                    minLines: 4,
-                    maxLines: 5,
+                    minLines: 8,
+                    maxLines: 9,
                     placeholder: '粘贴下载链接',
                     padding: const EdgeInsets.all(10),
-                    textStyle: TextStyle(fontSize: 14, color: c.label),
+                    textStyle: linkStyle,
+                    placeholderStyle: linkStyle.copyWith(color: c.secondary),
                     shape: const LiquidRoundedRectangle(borderRadius: 8),
                     onChanged: (text) {
                       final previous = (links.length, invalid, error);
                       parse(text);
                       if ((links.length, invalid, error) != previous) setState(() {});
                     },
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          error ?? '已识别 ${links.length} 个链接',
-                          style: c.itemMetadataStyle.copyWith(color: error == null ? c.secondary : c.error),
-                        ),
-                      ),
-                      Text('${links.length} / 50', style: c.itemMetadataStyle),
-                    ],
                   ),
                   CupertinoButton(
                     padding: EdgeInsets.zero,
@@ -193,17 +186,13 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
                   ),
                   GlassDivider(height: .5, color: c.separator),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
                     spacing: 10,
                     children: [
-                      GlassButton.custom(
-                        shape: shape,
-                        width: 72,
-                        height: 32,
-                        style: GlassButtonStyle.clear,
-                        enabled: !busy,
-                        onTap: () => Navigator.pop(context),
-                        child: Text('取消', style: TextStyle(color: c.label, fontSize: 13)),
+                      Expanded(
+                        child: Text(
+                          error ?? '已识别 ${links.length} 个链接',
+                          style: c.itemMetadataStyle.copyWith(color: error == null ? c.secondary : c.error),
+                        ),
                       ),
                       GlassButton.custom(
                         shape: shape,
@@ -216,7 +205,7 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
                             ? const CupertinoActivityIndicator()
                             : Text(
                                 links.isEmpty ? '添加任务' : '添加 ${links.length} 个任务',
-                                style: TextStyle(fontSize: 13, color: canSubmit ? CupertinoColors.white : c.label),
+                                style: TextStyle(fontSize: 13, color: canSubmit ? c.onFilledAction : c.label),
                               ),
                       ),
                     ],

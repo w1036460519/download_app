@@ -11,6 +11,7 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   FlMethodChannel* disk_channel;
+  FlMethodChannel* storage_channel;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -38,6 +39,45 @@ static void disk_space_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
         fl_method_call_respond_success(pending, bytes, nullptr);
       },
       g_object_ref(call));
+}
+
+// 未提供 access::can-trash 的文件系统返回未知，不允许直接删除。
+static void storage_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
+  FlValue* args = fl_method_call_get_args(call);
+  const char* method = fl_method_call_get_name(call);
+  if (fl_value_get_type(args) != FL_VALUE_TYPE_STRING ||
+      (g_strcmp0(method, "canTrash") && g_strcmp0(method, "moveToTrash"))) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  g_autoptr(GFile) file = g_file_new_for_path(fl_value_get_string(args));
+  if (g_strcmp0(method, "canTrash") == 0) {
+    g_file_query_info_async(
+        file, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+        G_PRIORITY_DEFAULT, nullptr,
+        [](GObject* source, GAsyncResult* result, gpointer data) {
+          g_autoptr(FlMethodCall) pending = FL_METHOD_CALL(data);
+          g_autoptr(GFileInfo) info = g_file_query_info_finish(G_FILE(source), result, nullptr);
+          g_autoptr(FlValue) value = nullptr;
+          if (info && g_file_info_has_attribute(info, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH)) {
+            value = fl_value_new_bool(g_file_info_get_attribute_boolean(
+                info, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH));
+          }
+          fl_method_call_respond_success(pending, value, nullptr);
+        }, g_object_ref(call));
+    return;
+  }
+  g_file_trash_async(file, G_PRIORITY_DEFAULT, nullptr,
+      [](GObject* source, GAsyncResult* result, gpointer data) {
+        g_autoptr(FlMethodCall) pending = FL_METHOD_CALL(data);
+        g_autoptr(GError) error = nullptr;
+        if (!g_file_trash_finish(G_FILE(source), result, &error)) {
+          fl_method_call_respond_error(pending, "trash", error->message, nullptr, nullptr);
+          return;
+        }
+        g_autoptr(FlValue) ok = fl_value_new_bool(TRUE);
+        fl_method_call_respond_success(pending, ok, nullptr);
+      }, g_object_ref(call));
 }
 
 // Called when first Flutter frame received.
@@ -102,6 +142,10 @@ static void my_application_activate(GApplication* application) {
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  self->storage_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "leopard/storage", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->storage_channel, storage_call, nullptr, nullptr);
   self->disk_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "leopard/disk_space", FL_METHOD_CODEC(codec));
@@ -152,6 +196,7 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_object(&self->storage_channel);
   g_clear_object(&self->disk_channel);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);

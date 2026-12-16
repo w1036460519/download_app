@@ -5,11 +5,11 @@ import 'package:download_app/components/local_image_viewer.dart';
 import 'package:download_app/components/middle_ellipsis_text.dart';
 import 'package:download_app/components/viewer/image_viewport.dart';
 import 'package:download_app/engine/models/task_file.dart';
-import 'package:flutter/gestures.dart' show PointerScrollEvent;
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassButtonStyle, GlassIconButton, GlassIconButtonShape;
+    show GlassAppBar, GlassAppBarSurfaceStyle, GlassButtonStyle, GlassIconButton, GlassIconButtonShape;
 
 final _source = File('assets/qingqu_app_icon.png').absolute;
 Finder get _mainImage => find.descendant(of: find.byType(PageView), matching: find.byType(RawImage));
@@ -35,6 +35,8 @@ Future<void> _waitFor(WidgetTester tester, Finder finder) async {
     await tester.pump(const Duration(milliseconds: 16));
   }
   expect(finder, findsOneWidget);
+  // 图片可能先于上下工具栏入场动画完成，等按钮到位再点击。
+  await tester.pump(const Duration(milliseconds: 250));
 }
 
 Future<void> _animate(WidgetTester tester) async {
@@ -81,6 +83,30 @@ void _expectToolbarButtons(WidgetTester tester, {required bool first, required b
 }
 
 void main() {
+  testWidgets('手机上下安全区不对称时原图和按钮放大后的图片都按整屏居中', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(390, 844), padding: EdgeInsets.only(top: 47, bottom: 34)),
+          child: LocalImageViewer(files: _photos(), initialIndex: 0),
+        ),
+      ),
+    );
+    await _waitFor(tester, _mainImage);
+    expect(_imageBounds(tester).$2.center, const Offset(195, 422));
+    for (var n = 0; n < 2; n++) {
+      await tester.tap(find.byIcon(CupertinoIcons.plus));
+      await _animate(tester);
+    }
+    final (canvas, image) = _imageBounds(tester);
+    expect(canvas, const Rect.fromLTRB(0, 0, 390, 844));
+    expect(image.center, canvas.center);
+    expect(image.top, lessThanOrEqualTo(canvas.top));
+    expect(image.bottom, greaterThanOrEqualTo(canvas.bottom));
+  });
+
   testWidgets('打开图片时保留原顺序并过滤重复、非图片和未下载完成的项', (tester) async {
     final files = _photos();
     final incomplete = TaskFile(
@@ -131,7 +157,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final files = List.generate(40, (i) => _photo('photo-$i.png', _source));
-    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: files, initialIndex: 36, desktop: false)));
+    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: files, initialIndex: 36)));
     await _animate(tester);
     await _waitFor(tester, _mainImage);
     expect(_strip, findsOneWidget);
@@ -152,33 +178,10 @@ void main() {
     expect(tester.widget<Semantics>(_thumbnail(36)).properties.selected, isFalse);
   });
 
-  testWidgets('桌面滚轮单独浏览缩略图，点击远处的图片直接跳转', (tester) async {
-    final files = List.generate(80, (i) => _photo('photo-$i.png', _source));
-    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: files, initialIndex: 0, desktop: true)));
-    await _waitFor(tester, _mainImage);
-    final pages = tester.widget<PageView>(find.byType(PageView)).controller!;
-    expect(_thumbnail(22), findsNothing);
-    await tester.sendEventToBinding(
-      PointerScrollEvent(position: tester.getCenter(_strip), scrollDelta: const Offset(0, 1320)),
-    );
-    await tester.pump();
-    expect(_thumbnail(0), findsNothing);
-    expect(_thumbnail(22).hitTestable(), findsOneWidget);
-    expect(pages.page, 0);
-    expect(find.text('1×'), findsOneWidget);
-    await tester.tap(_thumbnail(22));
-    await tester.pump();
-    expect(pages.page, 22);
-    await _animate(tester);
-    await _waitFor(tester, _mainImage);
-    expect(tester.widget<Semantics>(_thumbnail(22)).properties.selected, isTrue);
-    expect(tester.getCenter(_thumbnail(22)).dx, closeTo(tester.getCenter(_strip).dx, 1));
-  });
-
   testWidgets('手机横屏隐藏缩略图，保留工具栏翻页', (tester) async {
     await tester.binding.setSurfaceSize(const Size(844, 390));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 1, desktop: false)));
+    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 1)));
     await _waitFor(tester, _mainImage);
     expect(_strip, findsNothing);
     _expectToolbarButtons(tester, first: false, last: true);
@@ -189,7 +192,7 @@ void main() {
     const size = Size(320, 640);
     await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0, desktop: false)));
+    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0)));
     await _waitFor(tester, _mainImage);
     final canvas = find.byType(PageView);
     final initialRect = tester.getRect(canvas);
@@ -208,8 +211,8 @@ void main() {
     _expectToolbarButtons(tester, first: true, last: false);
   });
 
-  testWidgets('桌面每次逆时针旋转90度，四次恢复原方向', (tester) async {
-    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0, desktop: true)));
+  testWidgets('手机每次逆时针旋转90度，四次恢复原方向', (tester) async {
+    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0)));
     await _waitFor(tester, _mainImage);
     _expectToolbarButtons(tester, first: true, last: false);
     final header = _firstImageHeader(tester);
@@ -228,9 +231,7 @@ void main() {
     final files = _photos();
     tester
         .state<NavigatorState>(find.byType(Navigator))
-        .push<void>(
-          CupertinoPageRoute(builder: (_) => LocalImageViewer(files: files, initialIndex: 0, desktop: false)),
-        );
+        .push<void>(CupertinoPageRoute(builder: (_) => LocalImageViewer(files: files, initialIndex: 0)));
     await _animate(tester);
     await _waitFor(tester, _mainImage);
     await tester.tap(_close);
@@ -239,7 +240,7 @@ void main() {
   });
 
   testWidgets('跨越适配倍率、放大和平移时复用关闭按钮', (tester) async {
-    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0, desktop: false)));
+    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0)));
     await _waitFor(tester, _mainImage);
     await _animate(tester);
     List<GlassIconButton> buttons() => tester.widgetList<GlassIconButton>(find.byType(GlassIconButton)).toList();
@@ -258,10 +259,18 @@ void main() {
     expect(buttons(), original);
   });
 
-  testWidgets('手机单击隐藏控件后图片不跳动，点原操作栏位置可恢复控件', (tester) async {
+  testWidgets('手机控件显隐全程保持原图与放大平移后的图片位置和尺寸', (tester) async {
+    const channel = MethodChannel('leopard/player_window');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final fullscreen = <bool>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      fullscreen.add(call.arguments as bool);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0, desktop: false)));
+    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0)));
     await _waitFor(tester, _mainImage);
     final canvas = find.byType(PageView);
     for (final zoom in ['1×', '1.5×']) {
@@ -273,18 +282,38 @@ void main() {
       }
       final toolbar = tester.getCenter(find.text(zoom));
       final before = _imageBounds(tester);
+      final bar = tester.widget<GlassAppBar>(find.byType(GlassAppBar));
+      expect(bar.surfaceStyle, GlassAppBarSurfaceStyle.fullBlur);
+      expect(bar.automaticSurfaceVisibility, isFalse);
+      final headerY = tester.getCenter(_close).dy;
+      final stripY = tester.getCenter(_strip).dy;
       await tester.tap(canvas);
+      // 等待双击识别窗口结束，单击回调才会启动滑出动画。
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 1));
+      await tester.pump(const Duration(milliseconds: 110));
+      expect(tester.getCenter(_close).dy, lessThan(headerY));
+      expect(tester.getCenter(_strip).dy, greaterThan(stripY));
+      expect(tester.getCenter(find.text(zoom)).dy, greaterThan(toolbar.dy));
+      expect(_imageBounds(tester), before);
       await _animate(tester);
+      expect(find.byType(GlassAppBar), findsNothing);
       expect(_close, findsNothing);
       expect(_strip, findsNothing);
       expect(_rotationButton, findsNothing);
       expect(_imageBounds(tester), before);
+      expect(fullscreen.last, isTrue);
 
       await tester.tapAt(toolbar);
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 1));
+      await tester.pump(const Duration(milliseconds: 110));
+      expect(tester.getCenter(_close).dy, lessThan(headerY));
+      expect(tester.getCenter(_strip).dy, greaterThan(stripY));
+      expect(_imageBounds(tester), before);
       await _animate(tester);
       expect(_close, findsOneWidget);
       expect(_strip, findsOneWidget);
       expect(find.text(zoom), findsOneWidget);
+      expect(fullscreen.last, isFalse);
       expect(_imageBounds(tester), before);
     }
   });
@@ -292,7 +321,7 @@ void main() {
   testWidgets('手机双击放大后拖动不翻页，恢复适配后可左右切换', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0, desktop: false)));
+    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0)));
     await _waitFor(tester, _mainImage);
     final canvas = find.byType(PageView);
     Future<void> doubleTap() async {
@@ -318,7 +347,7 @@ void main() {
   testWidgets('手机双指横向张开能缩放，手势结束前后均不误切换图片', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0, desktop: false)));
+    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0)));
     await _waitFor(tester, _mainImage);
     final canvas = find.byType(PageView);
     final center = tester.getCenter(canvas);
@@ -339,109 +368,18 @@ void main() {
     expect(find.text('a.png'), findsOneWidget);
   });
 
-  testWidgets('桌面按钮与键盘可缩放、旋转和翻页，Esc 关闭查看器', (tester) async {
+  testWidgets('手机整图适配时下滑保留当前图片，点击关闭仍可返回文件页', (tester) async {
     final files = _photos();
     await tester.pumpWidget(const CupertinoApp(home: SizedBox.shrink()));
     final navigator = tester.state<NavigatorState>(find.byType(Navigator));
-    navigator.push<void>(
-      CupertinoPageRoute(builder: (_) => LocalImageViewer(files: files, initialIndex: 0, desktop: true)),
-    );
-    await _animate(tester);
-    await _waitFor(tester, _mainImage);
-    await tester.tap(find.byIcon(CupertinoIcons.plus));
-    await _animate(tester);
-    expect(find.text('1.5×'), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
-    await _animate(tester);
-    expect(find.text('1×'), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
-    await tester.pump();
-    final rotation = find.ancestor(of: _mainImage, matching: find.byType(RotatedBox)).first;
-    expect(tester.widget<RotatedBox>(rotation).quarterTurns, 3);
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await _animate(tester);
-    expect(find.text('b.png'), findsOneWidget);
-    await _waitFor(tester, _mainImage);
-    expect(tester.widget<RotatedBox>(rotation).quarterTurns, 0);
-    expect(tester.widget<Semantics>(_thumbnail(1)).properties.selected, isTrue);
-    expect(tester.widget<Semantics>(_thumbnail(0)).properties.selected, isFalse);
-    await tester.tap(find.byIcon(CupertinoIcons.chevron_left));
-    await _animate(tester);
-    expect(find.text('a.png'), findsOneWidget);
-    expect(_strip, findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await _animate(tester);
-    expect(find.byType(LocalImageViewer), findsNothing);
-  });
-
-  testWidgets('桌面左上翻上一张、右下翻下一张，首尾不越界，Esc 一次返回', (tester) async {
-    final files = _photos();
-    await tester.pumpWidget(const CupertinoApp(home: SizedBox.shrink()));
-    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
-    navigator.push<void>(
-      CupertinoPageRoute(builder: (_) => LocalImageViewer(files: files, initialIndex: 0, desktop: true)),
-    );
-    await _animate(tester);
-    await _waitFor(tester, _mainImage);
-    for (final (key, index) in [
-      (LogicalKeyboardKey.arrowUp, 0),
-      (LogicalKeyboardKey.arrowDown, 1),
-      (LogicalKeyboardKey.arrowRight, 1),
-      (LogicalKeyboardKey.arrowLeft, 0),
-      (LogicalKeyboardKey.arrowLeft, 0),
-      (LogicalKeyboardKey.arrowRight, 1),
-      (LogicalKeyboardKey.arrowDown, 1),
-      (LogicalKeyboardKey.arrowUp, 0),
-    ]) {
-      await tester.sendKeyEvent(key);
-      await _animate(tester);
-      expect(find.text(files[index].name), findsOneWidget, reason: key.keyLabel);
-      expect(tester.widget<Semantics>(_thumbnail(index)).properties.selected, isTrue);
-    }
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await _animate(tester);
-    expect(find.byType(LocalImageViewer), findsNothing);
-  });
-
-  testWidgets('滚轮达到八倍上限后可回到适配，隐藏控件时仍能切换图片', (tester) async {
-    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0, desktop: true)));
-    await _waitFor(tester, _mainImage);
-    final center = tester.getCenter(find.byType(PageView));
-    for (var i = 0; i < 6; i++) {
-      await tester.sendEventToBinding(PointerScrollEvent(position: center, scrollDelta: const Offset(0, -200)));
-      await tester.pump();
-    }
-    expect(find.text('8×'), findsOneWidget);
-    await tester.tap(find.text('8×'));
-    await _animate(tester);
-    expect(find.text('1×'), findsOneWidget);
-    final before = _imageBounds(tester);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-    await tester.pump();
-    expect(_rotationButton, findsNothing);
-    expect(_strip, findsNothing);
-    expect(_imageBounds(tester), before);
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await _animate(tester);
-    await _waitFor(tester, _mainImage);
-    final hidden = _imageBounds(tester);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-    await tester.pump();
-    expect(_imageBounds(tester), hidden);
-    expect(_strip, findsOneWidget);
-    expect(find.text('b.png'), findsOneWidget);
-  });
-
-  testWidgets('手机整图适配时下滑可以返回文件页', (tester) async {
-    final files = _photos();
-    await tester.pumpWidget(const CupertinoApp(home: SizedBox.shrink()));
-    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
-    navigator.push<void>(
-      CupertinoPageRoute(builder: (_) => LocalImageViewer(files: files, initialIndex: 0, desktop: false)),
-    );
+    navigator.push<void>(CupertinoPageRoute(builder: (_) => LocalImageViewer(files: files, initialIndex: 0)));
     await _animate(tester);
     await _waitFor(tester, _mainImage);
     await tester.drag(find.byType(PageView), const Offset(0, 220));
+    await _animate(tester);
+    expect(find.byType(LocalImageViewer), findsOneWidget);
+    expect(find.text(files.first.name), findsOneWidget);
+    await tester.tap(_close);
     await _animate(tester);
     expect(find.byType(LocalImageViewer), findsNothing);
   });

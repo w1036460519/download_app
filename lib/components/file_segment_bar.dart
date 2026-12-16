@@ -13,11 +13,12 @@ class FileSegmentBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors(context);
+    final color = file.totalSize > 0 && (file.totalDone ?? 0) >= file.totalSize ? colors.success : colors.action;
     if (file.segments.isEmpty || file.totalSize <= 0) {
       return CupertinoLinearActivityIndicator(
         progress: file.totalSize > 0 ? ((file.totalDone ?? 0) / file.totalSize).clamp(0.0, 1.0) : 0,
         height: 4,
-        color: colors.action,
+        color: color,
       );
     }
     return SizedBox(
@@ -28,7 +29,7 @@ class FileSegmentBar extends StatelessWidget {
           total: file.totalSize,
           segments: file.segments,
           track: colors.mutedSurface,
-          downloaded: colors.action,
+          downloaded: color,
           failed: colors.error,
         ),
       ),

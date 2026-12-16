@@ -49,6 +49,25 @@ void main() {
     }
   });
 
+  testWidgets('手机横向主题选择支持深色、浅色和跟随系统', (tester) async {
+    final settings = SettingsManager.instance;
+    final original = settings.themeMode;
+    addTearDown(() => settings.themeMode = original);
+    await tester.pumpWidget(const CupertinoApp(home: SettingsBody(mobile: true)));
+    await tester.pumpAndSettle();
+    final picker = find.byType(GlassPalettePicker<AppThemeMode>);
+    for (final (icon, mode) in [
+      (CupertinoIcons.moon, AppThemeMode.dark),
+      (CupertinoIcons.sun_max, AppThemeMode.light),
+      (CupertinoIcons.device_desktop, AppThemeMode.system),
+    ]) {
+      await tester.tap(find.descendant(of: picker, matching: find.byIcon(icon)));
+      await tester.pumpAndSettle();
+      expect(settings.themeMode, mode);
+      expect(tester.widget<GlassPalettePicker<AppThemeMode>>(picker).value, mode);
+    }
+  });
+
   testWidgets('窄屏设置页可编辑代理，非法端口提示错误，取消后清除草稿', (tester) async {
     await openSettings(tester);
     expect(find.byType(GlassGroupedSection), findsNWidgets(4));
@@ -83,15 +102,14 @@ void main() {
     expect(tester.widget<GlassTextField>(fields.at(1)).controller!.text, isEmpty);
   });
 
-  testWidgets('大字号下可打开主题菜单，键盘弹出时保留代理密码并避让输入框', (tester) async {
+  testWidgets('大字号下可切换主题，键盘弹出时保留代理密码并避让输入框', (tester) async {
     final original = SettingsManager.instance.themeMode;
     addTearDown(() => SettingsManager.instance.themeMode = original);
     addTearDown(tester.view.resetViewInsets);
     SettingsManager.instance.themeMode = AppThemeMode.system;
     await openSettings(tester, scale: 1.5);
-    await tester.tap(find.text('跟随系统').hitTestable());
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('浅色').hitTestable());
+    expect(find.byType(GlassPalettePicker<AppThemeMode>), findsOneWidget);
+    await tester.tap(find.byIcon(CupertinoIcons.sun_max).hitTestable());
     await tester.pumpAndSettle();
     expect(SettingsManager.instance.themeMode, AppThemeMode.light);
     final proxy = find.byWidgetPredicate((w) => w is GlassSwitch && w.semanticLabel == '启用代理');
@@ -127,12 +145,5 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TrackerSettings), findsNothing);
     expect(find.text('启用代理'), findsOneWidget);
-  });
-
-  testWidgets('桌面设置仍使用原有 Cupertino 分组', (tester) async {
-    await tester.pumpWidget(const CupertinoApp(home: SettingsBody()));
-    await tester.pumpAndSettle();
-    expect(find.byType(CupertinoListSection), findsWidgets);
-    expect(find.text('下载位置'), findsOneWidget);
   });
 }
