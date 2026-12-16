@@ -10,10 +10,11 @@ extension _PlayerControls on _LocalVideoPlayerState {
             top: true,
             child: Row(
               children: [
-                _iconButton(label: '返回', onPressed: _close, icon: const Icon(CupertinoIcons.back)),
+                _iconButton(label: '返回', hitSize: 56, onPressed: _close, icon: const Icon(CupertinoIcons.back)),
                 Expanded(child: Text(widget.files[_index].name, maxLines: 1, overflow: TextOverflow.ellipsis)),
                 _iconButton(
                   label: '更多',
+                  hitSize: 56,
                   onPressed: () => _showPanel(_Panel.settings),
                   icon: const Icon(CupertinoIcons.ellipsis),
                 ),
@@ -88,11 +89,12 @@ extension _PlayerControls on _LocalVideoPlayerState {
       onPressed: _ready
           ? () {
               _scheduleControls();
-              unawaited(_rotate(targetOrientation));
+              unawaited(_orientation.rotate(targetOrientation));
             }
           : null,
       icon: MediaRotationIcon(
         target: targetOrientation,
+        size: 24,
         color: _ready ? CupertinoColors.white : CupertinoColors.systemGrey,
       ),
     );
@@ -200,10 +202,15 @@ extension _PlayerControls on _LocalVideoPlayerState {
     );
   }
 
-  Widget _iconButton({required String label, required Widget icon, required VoidCallback? onPressed}) => Semantics(
+  Widget _iconButton({
+    required String label,
+    required Widget icon,
+    required VoidCallback? onPressed,
+    double hitSize = 48,
+  }) => Semantics(
     label: label,
     child: CupertinoButton(
-      minimumSize: const Size.square(44),
+      minimumSize: Size.square(hitSize),
       padding: EdgeInsets.zero,
       foregroundColor: CupertinoColors.white,
       onPressed: onPressed,

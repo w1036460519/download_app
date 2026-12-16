@@ -159,6 +159,30 @@ class SettingsManager extends ChangeNotifier {
   Future<String?> pickTaskFolder() => _pickFolder(makeDefault: false);
 
   Future<String?> _pickFolder({required bool makeDefault}) async {
+    final folder = await _chooseFolder();
+    if (folder == null) return null;
+    final path = folder.path;
+    if (!await _ensureWritable(path, create: false)) throw StateError('所选目录不可写');
+    final updated = [..._grants];
+    // 只合并已授权的真实父目录，不从多个子目录推导授权。
+    if (!updated.any((g) => !_unavailable.contains(g.path) && p.isWithin(g.path, path))) {
+      updated.removeWhere((g) => p.equals(g.path, path) || p.isWithin(path, g.path));
+      updated.add(folder);
+    }
+    final preferred = makeDefault ? path : _preferredPath;
+    await _saveFolders(updated, preferred);
+    _unavailable.remove(path);
+    _grants
+      ..clear()
+      ..addAll(updated);
+    if (makeDefault) {
+      _preferredPath = _downloadPath = path;
+      notifyListeners();
+    }
+    return path;
+  }
+
+  Future<_DownloadLocation?> _chooseFolder() async {
     final Map<String, String>? chosen;
     if (Platform.isMacOS || Platform.isWindows) {
       chosen = await _directoryChannel.invokeMapMethod<String, String>('selectFolder');
@@ -176,9 +200,7 @@ class SettingsManager extends ChangeNotifier {
     }
     if (chosen == null) return null;
     final String path = p.normalize(chosen['path']!);
-    if (!p.isAbsolute(path) || !await _ensureWritable(path, create: false)) {
-      throw StateError('所选目录不可写');
-    }
+    if (!p.isAbsolute(path)) throw StateError('目录路径无效');
     final credential = chosen['bookmark']!;
     final source = Platform.isMacOS
         ? _DirectorySource.macosBookmark
@@ -187,23 +209,7 @@ class SettingsManager extends ChangeNotifier {
         : credential.startsWith('portal:')
         ? _DirectorySource.linuxPortal
         : _DirectorySource.directPath;
-    final updated = [..._grants];
-    // 只合并已授权的真实父目录，不从多个子目录推导授权。
-    if (!updated.any((g) => !_unavailable.contains(g.path) && p.isWithin(g.path, path))) {
-      updated.removeWhere((g) => p.equals(g.path, path) || p.isWithin(path, g.path));
-      updated.add(_DownloadLocation(source, path, credential));
-    }
-    final preferred = makeDefault ? path : _preferredPath;
-    await _saveFolders(updated, preferred);
-    _unavailable.remove(path);
-    _grants
-      ..clear()
-      ..addAll(updated);
-    if (makeDefault) {
-      _preferredPath = _downloadPath = path;
-      notifyListeners();
-    }
-    return path;
+    return _DownloadLocation(source, path, credential);
   }
 
   String? _restoreLinuxDirectory(String locator) {
@@ -227,30 +233,14 @@ class SettingsManager extends ChangeNotifier {
       final location = _DownloadLocation.fromJson(item as Map<String, dynamic>);
       _grants.add(location);
       _unavailable.add(location.path);
-      String? path;
-      String? credential;
-      try {
-        if (location.source == _DirectorySource.macosBookmark) {
-          final restored = await _directoryChannel.invokeMapMethod<String, String>(
-            'restoreFolder',
-            location.credential,
-          );
-          path = restored?['path'];
-          credential = restored?['bookmark'];
-        } else {
-          path = await _resolveDirectorySource(location);
-        }
-        if (path == null || !p.isAbsolute(path) || !await _ensureWritable(path, create: false)) {
-          LogManager.instance.e('下载目录授权不可用 ${location.path}');
-          continue;
-        }
-      } catch (error) {
-        LogManager.instance.e('无法恢复下载目录授权 ${location.path}: $error');
+      final restored = await _restoreFolder(location);
+      if (restored == null || !await _ensureWritable(restored.path, create: false)) {
+        LogManager.instance.e('下载目录授权不可用 ${location.path}');
         continue;
       }
-      final resolved = p.normalize(path);
+      final resolved = restored.path;
       _unavailable.remove(location.path);
-      _grants.last = _DownloadLocation(location.source, resolved, credential ?? location.credential);
+      _grants.last = restored;
       if (p.equals(location.path, _preferredPath) || p.isWithin(location.path, _preferredPath)) {
         final preferred = p.equals(location.path, _preferredPath)
             ? resolved
@@ -263,17 +253,127 @@ class SettingsManager extends ChangeNotifier {
     if (locations.isNotEmpty) await _saveFolders(_grants, _preferredPath);
   }
 
-  Future<String?> _resolveDirectorySource(_DownloadLocation location) async {
-    switch (location.source) {
-      case _DirectorySource.macosBookmark:
-        throw StateError('macOS 目录应通过书签恢复');
-      case _DirectorySource.windowsToken:
-        return _directoryChannel.invokeMethod<String>('restoreFolder', location.credential);
-      case _DirectorySource.linuxPortal:
-        return _restoreLinuxDirectory(location.credential!);
-      case _DirectorySource.directPath:
-        return location.path;
+  Future<_DownloadLocation?> _restoreFolder(_DownloadLocation location) async {
+    try {
+      String? path;
+      String? credential = location.credential;
+      switch (location.source) {
+        case _DirectorySource.macosBookmark:
+          final result = await _directoryChannel.invokeMapMethod<String, String>('restoreFolder', credential);
+          path = result?['path'];
+          credential = result?['bookmark'] ?? credential;
+        case _DirectorySource.windowsToken:
+          path = await _directoryChannel.invokeMethod<String>('restoreFolder', credential);
+        case _DirectorySource.linuxPortal:
+          path = _restoreLinuxDirectory(credential!);
+        case _DirectorySource.directPath:
+          path = location.path;
+      }
+      if (path != null && p.isAbsolute(path)) return _DownloadLocation(location.source, p.normalize(path), credential);
+    } catch (error) {
+      LogManager.instance.e('无法恢复目录授权 ${location.path}: $error');
     }
+    return null;
+  }
+
+  // 浏览历史与下载授权分开，避免浏览父目录时改变下载位置或移除任务授权。
+  final _browserRoots = <_DownloadLocation>[];
+  String? _browserPath;
+  String? get browserPath => _browserPath;
+  List<String> get browserPaths => [for (final root in _browserRoots) root.path];
+
+  Future<bool> _readable(String path) async {
+    try {
+      await Directory(path).list(followLinks: false).isEmpty;
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  String _mergeRoot(_DownloadLocation folder) {
+    final path = folder.path;
+    for (final root in _browserRoots) {
+      if (p.isWithin(root.path, path)) return root.path;
+    }
+    final index = _browserRoots.indexWhere((root) => p.equals(root.path, path));
+    if (index >= 0) {
+      if (folder.credential != null) _browserRoots[index] = folder;
+      return _browserRoots[index].path;
+    }
+    _browserRoots.removeWhere((root) => p.isWithin(path, root.path));
+    _browserRoots.add(folder);
+    return path;
+  }
+
+  Future<void> _saveBrowserRoots() async {
+    if (await _prefs?.setBrowserFolders({
+          'selected': _browserPath,
+          'roots': [
+            for (final root in _browserRoots)
+              if (root != _defaultRoot) root.toJson(),
+          ],
+        }) ==
+        false) {
+      throw StateError('保存浏览目录失败');
+    }
+  }
+
+  _DownloadLocation? _defaultRoot;
+  Future<void> _restoreBrowserRoots() async {
+    final data = _prefs!.getBrowserFolders();
+    final selected = data['selected'] as String?;
+    _browserRoots.clear();
+    _browserPath = null;
+    final initial = effectiveDownloadPath;
+    if (initial.isNotEmpty && await _readable(initial)) {
+      _defaultRoot = _DownloadLocation(_DirectorySource.directPath, p.normalize(initial));
+      _mergeRoot(_defaultRoot!);
+    }
+    String? active = selected;
+    for (final item in data['roots'] as List? ?? const []) {
+      final old = _DownloadLocation.fromJson(item as Map<String, dynamic>);
+      final restored = await _restoreFolder(old);
+      if (restored == null || !await _readable(restored.path)) continue;
+      if (selected == old.path) active = restored.path;
+      _mergeRoot(restored);
+    }
+    _browserPath =
+        browserPaths
+            .where((path) => active != null && (p.equals(path, active) || p.isWithin(path, active)))
+            .firstOrNull ??
+        browserPaths.firstOrNull;
+    if (data.isNotEmpty) await _saveBrowserRoots();
+  }
+
+  Future<void> _pruneBrowserRoots() async {
+    for (final root in _browserRoots.toList()) {
+      if (!await _readable(root.path)) _browserRoots.remove(root);
+    }
+  }
+
+  Future<void> refreshBrowserRoots({String? select}) async {
+    final count = _browserRoots.length;
+    await _pruneBrowserRoots();
+    final paths = browserPaths;
+    final next = paths.contains(select)
+        ? select
+        : paths.contains(_browserPath)
+        ? _browserPath
+        : paths.firstOrNull;
+    if (next == _browserPath && count == paths.length) return;
+    _browserPath = next;
+    await _saveBrowserRoots();
+  }
+
+  Future<bool> pickBrowserRoot() async {
+    final folder = await _chooseFolder();
+    if (folder == null) return false;
+    if (!await _readable(folder.path)) throw StateError('所选目录无法读取');
+    await _pruneBrowserRoots();
+    _browserPath = _mergeRoot(folder);
+    await _saveBrowserRoots();
+    return true;
   }
 
   /// 系统默认下载路径缓存，避免每次打开设置都重新解析
@@ -284,7 +384,8 @@ class SettingsManager extends ChangeNotifier {
   String _clientId = '';
   String get clientId => _clientId;
 
-  /// 用户昵称（首次启动随机生成动物昵称并持久化，此后保持不变）
+  /// 桌面端的自动昵称在本次启动期间保持不变。
+  String? _startupNickname;
   String _nickname = '';
   String get nickname => _nickname;
   set nickname(String value) {
@@ -352,11 +453,14 @@ class SettingsManager extends ChangeNotifier {
     _sortMode = TaskSortMode.fromString(_prefs?.getSortMode() ?? TaskSortMode.addedTime.name);
     _sortAscending = _prefs?.getSortAscending() ?? false;
 
-    // 昵称为空视为首次启动，随机生成动物昵称并持久化
-    _nickname = _prefs?.getNickname() ?? '';
-    if (_nickname.isEmpty) {
-      _nickname = generateAnimalNickname();
-      _prefs?.setNickname(_nickname);
+    final savedName = _prefs?.getNickname() ?? '';
+    _nickname = savedName;
+    if (savedName.isEmpty || (isDesktop && isGeneratedNickname(savedName))) {
+      // 初始化重试时复用同一昵称，下一次冷启动再更换生肖。
+      _nickname = _startupNickname ??= generateAnimalNickname(
+        excluding: savedName.isEmpty ? null : Zodiac.forName(zodiacDisplayName(savedName)),
+      );
+      if (savedName != _nickname) await _prefs?.setNickname(_nickname);
     }
 
     // 终端唯一标识：首次启动生成 UUID v4（去连字符，32 字符 hex）并持久化
@@ -367,6 +471,7 @@ class SettingsManager extends ChangeNotifier {
     }
 
     if (_downloadPath.isEmpty) await resolveDownloadPath();
+    if (supportsFolderSelection) await _restoreBrowserRoots();
     LogManager.instance.i('下载保存路径: ${_downloadPath.isNotEmpty ? _downloadPath : _resolvedDownloadPath ?? "未解析"}');
   }
 
@@ -434,18 +539,6 @@ class SettingsManager extends ChangeNotifier {
   Future<(bool, String?)> checkAndResolveDownloadPath(BuildContext context) async {
     final path = effectiveDownloadPath;
     return path.isNotEmpty && await _ensureWritable(path, create: _downloadPath.isEmpty) ? (true, path) : (false, null);
-  }
-
-  /// 通用信息弹窗
-  Future<void> showInfoDialog(BuildContext context, {required String title, required String content}) {
-    return showCupertinoDialog<void>(
-      context: context,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: Text(title),
-        content: Text(content),
-        actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(ctx), child: const Text('确定'))],
-      ),
-    );
   }
 
   /// 是否为桌面平台

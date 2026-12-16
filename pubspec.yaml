@@ -44,12 +44,11 @@ dependencies:
   connectivity_plus: ^7.3.2
   provider: ^6.1.5+1
   video_player: ^2.14.1
-  screen_brightness: ^2.1.12
-  volume_controller: ^3.7.1
   cupertino_icons: ^2.0.0
   font_awesome_flutter: ^11.0.0
   flutter_svg: ^2.5.1
-  liquid_glass_widgets: ^1.29.0
+  liquid_glass_widgets: ^1.30.0
+  lottie: ^3.8.2
   fl_chart: ^1.3.2
 
 dev_dependencies:
@@ -88,9 +87,6 @@ icons_launcher:
 
 # The following section is specific to Flutter packages.
 flutter:
-  # Let Xcode manage iOS device debugging to avoid intermittent LLDB attach stalls.
-  config:
-    enable-lldb-debugging: false
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
@@ -101,6 +97,7 @@ flutter:
     - assets/icons/file-multiselect.svg
     - assets/icons/file_types/
     - assets/icons/player/
+    - assets/zodiac/
 
 
   # An image asset can refer to one or more resolution-specific "variants", see

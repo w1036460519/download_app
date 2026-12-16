@@ -1,14 +1,14 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../task_status.dart';
+
 /// App 共用的浅色和深色配色，按用途定义背景、文字和交互状态。
 class AppColors {
   /// Cupertino 主题主色，随浅色、深色和增强对比度切换。
   static const primary = CupertinoColors.systemBlue;
 
-  // 实心按钮和小字号操作文字使用对比度更清楚的蓝色色阶。
+  // 小字号操作文字使用对比度更清楚的蓝色色阶。
   static const _blue300 = Color(0xFF64B5F6);
-  static const _blue700 = Color(0xFF1976D2);
-  static const _blue800 = Color(0xFF1565C0);
   static const _blue900 = Color(0xFF0D47A1);
 
   AppColors(BuildContext context)
@@ -21,6 +21,9 @@ class AppColors {
   final bool _dark;
 
   Color _color(int light, int dark) => Color(_dark ? dark : light);
+
+  /// 移动端的非分组页面底色。
+  Color get page => CupertinoColors.systemBackground.resolveFrom(_context);
 
   /// 页面底色。
   Color get panel => _dark ? const Color(0xFF1C1C1E) : CupertinoColors.systemGroupedBackground.resolveFrom(_context);
@@ -50,8 +53,7 @@ class AppColors {
   /// 随系统外观变化的操作蓝，用于图标和进度指示。
   final Color action;
 
-  /// 与白色内容配套的实心操作色。
-  Color get filledAction => _dark ? _blue700 : _blue800;
+  /// 主按钮前景。玻璃背景由 GlassButtonStyle.prominent 提供。
   Color get onFilledAction => CupertinoColors.white;
 
   /// 小字号操作文字的蓝色，适合页面底色和浅色按钮底。
@@ -77,13 +79,27 @@ class AppColors {
   Color get recessedSurface => _color(0xFFE3E3E8, 0xFF252527);
   Color get separator => _color(0xFFDCDCE0, 0xFF48484A);
 
-  /// 系统红用于删除图标，删除文字使用 destructiveLabel。
+  /// 删除、清空及确认操作的图标和文字共用系统红，错误提示使用 error。
   final Color destructive;
-  Color get destructiveLabel => error;
-  Color get destructiveSubtleSurface => Color.alphaBlend(destructive.withValues(alpha: 0.14), panel);
 
   /// 可交互控件的轮廓，例如未选中的勾选框。
   Color get controlOutline => _color(0xFF828288, 0xFF88888D);
+
+  /// 空间不足等仍可调整的预警，提交失败使用 error。
+  Color get warning => _color(0xFF974800, 0xFFFFB65C);
+
+  Color taskStatusColor(TaskStatus status, {bool text = false}) => switch (status) {
+    TaskStatus.downloading || TaskStatus.resolving => text ? actionLabel : action,
+    TaskStatus.completed => success,
+    TaskStatus.error || TaskStatus.fail || TaskStatus.invalidated => error,
+    _ => text ? secondary : disabled,
+  };
+
+  Color progressColor(TaskStatus status) => switch (status) {
+    TaskStatus.downloading => action,
+    TaskStatus.completed => success,
+    _ => disabled,
+  };
 
   /// 传输速率曲线与各自图例共用的颜色。
   Color get downloadData => action;
@@ -106,18 +122,19 @@ class AppColors {
   /// 文件和任务视图共用的图标色，随系统外观切换。
   Color fileIconColor(String kind) => switch (kind) {
     'folder' => CupertinoColors.systemCyan.resolveFrom(_context),
-    'image' => CupertinoColors.systemMint.resolveFrom(_context),
+    'image' => imageAccent,
     'video' => videoAccent,
+    'unknown' => unknownAccent,
     _ => fileIcon,
   };
 
   Color get fileIconBackground => fileTileBackground(fileIcon);
   Color get success => _color(0xFF137A39, 0xFF68D98D);
 
-  Color get imageAccent =>
-      _dark ? CupertinoColors.systemMint.resolveFrom(_context) : CupertinoColors.systemMint.highContrastColor;
-
-  Color get videoAccent => action;
+  // 与 assets/icons/file_types 的 SVG 主色一致，分类色只用于图形。
+  Color get imageAccent => const Color(0xFFFFC757);
+  Color get videoAccent => const Color(0xFF1296DB);
+  Color get unknownAccent => const Color(0xFFCCCCCC);
 
   Color get otherAccent => _color(0xFF76767D, 0xFFAEAEB2);
 

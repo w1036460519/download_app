@@ -1,11 +1,13 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassSegmentedControl;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassContainer, GlassSegmentedControl;
+import 'package:download_app/utils/app_colors.dart';
 import 'package:download_app/download_task.dart';
 import 'package:download_app/engine/models/task_file.dart';
 import 'package:download_app/engine/models/task_snapshot.dart';
 import 'package:download_app/pages/desktop/task_files.dart';
 import 'package:download_app/pages/desktop/task_inspector.dart';
 import 'package:download_app/task_status.dart';
+import 'package:fl_chart/fl_chart.dart' show LineBarSpot, LineChart;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -14,6 +16,23 @@ import 'package:download_app/task_manager.dart';
 import 'package:download_app/pages/desktop/desktop_drawer.dart';
 
 void main() {
+  testWidgets('任务详情抽屉在明暗主题下均使用不透明底色', (tester) async {
+    for (final brightness in Brightness.values) {
+      await tester.pumpWidget(
+        CupertinoApp(
+          theme: CupertinoThemeData(brightness: brightness),
+          home: const DesktopDrawer(child: Text('详情内容')),
+        ),
+      );
+      final drawer = find.byType(DesktopDrawer);
+      final background = find.descendant(of: drawer, matching: find.byType(ColoredBox)).first;
+      final color = tester.widget<ColoredBox>(background).color;
+      expect(color, AppColors(tester.element(drawer)).surface);
+      expect(color.a, 1);
+      expect(find.descendant(of: drawer, matching: find.byType(GlassContainer)), findsNothing);
+    }
+  });
+
   testWidgets('右侧抽屉全高展示，支持复制路径、缩放、遮罩和 Esc 关闭', (tester) async {
     const key = TaskKey(clientId: 'demo', keyType: kKeyTypeLocal, naturalKey: 'panel');
     const path = '/Users/demo/Downloads/a-long-directory-name/example/complete-path';
@@ -33,10 +52,12 @@ void main() {
     await tester.tap(find.text('panel.zip'));
     await tester.pumpAndSettle();
     final panel = find.byType(DesktopDrawer);
+    expect(find.descendant(of: panel, matching: find.byType(GlassSegmentedControl)), findsOneWidget);
     final before = tester.getRect(panel);
+    expect(find.text('下载链接'), findsNothing);
     expect(before.height, 720);
     expect(before.right, 1080);
-    expect(before.width, closeTo(1080 * .42, .5));
+    expect(before.width, closeTo(1080 * .48, .5));
     final copy = find.byIcon(CupertinoIcons.doc_on_doc);
     expect(find.text('复制'), findsNothing);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -51,7 +72,7 @@ void main() {
     expect(copied, path);
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
-    for (final (width, expected) in [(1600.0, 620.0), (800.0, 420.0), (380.0, 380.0)]) {
+    for (final (width, expected) in [(1600.0, 720.0), (800.0, 480.0), (380.0, 380.0)]) {
       await tester.binding.setSurfaceSize(Size(width, 720));
       await tester.pumpAndSettle();
       expect(tester.getRect(panel).right, width);
@@ -82,7 +103,7 @@ void main() {
     expect(panel, findsNothing);
   });
 
-  testWidgets('已完成任务从文件夹按钮进入文件页，收起后列表保留滚动位置', (tester) async {
+  testWidgets('已完成任务从详情切换到文件页，收起后列表保留滚动位置', (tester) async {
     final manager = TaskManager.instance;
     for (var i = 0; i < 20; i++) {
       final key = TaskKey(clientId: 'test', keyType: kKeyTypeLocal, naturalKey: 'item$i');
@@ -103,8 +124,9 @@ void main() {
     await tester.pumpAndSettle();
     final entry = find.text('item13.zip');
     final before = tester.getTopLeft(entry);
-    final row = find.byKey(ObjectKey(manager.byNaturalKey('item13')));
-    await tester.tap(find.descendant(of: row, matching: find.byIcon(CupertinoIcons.folder)));
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(DesktopTaskInspector), matching: find.text('文件')).first);
     await tester.pumpAndSettle();
     expect(find.text('暂无文件'), findsOneWidget);
     expect(find.text('实时速度'), findsNothing);
@@ -114,22 +136,14 @@ void main() {
     expect(tester.getTopLeft(entry), before);
   });
 
-  testWidgets('桌面文件树使用独立的图片预览回调，禁用时不可打开', (tester) async {
+  testWidgets('桌面任务文件中的图片不会触发播放器或内置预览', (tester) async {
     const photo = TaskFile(fileIndex: 8, name: 'cover.JPG', path: 'cover.JPG', totalSize: 25);
-    TaskFile? viewed;
-    Future<void> show({required bool enabled}) => tester.pumpWidget(
+    await tester.pumpWidget(
       CupertinoApp(
-        home: DesktopTaskFiles(
-          files: const [photo],
-          onViewImage: enabled ? (file) => viewed = file : null,
-          onPlay: (_) => fail('图片应使用预览入口'),
-        ),
+        home: DesktopTaskFiles(files: const [photo], onPlay: (_) => fail('图片不应启动播放器')),
       ),
     );
-    await show(enabled: true);
-    await tester.tap(find.text(photo.name));
-    expect(viewed, same(photo));
-    await show(enabled: false);
+    expect(find.text(photo.name), findsOneWidget);
     expect(find.ancestor(of: find.text(photo.name), matching: find.byType(CupertinoButton)), findsNothing);
   });
 
@@ -157,6 +171,7 @@ void main() {
     }
 
     await show(40);
+    expect(tester.widget<ListView>(find.byType(ListView)).padding, const EdgeInsetsDirectional.only(end: 16));
     Color? background(String name) {
       final row = find
           .ancestor(
@@ -202,7 +217,7 @@ void main() {
       totalSize: 200,
       totalDone: 150,
     );
-    const detail = TaskSnapshot(
+    final detail = TaskSnapshot(
       key: key,
       savePath: '/Downloads',
       name: 'demo.zip',
@@ -213,8 +228,10 @@ void main() {
       uploadRate: 0,
       createdAtMs: 0,
       isDelete: false,
-      httpParts: [HttpPart(0, 100, 100), HttpPart(100, 200, 50)],
+      httpParts: const [HttpPart(0, 100, 100), HttpPart(100, 200, 50)],
+      downloadRateHistory: List<double>.filled(100, 200),
     );
+    String? copied;
     int tab = 0;
     await tester.pumpWidget(
       CupertinoApp(
@@ -231,7 +248,7 @@ void main() {
                 files: const Text('sample'),
                 tab: tab,
                 onTab: (i) => update(() => tab = i),
-                onCopy: () {},
+                onCopy: (value) => copied = value,
                 onClose: () {},
               ),
             ),
@@ -240,7 +257,24 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final chart = find.byType(LineChart);
+    final data = tester.widget<LineChart>(chart).data;
+    final series = data.lineBarsData.first;
+    final tooltip = data.lineTouchData.touchTooltipData;
+    final item = tooltip.getTooltipItems([LineBarSpot(series, 0, series.spots.first)]).single!;
+    expect(item.textStyle.fontSize, 12);
+    expect(tooltip.tooltipPadding, const EdgeInsets.symmetric(horizontal: 8, vertical: 5));
+    final right = tester.getTopRight(find.byType(DesktopTaskInspector)).dx;
+    expect(right - tester.getTopRight(chart).dx, greaterThanOrEqualTo(16));
     expect(find.text('HTTPS'), findsOneWidget);
+    expect(find.text('下载链接'), findsOneWidget);
+    final linkRow = find.ancestor(of: find.text('下载链接'), matching: find.byType(Row)).first;
+    final copyLink = find.descendant(of: linkRow, matching: find.byIcon(CupertinoIcons.doc_on_doc));
+    await tester.ensureVisible(copyLink);
+    await tester.pumpAndSettle();
+    await tester.tap(copyLink);
+    await tester.pump();
+    expect(copied, key.naturalKey);
     expect(find.text('下载进度'), findsOneWidget);
     expect(find.text('75.0%'), findsOneWidget);
     final bars = find.byType(CupertinoLinearActivityIndicator);
@@ -261,6 +295,7 @@ void main() {
     await tester.ensureVisible(find.text('50.0%'));
     await tester.pumpAndSettle();
     expect(find.text('50.0%').hitTestable(), findsOneWidget);
+    expect(right - tester.getTopRight(find.text('50.0%')).dx, greaterThanOrEqualTo(16));
     expect(find.text('100.0%'), findsOneWidget);
     expect(find.text('50.0%'), findsOneWidget);
     await tester.tap(find.text('文件'));

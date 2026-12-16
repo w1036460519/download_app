@@ -5,36 +5,45 @@ const _secondary = Color(0xFFB3B5BF);
 const _hairline = Color(0x3DFFFFFF);
 
 extension _ViewerControls on _LocalImageViewerState {
-  Widget _button(String label, IconData icon, VoidCallback? action, {double size = 20}) =>
-      _iconButton(label, Icon(icon, size: size, color: action == null ? const Color(0x60FFFFFF) : _ink), action);
-
-  Widget _circleButton(String label, IconData icon, VoidCallback? action) {
-    final button = GlassIconButton(
-      style: GlassButtonStyle.clear,
-      iconColor: action == null ? const Color(0x60FFFFFF) : CupertinoColors.white,
-      icon: Icon(icon),
-      semanticLabel: label,
-      onPressed: action,
-    );
-    return _desktop ? DesktopNameTooltip.action(message: label, child: button) : button;
-  }
+  Widget _button(String label, IconData icon, VoidCallback? action, {double? size}) =>
+      _iconButton(label, Icon(icon, size: size ?? 20, color: action == null ? const Color(0x60FFFFFF) : _ink), action);
 
   Widget _iconButton(String label, Widget icon, VoidCallback? action) {
-    final button = CupertinoButton(
+    const extent = 44.0;
+    return CupertinoButton(
       padding: EdgeInsets.zero,
-      minimumSize: const Size.square(44),
+      minimumSize: Size.square(extent),
       onPressed: action,
       child: SizedBox.square(
-        dimension: 44,
+        dimension: extent,
         child: Center(
           child: Semantics(label: label, child: icon),
         ),
       ),
     );
-    return _desktop ? DesktopNameTooltip.action(message: label, child: button) : button;
   }
 
-  Widget _header() {
+  // 保留缩略图滚动位置。滑出时立即放行手势，动画结束后停止绘制。
+  Widget _slidingBar({required bool top, required bool show, required Widget child}) {
+    return IgnorePointer(
+      ignoring: !show,
+      child: ExcludeSemantics(
+        excluding: !show,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0.0, end: show ? 1.0 : 0.0),
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 220),
+          curve: Curves.easeInOutCubic,
+          child: child,
+          builder: (_, value, bar) => Offstage(
+            offstage: value == 0,
+            child: FractionalTranslation(translation: Offset(0, top ? value - 1 : 1 - value), child: bar),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _header({required Widget close}) {
     final file = widget.files[_index];
     final size = _dimensions[_index];
     final metadata = [
@@ -56,91 +65,77 @@ extension _ViewerControls on _LocalImageViewerState {
           ],
         ),
         maxLines: 1,
-        style: const TextStyle(
+        style: TextStyle(
           color: _ink,
           fontSize: 14,
           fontWeight: FontWeight.w600,
-          fontFeatures: [FontFeature.tabularFigures()],
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: MediaQuery.sizeOf(context).height < 490 ? const Color(0xBD121316) : null,
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Padding(
-        padding: EdgeInsets.only(left: _desktop ? 12 : 8),
+    final title = LayoutBuilder(
+      builder: (_, constraints) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
         child: SizedBox(
-          height: 52,
-          child: Row(
-            spacing: 10,
+          width: constraints.maxWidth,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 3,
             children: [
-              if (_desktop)
-                const Padding(
-                  padding: EdgeInsets.only(right: 2),
-                  child: Icon(CupertinoIcons.photo, color: _secondary, size: 24),
-                ),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (_, constraints) => FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: SizedBox(
-                      width: constraints.maxWidth,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 3,
-                        children: [
-                          MiddleEllipsisText(
-                            file.name,
-                            style: const TextStyle(fontSize: 16, color: _ink, fontWeight: FontWeight.w600),
-                          ),
-                          if (metadata.isNotEmpty)
-                            Text(
-                              metadata,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: _secondary, fontSize: 12),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+              MiddleEllipsisText(
+                file.name,
+                style: TextStyle(fontSize: 16, color: _ink, fontWeight: FontWeight.w600),
               ),
-              if (_count > 1)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 76),
-                  child: FittedBox(fit: BoxFit.scaleDown, child: count),
+              if (metadata.isNotEmpty)
+                Text(
+                  metadata,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: _secondary, fontSize: 12),
                 ),
-              _circleButton('关闭图片', CupertinoIcons.xmark, _close),
             ],
           ),
         ),
       ),
     );
+    final actions = <Widget>[
+      if (_count > 1)
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 76),
+          child: FittedBox(fit: BoxFit.scaleDown, child: count),
+        ),
+      close,
+    ];
+    return GlassTheme(
+      data: GlassThemeData.of(context).copyWith(brightness: Brightness.dark),
+      child: GlassAppBar(
+        surfaceStyle: GlassAppBarSurfaceStyle.fullBlur,
+        automaticSurfaceVisibility: false,
+        backdropBlurSigma: 20,
+        groupBackdrop: true,
+        backdropTint: const Color(0xA6000000),
+        centerTitle: false,
+        toolbarHeight: 60,
+        padding: const EdgeInsets.only(left: 20, right: 12),
+        title: title,
+        actions: actions,
+      ),
+    );
   }
 
-  Widget _thumbnailStrip(bool overlay) => LayoutBuilder(
+  Widget _thumbnailStrip() => LayoutBuilder(
     builder: (_, box) {
-      final width = math.min(box.maxWidth, math.min(860.0, _count * ThumbnailStrip.itemWidth(_desktop)));
+      final width = math.min(box.maxWidth, math.min(860.0, _count * ThumbnailStrip.itemWidth));
       return Center(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: overlay ? const Color(0xC0151619) : null,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: ThumbnailStrip(
-            key: const Key('viewer-thumbnails'),
-            files: widget.files,
-            selected: _index,
-            desktop: _desktop,
-            width: width,
-            onSelected: _selectPage,
-            retries: _retries,
-          ),
+        child: ThumbnailStrip(
+          key: const Key('viewer-thumbnails'),
+          files: widget.files,
+          selected: _index,
+          width: width,
+          onSelected: _selectPage,
+          retries: _retries,
         ),
       );
     },
@@ -159,8 +154,8 @@ extension _ViewerControls on _LocalImageViewerState {
           blur: 8,
           lightIntensity: .35,
         ),
-        shape: const LiquidRoundedRectangle(borderRadius: 28),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+        shape: LiquidRoundedRectangle(borderRadius: 28),
+        padding: EdgeInsets.symmetric(horizontal: 6, vertical: 5),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -176,12 +171,7 @@ extension _ViewerControls on _LocalImageViewerState {
                   return Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _button(
-                        '缩小',
-                        CupertinoIcons.minus,
-                        _ready && zoom > 1 ? () => _zoomTo(zoom / 1.5) : null,
-                        size: 18,
-                      ),
+                      _button('缩小', CupertinoIcons.minus, _ready && zoom > 1 ? () => _stepZoom(-1) : null, size: 18),
                       Semantics(
                         label: '适应窗口',
                         child: CupertinoButton(
@@ -195,11 +185,11 @@ extension _ViewerControls on _LocalImageViewerState {
                                 fit: BoxFit.scaleDown,
                                 child: Text(
                                   '$ratio×',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w600,
                                     color: _ink,
-                                    fontFeatures: [FontFeature.tabularFigures()],
+                                    fontFeatures: const [FontFeature.tabularFigures()],
                                   ),
                                 ),
                               ),
@@ -210,7 +200,7 @@ extension _ViewerControls on _LocalImageViewerState {
                       _button(
                         '放大',
                         CupertinoIcons.plus,
-                        _ready && zoom < ImageViewport.maxZoom ? () => _zoomTo(zoom * 1.5) : null,
+                        _ready && zoom < ImageViewport.maxZoom ? () => _stepZoom(1) : null,
                         size: 18,
                       ),
                     ],

@@ -14,16 +14,16 @@ import 'package:flutter/material.dart'
         SliderTheme,
         SliderThemeData;
 import 'package:flutter/services.dart';
-import 'package:screen_brightness/screen_brightness.dart';
 import 'package:video_player/video_player.dart';
-import 'package:volume_controller/volume_controller.dart';
 
 import '../playback_history.dart';
 import '../engine/download_wrapper_binding.dart';
 import '../local_store.dart';
 import '../log_manager.dart';
 import 'media_rotation_icon.dart';
+import 'viewer/viewer_system_bars.dart';
 import 'player/player_level_slider.dart';
+import 'player/player_orientation.dart';
 import 'player/player_session.dart';
 import '../utils/app_colors.dart';
 
@@ -36,7 +36,14 @@ part 'player/player_gestures.dart';
 enum _Panel { playlist, speed, settings }
 
 class LocalVideoPlayer extends StatefulWidget {
-  const LocalVideoPlayer._({required this.files, required this.initialIndex, required this.taskKeys});
+  const LocalVideoPlayer._({
+    required this.files,
+    required this.initialIndex,
+    required this.taskKeys,
+    required this.initialOrientation,
+  });
+
+  final Orientation initialOrientation;
 
   final List<TaskFile> files;
   final int initialIndex;
@@ -67,9 +74,16 @@ class LocalVideoPlayer extends StatefulWidget {
       files[index] = file;
     }
     final taskKeys = [for (final item in files) taskKeyFor?.call(item)];
+    // 路由的 builder 会随旋转重新构建，必须在 push 前记录入口方向。
+    final initialOrientation = MediaQuery.orientationOf(context);
     await Navigator.of(context).push<void>(
       CupertinoPageRoute<void>(
-        builder: (_) => LocalVideoPlayer._(files: files, initialIndex: index, taskKeys: taskKeys),
+        builder: (_) => LocalVideoPlayer._(
+          files: files,
+          initialIndex: index,
+          taskKeys: taskKeys,
+          initialOrientation: initialOrientation,
+        ),
       ),
     );
     return null;
@@ -80,7 +94,7 @@ class LocalVideoPlayer extends StatefulWidget {
 }
 
 class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBindingObserver {
-  static const _playerWindow = MethodChannel('leopard/player_window');
+  static const _levels = MethodChannel('leopard/player_levels');
   static const _speeds = [0.5, 1.0, 1.5, 2.0];
   static const _androidFasterSpeeds = [2.5, 3.0];
   static const _panelDelay = Duration(seconds: 6);
@@ -89,7 +103,7 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
   final _session = PlayerSession();
   VideoPlayerController? get _video => _session.video;
   int get _request => _session.generation;
-  Future<void> _rotation = Future<void>.value();
+  late final _orientation = PlayerOrientation(widget.initialOrientation);
   Future<void> _levelWrite = Future<void>.value();
   Timer? _saveTimer;
   Timer? _hideTimer;
@@ -102,13 +116,11 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
   bool _autoPlayNext = true;
   bool _savingAutoPlay = false;
   bool _autoPlaySaveFailed = false;
-  bool _statusBarHidden = false;
   bool _ready = false;
   bool _completionHandled = false;
   bool _closing = false;
   bool _allowPop = false;
   bool _controls = true;
-  bool _orientationChanged = false;
   bool _brightnessChanged = false;
   bool _holdSpeed = false;
   String? _error;
@@ -116,7 +128,7 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
   _Panel _panelContent = _Panel.playlist;
   double _speed = 1;
   final _brightness = ValueNotifier(0.5);
-  final _volume = ValueNotifier(0.5);
+  final _volume = ValueNotifier(Platform.isIOS ? 1.0 : 0.5);
   final _playback = ValueNotifier((playing: false, duration: Duration.zero));
   final _buffering = ValueNotifier(false);
   final _seekMs = ValueNotifier<double?>(null);
@@ -131,10 +143,6 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
     unawaited(_load(_index, adaptOrientation: true));
     unawaited(_readLevels());
-    if (Platform.isAndroid) {
-      _statusBarHidden = true;
-      unawaited(_setStatusBarHidden(true));
-    }
   }
 
   Future<void> _loadAutoPlaySetting() => _run(() async {
@@ -169,22 +177,13 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
     _schedulePanel();
   }
 
-  Future<void> _setStatusBarHidden(bool hidden) =>
-      _run(() => _playerWindow.invokeMethod<void>('setStatusBarHidden', hidden));
-
-  Future<void> _restoreStatusBar() async {
-    if (!_statusBarHidden) return;
-    _statusBarHidden = false;
-    await _setStatusBarHidden(false);
-  }
-
   Future<void> _readLevels() => _run(() async {
     final revision = _levelRevision;
-    final brightness = await ScreenBrightness.instance.application;
-    final volume = await VolumeController.instance.getVolume();
+    final brightness = await _levels.invokeMethod<double>('brightness');
+    final volume = Platform.isAndroid ? await _levels.invokeMethod<double>('volume') : null;
     if (!mounted || _closing || revision != _levelRevision) return;
-    _brightness.value = brightness.clamp(0.0, 1.0);
-    _volume.value = volume.clamp(0.0, 1.0);
+    if (brightness != null) _brightness.value = brightness.clamp(0.0, 1.0);
+    if (volume != null) _volume.value = volume.clamp(0.0, 1.0);
   });
 
   bool _current(int request) => mounted && !_closing && request == _request;
@@ -239,10 +238,15 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
       if (adaptOrientation && video.value.size.width != video.value.size.height) {
         final size = video.value.size;
         final orientation = size.width > size.height ? Orientation.landscape : Orientation.portrait;
-        await _rotate(orientation);
+        await _orientation.rotate(orientation);
       }
       if (!_current(request)) return;
 
+      // iOS 仅调节播放器音量，换片时在出声前继承上一次的设置。
+      if (Platform.isIOS && _volume.value != 1) {
+        await _run(() => video.setVolume(_volume.value));
+        if (!_current(request)) return;
+      }
       video.addListener(_videoChanged);
       _updateIndicators(video.value);
       setState(() => _ready = true);
@@ -344,17 +348,10 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
     _session.detach(_videoChanged);
   }
 
-  Future<void> _rotate(Orientation? orientation) {
-    _orientationChanged = orientation != null;
-    return _rotation = _rotation.then(
-      (_) => _run(
-        () => SystemChrome.setPreferredOrientations(switch (orientation) {
-          Orientation.landscape => [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
-          Orientation.portrait => [DeviceOrientation.portraitUp],
-          null => [],
-        }),
-      ),
-    );
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _orientation.onLayout(MediaQuery.orientationOf(context));
   }
 
   Future<void> _close() async {
@@ -373,8 +370,7 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
     await _run(() async {
       await Future.wait<void>([
         if (waitForRelease) _session.released,
-        if (_orientationChanged) _rotate(null),
-        _restoreStatusBar(),
+        _orientation.restore(MediaQuery.orientationOf(context)),
         _restoreBrightness(),
       ]).timeout(const Duration(seconds: 4));
     });
@@ -397,9 +393,8 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
     _cancelTimers();
     _saveProgress();
     _detachVideo();
-    if (!_closing && _orientationChanged) unawaited(_rotate(null));
+    unawaited(_orientation.release());
     _closing = true;
-    unawaited(_restoreStatusBar());
     unawaited(_restoreBrightness());
     _brightness.dispose();
     _volume.dispose();
@@ -415,7 +410,7 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
     _brightnessChanged = false;
     await _run(
       () => _levelWrite
-          .then((_) => ScreenBrightness.instance.resetApplicationScreenBrightness())
+          .then((_) => _levels.invokeMethod<void>('resetBrightness'))
           .timeout(const Duration(milliseconds: 500)),
     );
   }
@@ -484,16 +479,11 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
       (_) => _run(() async {
         if (_closing) return;
         if (brightness) {
-          await ScreenBrightness.instance.setApplicationScreenBrightness(_brightness.value);
-        } else {
-          final volume = VolumeController.instance;
-          final showSystemUI = volume.showSystemUI;
-          volume.showSystemUI = false;
-          try {
-            await volume.setVolume(_volume.value);
-          } finally {
-            volume.showSystemUI = showSystemUI;
-          }
+          await _levels.invokeMethod<void>('setBrightness', _brightness.value);
+        } else if (Platform.isAndroid) {
+          await _levels.invokeMethod<void>('setVolume', _volume.value);
+        } else if (_video?.value.isInitialized ?? false) {
+          await _video!.setVolume(_volume.value);
         }
       }),
     );
@@ -595,7 +585,7 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
     final video = _video;
     final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
     final accent = AppColors(context).action;
-    return PopScope<void>(
+    final page = PopScope<void>(
       canPop: _allowPop,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_close());
@@ -674,5 +664,8 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
         ),
       ),
     );
+    if (!Platform.isAndroid && !Platform.isIOS) return page;
+    // 依据实际窗口方向，避免系统拒绝旋转时误隐藏状态栏。
+    return ViewerSystemBars.video(fullscreen: landscape && !_closing, child: page);
   }
 }

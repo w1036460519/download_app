@@ -11,21 +11,16 @@ import 'package:flutter_svg/flutter_svg.dart';
 const _thumbnailEdge = 192;
 
 /// 预览策略。约束单帧的目标分辨率，原生解码器仍可能需要额外的临时内存。
-enum ImagePreviewLimits {
-  mobile(128, 100000000, 8000000, 4096),
-  desktop(256, 200000000, 16000000, 8192);
+abstract final class ImagePreviewLimits {
+  static const fileMiB = 128;
+  static const sourcePixels = 100000000;
+  static const previewPixels = 8000000;
+  static const longEdge = 4096;
 
-  const ImagePreviewLimits(this.fileMiB, this.sourcePixels, this.previewPixels, this.longEdge);
-
-  final int fileMiB;
-  final int sourcePixels;
-  final int previewPixels;
-  final int longEdge;
-
-  bool fits(int width, int height) => width <= longEdge && height <= longEdge && width * height <= previewPixels;
+  static bool fits(int width, int height) => width <= longEdge && height <= longEdge && width * height <= previewPixels;
 
   /// 不放大小图。超长图即使降采样后短边不足一像素，也要保留一像素。
-  Size target(int width, int height, {bool thumbnail = false}) {
+  static Size target(int width, int height, {bool thumbnail = false}) {
     if (width <= 0 || height <= 0 || width * height > sourcePixels) {
       throw const _PreviewError('原图尺寸超出预览范围');
     }
@@ -43,11 +38,10 @@ class LocalImage extends StatefulWidget {
     required ValueChanged<Size> this.onDimensions,
     required ValueChanged<String> this.onError,
     this.onDecodedSize,
-    this.desktop,
     this.animate = true,
   }) : isThumbnail = false;
 
-  const LocalImage.thumbnail({super.key, required this.path, required bool this.desktop})
+  const LocalImage.thumbnail({super.key, required this.path})
     : isThumbnail = true,
       animate = false,
       onDimensions = null,
@@ -59,7 +53,6 @@ class LocalImage extends StatefulWidget {
   final ValueChanged<Size>? onDimensions;
   final ValueChanged<Size>? onDecodedSize;
   final ValueChanged<String>? onError;
-  final bool? desktop;
   final bool animate;
 
   @override
@@ -80,10 +73,6 @@ class _LocalImageState extends State<LocalImage> {
   ImageStreamCompleter? _stream;
   ImageStreamCompleterHandle? _paused;
 
-  ImagePreviewLimits get _limits => (widget.desktop ?? (Platform.isWindows || Platform.isLinux || Platform.isMacOS))
-      ? ImagePreviewLimits.desktop
-      : ImagePreviewLimits.mobile;
-
   @override
   void initState() {
     super.initState();
@@ -93,9 +82,7 @@ class _LocalImageState extends State<LocalImage> {
   @override
   void didUpdateWidget(LocalImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.path != oldWidget.path ||
-        widget.desktop != oldWidget.desktop ||
-        widget.isThumbnail != oldWidget.isThumbnail) {
+    if (widget.path != oldWidget.path || widget.isThumbnail != oldWidget.isThumbnail) {
       _release();
       _failed = false;
       _schedule();
@@ -143,8 +130,7 @@ class _LocalImageState extends State<LocalImage> {
     final file = File(widget.path);
     final vector = widget.path.toLowerCase().endsWith('.svg');
     final thumbnail = widget.isThumbnail;
-    final limits = _limits;
-    final maxMiB = vector ? _LocalSvgLoader.fileMiB : limits.fileMiB;
+    final maxMiB = vector ? _LocalSvgLoader.fileMiB : ImagePreviewLimits.fileMiB;
     try {
       final stat = await file.stat();
       if (stale()) return;
@@ -191,7 +177,7 @@ class _LocalImageState extends State<LocalImage> {
         buffer,
         getTargetSize: (width, height) {
           original = Size(width.toDouble(), height.toDouble());
-          final target = limits.target(width, height, thumbnail: thumbnail);
+          final target = ImagePreviewLimits.target(width, height, thumbnail: thumbnail);
           return ui.TargetImageSize(width: target.width.toInt(), height: target.height.toInt());
         },
       );
@@ -200,7 +186,7 @@ class _LocalImageState extends State<LocalImage> {
         return;
       }
       // 部分平台的动图解码器忽略请求尺寸，必须在首帧解码前检查原始画布。
-      if (codec.frameCount > 1 && !limits.fits(original.width.toInt(), original.height.toInt())) {
+      if (codec.frameCount > 1 && !ImagePreviewLimits.fits(original.width.toInt(), original.height.toInt())) {
         codec.dispose();
         return _fail('动图尺寸过大，无法预览');
       }
@@ -220,7 +206,7 @@ class _LocalImageState extends State<LocalImage> {
         } else {
           // 某些动图解码器忽略请求尺寸。仅缩放首帧，及时释放原画布。
           try {
-            if (!limits.fits(image.width, image.height)) return _fail(_invalid);
+            if (!ImagePreviewLimits.fits(image.width, image.height)) return _fail(_invalid);
             await _rasterize(
               request,
               Size(image.width.toDouble(), image.height.toDouble()),
@@ -269,7 +255,7 @@ class _LocalImageState extends State<LocalImage> {
       return;
     }
     final image = info.image;
-    if (!_limits.fits(image.width, image.height)) {
+    if (!ImagePreviewLimits.fits(image.width, image.height)) {
       info.dispose();
       return _fail('设备无法按预览尺寸解码此图片');
     }

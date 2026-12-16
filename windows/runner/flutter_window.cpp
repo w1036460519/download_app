@@ -4,8 +4,11 @@
 #include <string_view>
 
 #include <flutter/standard_method_codec.h>
+#include <shlobj.h>
+#include <shellapi.h>
 #include <shobjidl_core.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.System.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.AccessCache.h>
 #include <winrt/Windows.Storage.Pickers.h>
@@ -32,6 +35,46 @@ bool IsAppContainer() {
   return is_app_container != 0;
 }
 
+// 只调用回收操作，不让 Shell 在回收失败时改为永久删除。
+winrt::fire_and_forget TrashItem(std::string path, bool check,
+                                std::weak_ptr<bool> alive, std::unique_ptr<Reply> reply) {
+  winrt::apartment_context ui;
+  std::optional<bool> result;
+  HRESULT error = S_OK;
+  try {
+    co_await winrt::resume_background();
+    const auto name = winrt::to_hstring(path);
+    if (check) {
+      wchar_t volume[MAX_PATH]{};
+      if (GetVolumePathNameW(name.c_str(), volume, MAX_PATH)) {
+        SHQUERYRBINFO info{};
+        info.cbSize = sizeof(info);
+        const HRESULT hr = SHQueryRecycleBinW(volume, &info);
+        if (SUCCEEDED(hr)) result = true;
+        else if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) || hr == E_NOTIMPL)
+          result = false;
+      }
+    } else {
+      winrt::com_ptr<IShellItem> item, parent, bin, recycled;
+      winrt::com_ptr<ITransferSource> source;
+      winrt::check_hresult(SHCreateItemFromParsingName(name.c_str(), nullptr, IID_PPV_ARGS(item.put())));
+      winrt::check_hresult(item->GetParent(parent.put()));
+      winrt::check_hresult(parent->BindToHandler(nullptr, BHID_Transfer, IID_PPV_ARGS(source.put())));
+      winrt::check_hresult(SHGetKnownFolderItem(FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT,
+                                               nullptr, IID_PPV_ARGS(bin.put())));
+      winrt::check_hresult(source->RecycleItem(item.get(), bin.get(), TSF_NORMAL, recycled.put()));
+      result = recycled.get() != nullptr;
+    }
+  } catch (const winrt::hresult_error& e) {
+    error = e.code();
+  }
+  co_await ui;
+  if (alive.expired()) co_return;
+  if (FAILED(error)) reply->Error("trash", std::to_string(error));
+  else if (result.has_value()) reply->Success(Value(*result));
+  else reply->Success();
+}
+
 // Network drives can be slow. Resume on the platform thread before replying.
 winrt::fire_and_forget AvailableBytes(std::string path, std::weak_ptr<bool> alive,
                                      std::unique_ptr<Reply> reply) {
@@ -46,9 +89,29 @@ winrt::fire_and_forget AvailableBytes(std::string path, std::weak_ptr<bool> aliv
     ok = false;
   }
   co_await ui;
-  if (alive.expired()) return;
+  if (alive.expired()) co_return;
   if (ok) reply->Success(Value(static_cast<int64_t>(free_bytes.QuadPart)));
   else reply->Success();
+}
+
+winrt::fire_and_forget OpenPath(std::string path, bool is_folder,
+                               std::weak_ptr<bool> alive, std::unique_ptr<Reply> reply) {
+  winrt::apartment_context ui;
+  bool opened = false;
+  try {
+    const auto location = winrt::to_hstring(path);
+    if (is_folder) {
+      const auto folder = co_await winrt::Windows::Storage::StorageFolder::GetFolderFromPathAsync(location);
+      opened = co_await winrt::Windows::System::Launcher::LaunchFolderAsync(folder);
+    } else {
+      const auto file = co_await winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(location);
+      opened = co_await winrt::Windows::System::Launcher::LaunchFileAsync(file);
+    }
+  } catch (const winrt::hresult_error&) {
+    opened = false;
+  }
+  co_await ui;
+  if (!alive.expired()) reply->Success(Value(opened));
 }
 
 winrt::fire_and_forget SelectFolder(HWND window, std::weak_ptr<bool> alive,
@@ -146,8 +209,16 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(), "leopard/storage",
       &flutter::StandardMethodCodec::GetInstance());
   storage_channel_->SetMethodCallHandler([this](const auto& call, std::unique_ptr<Reply> reply) {
-    if (call.method_name() == "selectFolder") {
+    if (call.method_name() == "canTrash" || call.method_name() == "moveToTrash") {
+      const auto* path = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
+      if (path) TrashItem(*path, call.method_name() == "canTrash", storage_lifetime_, std::move(reply));
+      else reply->Error("trash", "Invalid path.");
+    } else if (call.method_name() == "selectFolder") {
       SelectFolder(GetHandle(), storage_lifetime_, std::move(reply));
+    } else if (call.method_name() == "openFolder" || call.method_name() == "openFile") {
+      const auto* path = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
+      if (path) OpenPath(*path, call.method_name() == "openFolder", storage_lifetime_, std::move(reply));
+      else reply->Success(Value(false));
     } else if (call.method_name() == "restoreFolder") {
       const auto* token = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
       if (token) RestoreFolder(*token, storage_lifetime_, std::move(reply));

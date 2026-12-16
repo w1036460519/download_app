@@ -38,6 +38,68 @@ class MainFlutterWindow: NSWindow {
       guard let self = self else { return reply(FlutterMethodNotImplemented) }
       do {
         switch call.method {
+        case "canTrash", "moveToTrash":
+          guard let path = call.arguments as? String else { return reply(nil) }
+          let check = call.method == "canTrash"
+          DispatchQueue.global(qos: .userInitiated).async {
+            let url = URL(fileURLWithPath: path)
+            let manager = FileManager.default
+            do {
+              if check {
+                // 按目标所在卷探测，不创建废纸篓，也不把权限错误当作不支持。
+                _ = try manager.url(for: .trashDirectory, in: .userDomainMask,
+                                    appropriateFor: url, create: false)
+              } else {
+                try manager.trashItem(at: url, resultingItemURL: nil)
+              }
+              DispatchQueue.main.async { reply(true) }
+            } catch let error as NSError {
+              DispatchQueue.main.async {
+                if check && ((error.domain == NSPOSIXErrorDomain && error.code == Int(ENOTSUP)) ||
+                             (error.domain == NSCocoaErrorDomain && error.code == NSFeatureUnsupportedError)) {
+                  reply(false)
+                } else {
+                  reply(FlutterError(code: "trash", message: error.localizedDescription, details: error.code))
+                }
+              }
+            }
+          }
+        case "openFolder", "openFile":
+          let folder = call.method == "openFolder"
+          guard let path = call.arguments as? String, (path as NSString).isAbsolutePath else {
+            return reply(FlutterError(code: "invalid_path", message: "路径无效，请刷新列表后重试", details: nil))
+          }
+          let url = URL(fileURLWithPath: path, isDirectory: folder)
+          do {
+            let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isReadableKey])
+            guard values.isDirectory == folder else {
+              return reply(FlutterError(code: "wrong_type", message: "文件类型已变化，请刷新列表", details: nil))
+            }
+            if values.isReadable == false {
+              return reply(FlutterError(code: "access_denied", message: "没有读取权限，请重新选择所在目录授权", details: nil))
+            }
+          } catch {
+            let err = error as NSError
+            let message: String
+            switch (err.domain, err.code) {
+            case (NSCocoaErrorDomain, NSFileReadNoSuchFileError), (NSCocoaErrorDomain, NSFileNoSuchFileError):
+              message = "文件或目录不存在，请刷新列表"
+            case (NSCocoaErrorDomain, NSFileReadNoPermissionError):
+              message = "没有读取权限，请重新选择所在目录授权"
+            default:
+              message = err.localizedDescription
+            }
+            return reply(FlutterError(code: "path_access", message: message, details: err.code))
+          }
+          NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            DispatchQueue.main.async {
+              if let error = error as NSError? {
+                reply(FlutterError(code: "open_failed", message: error.localizedDescription, details: error.code))
+              } else {
+                reply(true)
+              }
+            }
+          }
         case "restoreFolder":
           guard let value = call.arguments as? String, let data = Data(base64Encoded: value) else {
             throw CocoaError(.fileReadCorruptFile)

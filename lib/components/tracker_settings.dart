@@ -84,10 +84,84 @@ class _TrackerSettingsState extends State<TrackerSettings> {
   @override
   Widget build(BuildContext context) {
     final AppColors colors = AppColors(context);
+    final status = _error ?? (_invalid > 0 ? '有 $_invalid 行地址无效' : '已识别 ${_trackers.length} 个 Tracker');
+    final invalid = _invalid > 0 || _error != null;
+    if (!widget.mobile) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 14,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text('Tracker', style: colors.itemNameStyle.copyWith(fontSize: 17, fontWeight: FontWeight.w600)),
+              ),
+              GlassIconButton(
+                style: GlassButtonStyle.clear,
+                size: 28,
+                iconSize: 15,
+                semanticLabel: '关闭 Tracker 设置',
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(CupertinoIcons.xmark),
+              ),
+            ],
+          ),
+          Text('每行输入一个地址，支持 UDP、HTTP 和 HTTPS，重复地址会自动合并。', style: colors.itemMetadataStyle),
+          Expanded(
+            child: CupertinoTextField(
+              controller: _controller,
+              enabled: !_saving,
+              onChanged: _parse,
+              expands: true,
+              maxLines: null,
+              autocorrect: false,
+              enableSuggestions: false,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              textAlignVertical: TextAlignVertical.top,
+              padding: const EdgeInsets.all(12),
+              style: TextStyle(fontSize: 13, height: 1.5, color: colors.label),
+              placeholder: '输入或粘贴 Tracker 地址',
+              placeholderStyle: TextStyle(fontSize: 13, color: colors.secondary),
+              decoration: BoxDecoration(
+                color: colors.elevatedSurface,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: colors.separator, width: .5),
+              ),
+            ),
+          ),
+          Row(
+            spacing: 10,
+            children: [
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    status,
+                    style: colors.itemMetadataStyle.copyWith(color: invalid ? colors.error : colors.secondary),
+                  ),
+                ),
+              ),
+              GlassButton.custom(
+                height: 32,
+                width: 80,
+                shape: const LiquidRoundedRectangle(borderRadius: 8),
+                style: GlassButtonStyle.prominent,
+                enabled: !_saving && _invalid == 0,
+                onTap: _save,
+                child: _saving
+                    ? const CupertinoActivityIndicator()
+                    : Text('保存', style: TextStyle(fontSize: 13, color: colors.onFilledAction)),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
     // Scaffold 避让键盘后会消耗子树中的底部 viewInsets。
     final bool keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     return GlassScaffold(
-      backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
+      backgroundColor: AppColors(context).page,
       extendBody: false,
       resizeToAvoidBottomInset: true,
       appBar: GlassAppBar(
@@ -111,13 +185,13 @@ class _TrackerSettingsState extends State<TrackerSettings> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
             child: Padding(
-              padding: EdgeInsets.all(widget.mobile ? 16 : 12),
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Expanded(
                     child: MultilineInput(
-                      glass: widget.mobile,
+                      glass: true,
                       controller: _controller,
                       placeholder: '每行输入一个 Tracker 地址，支持 UDP、HTTP 和 HTTPS',
                       onChanged: _parse,
@@ -127,10 +201,7 @@ class _TrackerSettingsState extends State<TrackerSettings> {
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                    child: Text(
-                      _error ?? (_invalid > 0 ? '有 $_invalid 行地址无效' : '已识别 ${_trackers.length} 个 Tracker'),
-                      style: colors.editorCaption(error: _invalid > 0 || _error != null),
-                    ),
+                    child: Text(status, style: colors.editorCaption(error: invalid)),
                   ),
                 ],
               ),

@@ -3,17 +3,45 @@ import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../utils/app_colors.dart';
-import 'name_tooltip.dart';
 
-/// 取消返回 null，确认返回是否同时删除本地文件。
-Future<bool?> confirmDesktopTaskDeletion(BuildContext context, int count, String firstName) {
-  var deleteFiles = false;
+/// 任务操作约定 null 表示取消，false 表示只删除任务、保留文件。
+Future<bool?> confirmDesktopTaskDeletion(BuildContext context, int count) async =>
+    await _confirmDeletion(context, count, '删除任务') == true ? false : null;
+
+Future<bool?> confirmDesktopFileDeletion(BuildContext context, int count, {required bool permanent}) =>
+    _confirmDeletion(context, count, '删除文件', permanent: permanent);
+
+Future<bool?> _confirmDeletion(BuildContext context, int count, String title, {bool permanent = false}) {
   return showCupertinoDialog<bool>(
     context: context,
     builder: (context) {
       final c = AppColors(context);
       final navigator = Navigator.of(context);
       const shape = LiquidRoundedRectangle(borderRadius: 8);
+      Widget action(String label, {bool destructive = false}) => Expanded(
+        child: GlassButton.custom(
+          height: 34,
+          shape: shape,
+          style: GlassButtonStyle.clear,
+          onTap: () => navigator.pop(destructive ? true : null),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: destructive ? c.destructive : c.label,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
       return CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => navigator.pop()},
         child: Focus(
@@ -22,8 +50,8 @@ Future<bool?> confirmDesktopTaskDeletion(BuildContext context, int count, String
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Container(
-                width: 360,
-                padding: const EdgeInsets.all(16),
+                width: 284,
+                padding: const EdgeInsets.fromLTRB(18, 22, 18, 16),
                 decoration: BoxDecoration(
                   color: c.panel,
                   borderRadius: BorderRadius.circular(14),
@@ -32,80 +60,26 @@ Future<bool?> confirmDesktopTaskDeletion(BuildContext context, int count, String
                 ),
                 child: SingleChildScrollView(
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     mainAxisSize: MainAxisSize.min,
-                    spacing: 10,
+
                     children: [
                       Text(
-                        count == 1 ? '删除任务' : '删除 $count 项任务',
+                        title,
                         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.label),
                       ),
-                      if (count == 1 && firstName.isNotEmpty)
-                        DesktopNameTooltip(
-                          message: firstName,
-                          child: Text(
-                            firstName,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: c.itemMetadataStyle.copyWith(fontSize: 13),
-                          ),
+                      if (permanent) ...[
+                        const SizedBox(height: 7),
+                        Text(
+                          '将永久删除，无法恢复',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 13, color: c.secondary),
                         ),
-                      StatefulBuilder(
-                        builder: (context, update) {
-                          void select(bool value) => update(() => deleteFiles = value);
-                          return MergeSemantics(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              excludeFromSemantics: true,
-                              onTap: () => select(!deleteFiles),
-                              child: MouseRegion(
-                                cursor: SystemMouseCursors.click,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  spacing: 4,
-                                  children: [
-                                    SizedBox.square(
-                                      dimension: 24,
-                                      child: CupertinoCheckbox(
-                                        value: deleteFiles,
-                                        onChanged: (value) => select(value == true),
-                                      ),
-                                    ),
-                                    Text(
-                                      '同时删除文件',
-                                      style: TextStyle(fontSize: 13, color: deleteFiles ? c.destructiveLabel : c.label),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                      ],
+                      const SizedBox(height: 20),
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        spacing: 8,
-                        children: [
-                          GlassButton.custom(
-                            width: 72,
-                            height: 30,
-                            shape: shape,
-                            style: GlassButtonStyle.clear,
-                            onTap: () => navigator.pop(),
-                            child: Text('取消', style: TextStyle(fontSize: 13, color: c.label)),
-                          ),
-                          GlassButton.custom(
-                            width: 72,
-                            height: 30,
-                            shape: shape,
-                            style: GlassButtonStyle.clear,
-                            onTap: () => navigator.pop(deleteFiles),
-                            child: Text(
-                              '删除',
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.destructiveLabel),
-                            ),
-                          ),
-                        ],
+                        spacing: 10,
+                        children: [action('取消'), action(count == 1 ? '删除' : '删除 $count 项', destructive: true)],
                       ),
                     ],
                   ),

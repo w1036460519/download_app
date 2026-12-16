@@ -1,64 +1,113 @@
 #!/usr/bin/env python3
-"""Build a release and give the distribution artifact a Chinese filename."""
+"""构建并校验轻取发布包。示例：python3 scripts/package_release.py linux"""
 
 import argparse
+import platform
 import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
-
-"""
-Android  python3 scripts/package_release.py android
-Windows  python3 scripts/package_release.py windows
-Linux  python3 scripts/package_release.py linux
-"""
 
 PROJECT = Path(__file__).resolve().parents[1]
 OUTPUT = PROJECT / "build" / "distribution"
+ANDROID = {"arm64-v8a": "arm64", "x86_64": "x64"}
+
+
+def check_binary(stream, arch, windows=False):
+    header = stream.read(4096)
+    if windows:
+        offset = int.from_bytes(header[60:64], "little")
+        machine = {"arm64": 0xAA64, "x64": 0x8664}[arch]
+        if (header[:2] == b"MZ" and header[offset:offset + 4] == b"PE\0\0"
+                and int.from_bytes(header[offset + 4:offset + 6], "little") == machine):
+            return
+    elif (header[:6] == b"\x7fELF\x02\x01"
+          and int.from_bytes(header[18:20], "little") == {"arm64": 183, "x64": 62}[arch]):
+        return
+    raise ValueError(f"原生库格式或架构不正确，预期 {arch}：{stream.name}")
+
+
+def check_apk(apk, debug=False):
+    with zipfile.ZipFile(apk) as package:
+        abis = {p.split('/')[1] for p in package.namelist() if p.startswith('lib/') and p.endswith('.so')}
+        if abis != set(ANDROID):
+            raise ValueError(f"APK 架构不匹配：{sorted(abis)}，预期 {sorted(ANDROID)}")
+        for abi, arch in ANDROID.items():
+            files = ['libflutter.so', f'download-android-{arch}.so']
+            if not debug:
+                files.append('libapp.so')
+            for lib in files:
+                with package.open(f'lib/{abi}/{lib}') as stream:
+                    check_binary(stream, arch)
+        corrupt = package.testzip()
+        if corrupt:
+            raise ValueError(f"APK 文件损坏：{corrupt}")
+
+
+def check_bundle(bundle, target, arch):
+    windows = target == "windows"
+    libdir = bundle if windows else bundle / "lib"
+    engine = libdir / f"download-{target}-{arch}.{'dll' if windows else 'so'}"
+    required = [
+        bundle / ("download_app.exe" if windows else "download_app"),
+        libdir / ("flutter_windows.dll" if windows else "libflutter_linux_gtk.so"),
+        bundle / "data/icudtl.dat",
+        bundle / "data/flutter_assets/AssetManifest.bin",
+        bundle / "data/app.so" if windows else libdir / "libapp.so",
+        engine,
+    ]
+    for path in required:
+        if not path.is_file() or not path.stat().st_size:
+            raise FileNotFoundError(f"发布目录缺少有效文件：{path}")
+    with engine.open('rb') as stream:
+        check_binary(stream, arch, windows)
+    return engine
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=("android", "windows", "linux"))
-    parser.add_argument("--flutter", default="flutter", help="Path to the Flutter executable")
-    parser.add_argument("--skip-build", action="store_true", help="Package an existing release build")
+    parser.add_argument("--flutter", default="flutter", help="Flutter 可执行文件")
+    parser.add_argument("--skip-build", action="store_true", help="只校验和打包现有构建")
+    parser.add_argument("--arch", choices=("x64", "arm64"), help="指定已有桌面构建的架构")
     args = parser.parse_args()
-
+    target = args.platform
+    if args.arch and (not args.skip_build or target == 'android'):
+        parser.error("--arch 仅用于桌面端 --skip-build")
     try:
+        arch = args.arch or {"x86_64": "x64", "amd64": "x64", "arm64": "arm64",
+                             "aarch64": "arm64"}.get(platform.machine().lower())
+        if target != 'android' and not arch:
+            raise ValueError(f"不支持的架构：{platform.machine()}")
         if not args.skip_build:
-            target = "apk" if args.platform == "android" else args.platform
-            subprocess.run([args.flutter, "build", target, "--release"], cwd=PROJECT, check=True)
+            flutter = shutil.which(args.flutter)
+            if not flutter:
+                raise FileNotFoundError(args.flutter)
+            command = [flutter, "build", "apk" if target == "android" else target, "--release"]
+            if target == "android":
+                command.append("--target-platform=android-arm64,android-x64")
+            subprocess.run(command, cwd=PROJECT, check=True)
 
         OUTPUT.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=OUTPUT) as temp:
             staging = Path(temp)
-            if args.platform == "android":
+            if target == "android":
                 apk = PROJECT / "build/app/outputs/flutter-apk/app-release.apk"
+                check_apk(apk)
                 artifact = staging / "轻取.apk"
                 shutil.copyfile(apk, artifact)
             else:
-                if args.platform == "windows":
-                    candidates = sorted((PROJECT / "build/windows").glob("*/runner/Release"))
-                    archive_format = "zip"
-                else:
-                    candidates = sorted((PROJECT / "build/linux").glob("*/release/bundle"))
-                    archive_format = "gztar"
-
-                if not candidates:
-                    raise FileNotFoundError(f"No {args.platform} release bundle under {PROJECT / 'build'}")
-                for bundle in candidates:
-                    architecture = bundle.relative_to(PROJECT / "build" / args.platform).parts[0]
-                    name = f"轻取-{args.platform}-{architecture}"
-                    artifact = Path(
-                        shutil.make_archive(str(staging / name), archive_format, root_dir=bundle.parent, base_dir=bundle.name)
-                    )
-                    artifact.replace(OUTPUT / artifact.name)
-                    print(OUTPUT / artifact.name)
-                return 0
+                windows = target == 'windows'
+                bundle = PROJECT / 'build' / target / arch / ('runner/Release' if windows else 'release/bundle')
+                check_bundle(bundle, target, arch)
+                name = f"轻取-{target}-{arch}"
+                artifact = Path(shutil.make_archive(str(staging / name), 'zip' if windows else 'gztar',
+                                                    root_dir=bundle.parent, base_dir=bundle.name))
             artifact.replace(OUTPUT / artifact.name)
             print(OUTPUT / artifact.name)
-    except (OSError, subprocess.CalledProcessError) as error:
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
         print(f"打包失败：{error}", file=sys.stderr)
         return 1
     return 0

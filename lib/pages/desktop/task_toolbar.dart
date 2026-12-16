@@ -26,7 +26,7 @@ class DesktopTaskToolbar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors(context);
     Widget action(IconData icon, String label, VoidCallback? onTap, {bool primary = false}) {
-      final color = primary ? CupertinoColors.white : colors.label;
+      final color = primary ? colors.onFilledAction : colors.label;
       return GlassButton.custom(
         shape: _shape,
         height: _height,
@@ -95,28 +95,7 @@ class DesktopTaskToolbar extends StatelessWidget {
                 alignment: Alignment.centerRight,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 260),
-                  child: GlassTextField.search(
-                    shape: _shape,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    prefixIcon: Icon(CupertinoIcons.search, size: 16, color: colors.secondary),
-                    suffixIcon: controller.text.isEmpty
-                        ? null
-                        : SizedBox.square(
-                            dimension: 22,
-                            child: Icon(CupertinoIcons.clear_circled_solid, size: 16, color: colors.secondary),
-                          ),
-                    suffixSemanticLabel: '清空搜索',
-                    onSuffixTap: () {
-                      controller.clear();
-                      onSearch('');
-                    },
-                    controller: controller,
-                    height: _height,
-                    placeholder: '搜索任务',
-                    onChanged: onSearch,
-                    textStyle: TextStyle(fontSize: 13, color: colors.label),
-                    placeholderStyle: TextStyle(fontSize: 13, color: colors.secondary),
-                  ),
+                  child: desktopSearchField(colors, controller, onSearch, '搜索任务'),
                 ),
               ),
             ),
@@ -130,3 +109,31 @@ class DesktopTaskToolbar extends StatelessWidget {
     );
   }
 }
+
+Widget desktopSearchField(
+  AppColors colors,
+  TextEditingController controller,
+  ValueChanged<String> onSearch,
+  String placeholder,
+) => GlassTextField.search(
+  shape: const LiquidRoundedRectangle(borderRadius: 8),
+  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+  prefixIcon: Icon(CupertinoIcons.search, size: 16, color: colors.secondary),
+  suffixIcon: controller.text.isEmpty
+      ? null
+      : SizedBox.square(
+          dimension: 22,
+          child: Icon(CupertinoIcons.clear_circled_solid, size: 16, color: colors.secondary),
+        ),
+  suffixSemanticLabel: '清空搜索',
+  onSuffixTap: () {
+    controller.clear();
+    onSearch('');
+  },
+  controller: controller,
+  height: 32,
+  placeholder: placeholder,
+  onChanged: onSearch,
+  textStyle: TextStyle(fontSize: 13, color: colors.label),
+  placeholderStyle: TextStyle(fontSize: 13, color: colors.secondary),
+);

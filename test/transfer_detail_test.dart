@@ -6,11 +6,56 @@ import 'package:download_app/engine/models/task_snapshot.dart';
 import 'package:download_app/task_status.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show AdaptiveGlass, GlassAppBar, GlassProgressIndicator, GlassSegmentedControl;
 
 void main() {
+  const hash = '0123456789abcdef0123456789abcdef01234567';
+  const url = 'https://example.org/%E4%B8%AD.zip?token=a%2Bb%3D&part=2#file';
+  const magnet = 'magnet:?xt=urn:btih:$hash&dn=%E4%B8%AD&tr=https%3A%2F%2Ftracker.example.org';
+  for (final (type, id, link) in [(kKeyTypeHttp, url, url), (kKeyTypeBt, hash, magnet)]) {
+    testWidgets('移动端详情复制完整下载链接 $type', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      String? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = call.arguments['text'] as String;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final task = DownloadTask(
+        key: TaskKey(clientId: 'demo', keyType: type, naturalKey: id),
+        savePath: '/Downloads',
+        rootName: 'demo.zip',
+        magnetLink: type == kKeyTypeBt ? magnet : '',
+        taskStatus: TaskStatus.deleting,
+      );
+      addTearDown(task.dispose);
+      await tester.pumpWidget(CupertinoApp(home: DownloadDetailPage(task: task)));
+      await tester.pumpAndSettle();
+      final row = find.ancestor(of: find.text('下载链接'), matching: find.byType(Row)).first;
+      final copy = find.descendant(of: row, matching: find.byIcon(CupertinoIcons.doc_on_doc));
+      await tester.ensureVisible(copy);
+      await tester.pumpAndSettle();
+      await tester.tap(copy);
+      await tester.pump();
+      expect(copied, link);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+    });
+  }
+
+  test('只有哈希时不展示下载链接，收到磁力链接后可复制', () {
+    final task = DownloadTask(
+      key: const TaskKey(clientId: 'demo', keyType: kKeyTypeBt, naturalKey: hash),
+      savePath: '/Downloads',
+    );
+    addTearDown(task.dispose);
+    expect(task.downloadLink(), isNull);
+    expect(task.downloadLink(TaskSnapshot.fromJson({'magnet_link': magnet})), magnet);
+  });
+
   testWidgets('详情使用 Cupertino 进度条，连续更新时复用玻璃卡片、导航和分段控件', (tester) async {
     const key = TaskKey(clientId: 'demo', keyType: kKeyTypeLocal, naturalKey: 'detail');
     final task = DownloadTask(key: key, savePath: '/Downloads', rootName: 'demo.zip', totalSize: 100);

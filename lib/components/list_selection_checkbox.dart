@@ -48,7 +48,7 @@ class ListSelectionIcon extends StatelessWidget {
         null => FontAwesomeIcons.circleMinus,
       },
       size: 20,
-      color: value == false ? CupertinoColors.systemGrey.resolveFrom(context) : activeColor,
+      color: value == false ? AppColors(context).controlOutline : activeColor,
     );
   }
 }

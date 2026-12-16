@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/foundation.dart' show kDebugMode, kProfileMode;
+import 'package:flutter/foundation.dart'
+    show LicenseEntryWithLineBreaks, LicenseRegistry, kDebugMode, kProfileMode, kReleaseMode;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle, rootBundle;
 // ignore: deprecated_member_use
 import 'package:flutter_localizations/flutter_localizations.dart' show GlobalMaterialLocalizations;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -17,10 +19,12 @@ import 'settings_manager.dart';
 import 'utils/app_colors.dart';
 import 'utils/responsive_layout.dart';
 
-void main() async {
+void main() {
   final startupClock = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
-  await LiquidGlassWidgets.initialize();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(['Animated Noto Emoji'], await rootBundle.loadString('assets/zodiac/CREDITS.txt'));
+  });
   // 使用各组件的默认画质，不根据帧耗时动态降级。
   runApp(LiquidGlassWidgets.wrap(child: MyApp(startupClock: startupClock)));
 }
@@ -40,6 +44,15 @@ class _MyAppState extends State<MyApp> {
   late Future<void> _ready;
   late Completer<void> _splashEnd;
 
+  Future<void> _prewarmGlass() async {
+    try {
+      await LiquidGlassWidgets.initialize();
+    } catch (error) {
+      // 预热失败时保留 1.30 的首次挂载懒加载路径。
+      debugPrint('[Glass] 预热失败：$error');
+    }
+  }
+
   void _releaseStartup() {
     if (!_splashEnd.isCompleted) _splashEnd.complete();
   }
@@ -52,6 +65,14 @@ class _MyAppState extends State<MyApp> {
   @override
   void initState() {
     super.initState();
+    // 先提交开屏首帧。预热沿用各平台的自动策略，不阻塞业务初始化或首页。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _exiting) return;
+      if (!kReleaseMode) {
+        GlassPerformanceMonitor.configureForRefreshRate(View.of(context).display.refreshRate);
+      }
+      unawaited(_prewarmGlass());
+    });
     _lifecycleListener = AppLifecycleListener(
       onExitRequested: () async {
         if (!_exiting) {
@@ -178,7 +199,14 @@ class _MyAppState extends State<MyApp> {
                   final done = snapshot.connectionState == ConnectionState.done;
                   final home = isDesktop
                       ? child!
-                      : GlassNavigationShell(enableBackButtonHistoryMenu: false, child: child!);
+                      : AnnotatedRegion<SystemUiOverlayStyle>(
+                          // 看图等路由可覆盖状态栏。退出后即使下层页面未设置样式，也能跟随当前主题恢复。
+                          value: SystemUiOverlayStyle(
+                            statusBarBrightness: brightness,
+                            statusBarIconBrightness: brightness == Brightness.dark ? Brightness.light : Brightness.dark,
+                          ),
+                          child: GlassNavigationShell(enableBackButtonHistoryMenu: false, child: child!),
+                        );
                   return AppSplash(
                     key: ObjectKey(_ready),
                     isDesktop: isDesktop,

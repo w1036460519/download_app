@@ -14,6 +14,7 @@ class DownloadSpeedChart extends StatefulWidget {
     super.key,
     required this.samples,
     this.height = 120,
+    this.compactTooltip = false,
     this.color,
     this.completed = false,
     this.uploadSamples = const [],
@@ -24,6 +25,7 @@ class DownloadSpeedChart extends StatefulWidget {
   final List<double> uploadSamples;
   final Color? uploadColor;
   final double height;
+  final bool compactTooltip;
   final Color? color;
   final bool completed;
 
@@ -60,6 +62,7 @@ class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
       _chart = null;
     } else if (widget.color != oldWidget.color ||
         widget.uploadColor != oldWidget.uploadColor ||
+        widget.compactTooltip != oldWidget.compactTooltip ||
         widget.height != oldWidget.height) {
       _chart = null;
     }
@@ -142,6 +145,9 @@ class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
                     lineTouchData: LineTouchData(
                       touchTooltipData: LineTouchTooltipData(
                         getTooltipColor: (_) => colors.elevatedSurface,
+                        tooltipPadding: widget.compactTooltip
+                            ? const EdgeInsets.symmetric(horizontal: 8, vertical: 5)
+                            : const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                         tooltipBorder: BorderSide(color: colors.separator, width: 0.5),
                         fitInsideHorizontally: true,
                         fitInsideVertically: true,
@@ -149,7 +155,11 @@ class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
                           for (final spot in spots)
                             LineTooltipItem(
                               '${spot.barIndex == 0 && hasDownloads ? '下载' : '上传'} ${FormatUtil.speed(spot.y.round())}',
-                              TextStyle(color: spot.bar.color, fontWeight: FontWeight.w600),
+                              TextStyle(
+                                color: spot.bar.color,
+                                fontSize: widget.compactTooltip ? 12 : null,
+                                fontWeight: widget.compactTooltip ? FontWeight.w500 : FontWeight.w600,
+                              ),
                             ),
                         ],
                       ),

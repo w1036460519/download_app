@@ -13,18 +13,11 @@ class TaskStatusRow extends StatelessWidget {
   final int? downloadRate;
   final String percent;
 
-  Color _statusColor(TaskStatus status, AppColors colors) => switch (status) {
-    TaskStatus.downloading => colors.action,
-    TaskStatus.completed => colors.success,
-    TaskStatus.error || TaskStatus.fail || TaskStatus.invalidated => colors.error,
-    _ => colors.secondary,
-  };
-
   @override
   Widget build(BuildContext context) {
     final colors = AppColors(context);
     final statusLabel = status == TaskStatus.completed ? '完成' : status.description;
-    final accent = _statusColor(status, colors);
+    final accent = colors.taskStatusColor(status, text: true);
     final detailStyle = colors.itemMetadataStyle;
     final rate = downloadRate;
     final speed = rate == null ? '' : FormatUtil.speed(rate);
@@ -37,21 +30,14 @@ class TaskStatusRow extends StatelessWidget {
                 children: [
                   ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: left.maxWidth / 2),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        // color: accent.withValues(alpha: 0.12),
-                        // border: Border.all(color: accent),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                        child: Text(
-                          '● $statusLabel',
-                          semanticsLabel: statusLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: detailStyle.copyWith(color: accent, fontSize: 12, fontWeight: FontWeight.w500),
-                        ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      child: Text(
+                        '● $statusLabel',
+                        semanticsLabel: statusLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: detailStyle.copyWith(color: accent, fontSize: 12, fontWeight: FontWeight.w500),
                       ),
                     ),
                   ),

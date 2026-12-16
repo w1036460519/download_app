@@ -1,8 +1,6 @@
-import 'dart:math' as math;
-
 import 'package:flutter/widgets.dart';
 
-/// 以完整适配视口的画面为 1 倍。位移相对视口中心，单位为逻辑像素。
+/// 以完整适配视口的画面为 1 倍。位移相对画布中心，单位为逻辑像素。
 typedef ImagePose = ({double zoom, Offset offset});
 
 class ImageViewport {
@@ -16,10 +14,10 @@ class ImageViewport {
   ImagePose constrain(double zoom, Offset offset) {
     if (zoom <= 1 || image.isEmpty || viewport.isEmpty) return fit;
     zoom = zoom.clamp(1.0, maxZoom);
-    final fitted = applyBoxFit(BoxFit.contain, image, viewport).destination;
-    // 短边留白时保持居中，长边最多移动到照片边缘。
-    final dx = math.max(0.0, (fitted.width * zoom - viewport.width) / 2);
-    final dy = math.max(0.0, (fitted.height * zoom - viewport.height) / 2);
+    final fitted = applyBoxFit(BoxFit.contain, image, viewport).destination * zoom;
+    // 只允许沿超出画布的方向平移，留白方向始终居中。
+    final dx = ((fitted.width - viewport.width) / 2).clamp(0.0, double.infinity);
+    final dy = ((fitted.height - viewport.height) / 2).clamp(0.0, double.infinity);
     return (zoom: zoom, offset: Offset(offset.dx.clamp(-dx, dx), offset.dy.clamp(-dy, dy)));
   }
 

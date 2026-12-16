@@ -13,6 +13,7 @@ import 'package:download_app/engine/models/task_file.dart';
 import 'package:download_app/torrent_file_page.dart';
 import 'package:download_app/utils/format_util.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart' show SystemChrome;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -46,6 +47,7 @@ void main() {
     final files = [photo('river-b.JPG'), photo('mountain.png'), photo('river-a.png')];
     await tester.pumpWidget(
       CupertinoApp(
+        theme: const CupertinoThemeData(brightness: Brightness.light),
         home: FileCompactPage(
           directory: '/Downloads',
           readFiles: (_) => DwResult(code: 0, data: files),
@@ -72,6 +74,20 @@ void main() {
     final viewer = tester.widget<LocalImageViewer>(find.byType(LocalImageViewer));
     expect(viewer.files.map((file) => file.name), ['river-a.png', 'river-b.JPG']);
     expect(viewer.initialIndex, 1);
+    expect(SystemChrome.latestStyle?.statusBarBrightness, Brightness.dark);
+    await tester.tap(find.descendant(of: find.byType(LocalImageViewer), matching: find.byIcon(CupertinoIcons.xmark)));
+    await tester.pumpAndSettle();
+    expect(find.byType(LocalImageViewer), findsNothing);
+    expect(SystemChrome.latestStyle?.statusBarBrightness, Brightness.light);
+    expect(SystemChrome.latestStyle?.statusBarIconBrightness, Brightness.dark);
+    await tester.tap(entry);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(SystemChrome.latestStyle?.statusBarBrightness, Brightness.dark);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(LocalImageViewer), findsNothing);
+    expect(SystemChrome.latestStyle?.statusBarBrightness, Brightness.light);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -199,12 +215,15 @@ void main() {
     expect(find.byIcon(CupertinoIcons.play_circle), findsOneWidget);
     task.progress = 1;
     await tester.pump();
-    expect(progress, findsNothing);
+    expect(tester.widget<CupertinoLinearActivityIndicator>(progress).progress, 1);
     task.taskStatus = TaskStatus.completed;
     await tester.pumpAndSettle();
     expect(find.text('demo.zip'), findsOneWidget);
     expect(find.text('● 完成'), findsOneWidget);
     expect(find.text('100 B'), findsOneWidget);
+    expect(progress, findsNothing);
+    task.progress = .99;
+    await tester.pump();
     expect(progress, findsNothing);
     await tester.tap(find.text('已完成').hitTestable().first);
     await tester.pumpAndSettle();
@@ -258,6 +277,35 @@ void main() {
     await tester.pump(const Duration(milliseconds: 510));
     expect(find.byType(GlassListTile), findsOneWidget);
     expect(find.byType(FileSegmentBar), findsNothing);
+  });
+
+  testWidgets('120Hz 下下载和文件行左滑显示删除按钮，不自动删除', (tester) async {
+    tester.view.display.refreshRate = 120;
+    addTearDown(tester.view.display.resetRefreshRate);
+    const key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: 'swipe');
+    TaskManager.instance.addTask(DownloadTask(key: key, savePath: '', rootName: 'demo.zip'));
+    addTearDown(() => TaskManager.instance.removeTask(key));
+    for (final page in [
+      const DownloadCompactPage(),
+      FileCompactPage(
+        directory: '/Downloads',
+        readFiles: (_) => DwResult(
+          code: 0,
+          data: const [
+            TaskFile(fileIndex: -1, name: 'demo.zip', path: 'demo.zip', fullPath: '/Downloads/demo.zip', totalSize: 48),
+          ],
+        ),
+      ),
+    ]) {
+      await tester.pumpWidget(CupertinoApp(home: page));
+      await tester.pumpAndSettle();
+      final tile = find.byType(GlassListTile);
+      expect(tester.widget<GlassListTile>(tile).allowsFullSwipe, isFalse);
+      await tester.drag(tile, const Offset(-160, 0));
+      await tester.pumpAndSettle(const Duration(microseconds: 8333));
+      expect(find.byIcon(CupertinoIcons.trash).hitTestable(), findsOneWidget);
+      expect(TaskManager.instance[key], isNotNull);
+    }
   });
 
   testWidgets('任务行长按进入多选，点右侧取消勾选，多选禁用侧滑', (tester) async {

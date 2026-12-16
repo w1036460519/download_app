@@ -35,6 +35,16 @@ final class LocalStore {
 
   Future<bool> clearMobileNetwork() => _preferences.remove(_mobileNetwork);
 
+  static const _browserFolders = 'desktop_browser_folders';
+
+  Map<String, dynamic> getBrowserFolders() {
+    final value = _preferences.getString(_browserFolders);
+    return value == null ? {} : jsonDecode(value) as Map<String, dynamic>;
+  }
+
+  Future<bool> setBrowserFolders(Map<String, dynamic> value) =>
+      _preferences.setString(_browserFolders, jsonEncode(value));
+
   static const _downloadLocations = 'download_locations_v2';
 
   Map<String, dynamic> getDownloadLocations() {

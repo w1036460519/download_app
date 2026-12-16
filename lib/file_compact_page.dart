@@ -314,7 +314,11 @@ class _FileCompactPageState extends State<FileCompactPage> {
       message: selected.any((file) => file.isDirectory) ? '所选文件夹及其中的内容都会被删除。' : '所选文件将从设备上删除。',
       actions: [
         GlassDialogAction(label: '取消', onPressed: () => navigator.pop(false)),
-        GlassDialogAction(label: '删除', isDestructive: true, onPressed: () => navigator.pop(true)),
+        GlassDialogAction(
+          label: '删除',
+          foregroundColor: AppColors(context).destructive,
+          onPressed: () => navigator.pop(true),
+        ),
       ],
     );
     if (confirmed != true || !mounted) return;
@@ -524,7 +528,8 @@ class _FileCompactPageState extends State<FileCompactPage> {
         }
       },
       child: GlassScaffold(
-        backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
+        statusBarStyle: GlassStatusBarStyle.auto,
+        backgroundColor: AppColors(context).page,
         appBar: appBar,
         bottomBar: bottomBar,
         resizeToAvoidBottomInset: true,
@@ -754,10 +759,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
           dimension: _trailingSize,
           child: _selecting
               ? Center(
-                  child: ListSelectionIcon(
-                    value: checked,
-                    activeColor: CupertinoColors.systemBlue.resolveFrom(context),
-                  ),
+                  child: ListSelectionIcon(value: checked, activeColor: colors.action),
                 )
               : file.isDirectory
               ? Center(child: Icon(CupertinoIcons.chevron_right, size: 16, color: colors.secondary))

@@ -66,12 +66,13 @@ class _AddTorrentTaskState extends State<AddTorrentTask> {
     final int totalSize = widget.files.fold(0, (sum, file) => sum + file.totalSize);
     final int selectedSize = _selected.fold(0, (sum, file) => sum + file.totalSize);
     final int? available = widget.availableBytes;
+    final insufficientSpace = available != null && selectedSize > available;
     final bool allSelected = _selected.length == widget.files.length;
     final bool canDownload = _selected.isNotEmpty && widget.onDownload != null && !_submitting;
     return PopScope(
       canPop: !_submitting,
       child: GlassScaffold(
-        backgroundColor: CupertinoColors.systemBackground.resolveFrom(context),
+        backgroundColor: colors.page,
         body: SafeArea(
           child: Column(
             children: [
@@ -173,8 +174,13 @@ class _AddTorrentTaskState extends State<AddTorrentTask> {
                                 Expanded(
                                   child: Text(
                                     '已选 ${_selected.length}/${widget.files.length} 项 · ${FormatUtil.size(selectedSize)}'
-                                    '${available == null ? '' : ' · 剩余空间 ${FormatUtil.size(available)}'}',
-                                    style: TextStyle(color: colors.label, fontSize: 14, fontWeight: FontWeight.w500),
+                                    '${available == null ? '' : ' · 剩余空间 ${FormatUtil.size(available)}'}'
+                                    '${insufficientSpace ? '（空间不足）' : ''}',
+                                    style: TextStyle(
+                                      color: insufficientSpace ? colors.warning : colors.label,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 8),
@@ -194,7 +200,6 @@ class _AddTorrentTaskState extends State<AddTorrentTask> {
                               height: 48,
                               shape: const LiquidRoundedRectangle(borderRadius: 24),
                               style: GlassButtonStyle.prominent,
-                              tintColor: colors.action,
                               enabled: canDownload,
                               onTap: _submit,
                               child: _submitting

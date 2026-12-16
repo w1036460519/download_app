@@ -5,8 +5,13 @@ extension _DesktopSortLabel on TaskSortMode {
 }
 
 extension _DesktopTasks on _DownloadCompactPageState {
+  static const _rowHeight = 56.0;
+
   Widget _desktop(BuildContext context, List<DownloadTask> tasks) {
     final c = AppColors(context);
+    final selectable = tasks.where(_canDeleteTask).toSet();
+    final checked = selectable.intersection(_selectedTasks);
+    final checkAll = checked.length == selectable.length && checked.isNotEmpty;
     final all = TaskManager.instance.tasks;
     const filters = DownloadFilterEnum.values;
     final labels = filters.map((filter) {
@@ -37,7 +42,10 @@ extension _DesktopTasks on _DownloadCompactPageState {
             children: [
               DesktopTaskToolbar(
                 controller: _searchController,
-                onSearch: (v) => _updateDesktop(() => _query = v.trim().toLowerCase()),
+                onSearch: (v) => _updateDesktop(() {
+                  _selectedTasks.clear();
+                  _query = v.trim().toLowerCase();
+                }),
                 onPause: all.any((t) => _canOperateTask(t, _TaskOperation.pause))
                     ? () => _pauseTasks(all.toSet())
                     : null,
@@ -45,6 +53,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
                     ? () => _resumeTasks(all.toSet())
                     : null,
               ),
+              const SizedBox(height: 6),
               Row(
                 children: [
                   Expanded(
@@ -63,49 +72,79 @@ extension _DesktopTasks on _DownloadCompactPageState {
                           unselectedTextStyle: const TextStyle(fontSize: 13),
                           segments: [for (final label in labels) GlassSegment(label: label)],
                           selectedIndex: _selectedFilterEnum.index,
-                          onSegmentSelected: (i) => _updateDesktop(() => _selectedFilterEnum = filters[i]),
+                          onSegmentSelected: (i) => _updateDesktop(() {
+                            _selectedTasks.clear();
+                            _selectedFilterEnum = filters[i];
+                          }),
                         ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 12),
-                  GlassPopover(
-                    showArrow: true,
-                    arrowEdge: GlassPopoverArrowEdge.top,
-                    popoverWidth: 160,
-                    popoverBorderRadius: 10,
-                    trigger: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          SettingsManager.instance.sortAscending ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down,
-                          size: 15,
-                          color: c.label,
-                        ),
-                        const SizedBox(width: 4),
-                        Text('按${_sortMode.desktopLabel}排序', style: c.itemNameStyle.copyWith(fontSize: 13)),
-                      ],
+                  if (checked.isNotEmpty) ...[
+                    _listButton(CupertinoIcons.xmark, '取消选择', c.label, _exitSelectMode),
+                    const SizedBox(width: 8),
+                    _listButton(
+                      CupertinoIcons.trash,
+                      '删除 ${checked.length} 项',
+                      c.destructive,
+                      () => _deleteTasks(checked),
+                      width: null,
                     ),
-                    contentBuilder: (_, close) => Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final mode in _DownloadCompactPageState._sortOptions)
-                            _buildSortMenuItem(mode, close: close),
-                        ],
+                  ] else
+                    GlassPopover(
+                      showArrow: true,
+                      arrowEdge: GlassPopoverArrowEdge.top,
+                      popoverWidth: 160,
+                      popoverBorderRadius: 10,
+                      triggerBuilder: (_, toggle) => _listButton(
+                        SettingsManager.instance.sortAscending ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down,
+                        '按${_sortMode.desktopLabel}排序',
+                        c.label,
+                        toggle,
+                        width: 108,
+                      ),
+                      contentBuilder: (_, close) => Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final mode in _DownloadCompactPageState._sortOptions)
+                              _buildSortMenuItem(mode, close: close),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
-              SizedBox(height: 34, child: _taskColumns(c, box.maxWidth)),
+              SizedBox(
+                height: 32,
+                child: _taskColumns(
+                  c,
+                  box.maxWidth,
+                  selection: _selectionCell(
+                    '全选当前任务',
+                    checked.isEmpty
+                        ? false
+                        : checkAll
+                        ? true
+                        : null,
+                    selectable.isEmpty
+                        ? null
+                        : () => _updateDesktop(() {
+                            _selectedTasks.clear();
+                            if (!checkAll) _selectedTasks.addAll(selectable);
+                          }),
+                  ),
+                ),
+              ),
               GlassDivider(height: .5, color: c.separator),
               Expanded(
                 child: tasks.isEmpty
                     ? Center(child: Text(_query.isEmpty ? '暂无任务' : '没有匹配的任务', style: c.itemNameStyle))
                     : ListView.builder(
                         padding: const EdgeInsets.only(bottom: 10),
+                        itemExtent: _rowHeight,
                         itemCount: tasks.length,
                         itemBuilder: (context, i) {
                           final task = tasks[i];
@@ -115,7 +154,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
                             child: _desktopRow(
                               c,
                               task,
-                              task == _inspected,
+                              checked.contains(task),
                               box.maxWidth,
                               () => inspect(task),
                               () => inspect(task, files: true),
@@ -125,64 +164,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
                       ),
               ),
               const SizedBox(height: 10),
-              GlassContainer(
-                shape: const LiquidRoundedSuperellipse(borderRadius: 16),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: RepaintBoundary(
-                  child: ValueListenableBuilder(
-                    valueListenable: _transfer,
-                    builder: (context, v, _) {
-                      final count = v.count + v.resolving;
-                      Widget item(Widget icon, String text) =>
-                          Row(mainAxisSize: MainAxisSize.min, spacing: 5, children: [icon, Text(text)]);
-
-                      return DefaultTextStyle(
-                        style: c.itemMetadataStyle.copyWith(color: c.label, fontSize: 13),
-                        child: IconTheme(
-                          data: IconThemeData(size: 16, color: c.secondary),
-                          child: Row(
-                            spacing: 16,
-                            children: [
-                              item(
-                                Icon(CupertinoIcons.circle_fill, color: count > 0 ? c.uploadData : c.secondary),
-                                count == 0 ? '暂无传输任务' : '$count 个任务正在传输',
-                              ),
-                              Expanded(
-                                child: Wrap(
-                                  alignment: WrapAlignment.end,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  spacing: 16,
-                                  runSpacing: 6,
-                                  children: [
-                                    item(
-                                      const Icon(CupertinoIcons.clock, semanticLabel: '剩余时间'),
-                                      v.download > 0 && v.remaining > 0
-                                          ? FormatUtil.eta(remainingBytes: v.remaining, bytesPerSec: v.download)
-                                          : '—',
-                                    ),
-                                    item(
-                                      const Icon(CupertinoIcons.arrow_down, semanticLabel: '下载速度'),
-                                      v.count > 0 ? FormatUtil.speed(v.download) : '—',
-                                    ),
-                                    item(
-                                      const Icon(CupertinoIcons.arrow_up, semanticLabel: '上传速度'),
-                                      v.count > 0 ? FormatUtil.speed(v.upload) : '—',
-                                    ),
-                                    item(
-                                      DesktopDiskIcon(color: c.secondary),
-                                      '可用 ${v.free == null ? '—' : FormatUtil.size(v.free!)}',
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
+              _transferBar(c, wide: wide),
             ],
           ),
         );
@@ -190,15 +172,134 @@ extension _DesktopTasks on _DownloadCompactPageState {
     );
   }
 
-  // 表头和任务行共用列宽与显示条件，窄窗口将已下载和总大小分两行展示。
+  Widget _transferBar(AppColors c, {required bool wide}) {
+    return GlassContainer(
+      settings: LiquidGlassSettings.clear(context),
+      shape: const LiquidRoundedRectangle(borderRadius: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: RepaintBoundary(
+        child: ValueListenableBuilder(
+          valueListenable: _transfer,
+          builder: (context, v, _) {
+            final status = _transferStatus(v.count, v.resolving);
+            final active = v.count > 0 || v.resolving > 0;
+            final space = v.free == null ? '—' : FormatUtil.size(v.free!);
+            final eta = v.download > 0 && v.remaining > 0
+                ? FormatUtil.eta(remainingBytes: v.remaining, bytesPerSec: v.download)
+                : '—';
+            Widget metric(Widget icon, String title, String value) => Flexible(
+              child: DesktopNameTooltip.action(
+                message: '$title $value',
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 4,
+                    children: [
+                      icon,
+                      if (wide) Text(title, style: c.itemMetadataStyle),
+                      Text(
+                        value,
+                        maxLines: 1,
+                        style: c.itemMetadataStyle.copyWith(color: c.label, fontSize: 13, fontWeight: FontWeight.w500),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+            final disk = DesktopDiskIcon(color: c.secondary, size: 15);
+            return Row(
+              spacing: wide ? 16 : 8,
+              children: [
+                Expanded(
+                  flex: v.count == 0 ? 3 : 2,
+                  child: Row(
+                    spacing: 7,
+                    children: [
+                      Icon(CupertinoIcons.circle_fill, size: 9, color: active ? c.success : c.secondary),
+                      Flexible(
+                        child: Text(
+                          status,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: c.itemNameStyle.copyWith(fontSize: 13, color: active ? c.label : c.secondary),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (v.count > 0) ...[
+                  metric(
+                    Icon(CupertinoIcons.arrow_down, size: 15, color: c.downloadData),
+                    '下载',
+                    FormatUtil.speed(v.download),
+                  ),
+                  metric(
+                    Icon(CupertinoIcons.arrow_up, size: 15, color: c.uploadData),
+                    '上传',
+                    FormatUtil.speed(v.upload),
+                  ),
+                  metric(Icon(CupertinoIcons.clock, size: 15, color: c.secondary), '预计剩余', eta),
+                  Container(width: .5, height: 16, color: c.separator),
+                  metric(disk, '可用空间', space),
+                ] else
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 5,
+                    children: [
+                      disk,
+                      Text('可用 $space', style: c.itemMetadataStyle),
+                    ],
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _listButton(IconData icon, String label, Color color, VoidCallback onTap, {double? width = 94}) {
+    return GlassButton.custom(
+      shape: const LiquidRoundedRectangle(borderRadius: 8),
+      height: 32,
+      width: width,
+      style: GlassButtonStyle.clear,
+      onTap: onTap,
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: width == null ? 14 : 0),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 5,
+          children: [
+            Icon(icon, size: 14, color: color),
+            Text(label, style: TextStyle(fontSize: 13, color: color)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // 整列都可以勾选，任务详情的点击区域从名称列开始。
+  Widget _selectionCell(String label, bool? value, VoidCallback? toggle) {
+    return CupertinoCheckbox(
+      semanticLabel: label,
+      tapTargetSize: const Size(32, _rowHeight),
+      tristate: true,
+      value: value,
+      onChanged: toggle == null ? null : (_) => toggle(),
+    );
+  }
+
+  // 表头和任务行共用列宽与显示条件，状态列为动态信息预留空间。
   Widget _taskColumns(
     AppColors c,
     double width, {
+    required Widget selection,
     Widget? name,
     Widget? status,
-    Widget? progress,
     Widget? size,
-    Widget? eta,
     Widget? actions,
     VoidCallback? inspect,
   }) {
@@ -211,18 +312,68 @@ extension _DesktopTasks on _DownloadCompactPageState {
     final data = Row(
       children: [
         Expanded(flex: 3, child: cell('任务名称', name)),
-        SizedBox(width: compact ? 86 : 104, child: cell('状态', status)),
-        SizedBox(width: compact ? 104 : 184, child: cell('大小', size)),
-        SizedBox(width: (width * .16).clamp(124.0, 168.0), child: cell('进度', progress)),
-        if (width >= 900) SizedBox(width: 106, child: cell('剩余时间', eta)),
+        SizedBox(width: compact ? 86 : 120, child: cell('大小', size)),
+        SizedBox(width: (width * .38).clamp(208.0, 340.0), child: cell('状态', status)),
       ],
     );
-    return Row(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          selection,
+          Expanded(
+            child: inspect == null ? data : CupertinoButton(padding: EdgeInsets.zero, onPressed: inspect, child: data),
+          ),
+          SizedBox(width: 78, child: actions ?? cell('操作', null)),
+        ],
+      ),
+    );
+  }
+
+  Widget _transferProgress(AppColors c, double? progress, String? speed, String? eta) {
+    final style = c.itemMetadataStyle.copyWith(fontSize: 12, fontFeatures: const [FontFeature.tabularFigures()]);
+    final percent = progress == null ? FormatUtil.unknownText : FormatUtil.taskProgress(progress);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 3,
       children: [
-        Expanded(
-          child: inspect == null ? data : CupertinoButton(padding: EdgeInsets.zero, onPressed: inspect, child: data),
+        Row(
+          spacing: 6,
+          children: [
+            SizedBox(
+              width: 48,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(percent, style: style.copyWith(color: c.label)),
+              ),
+            ),
+            Expanded(
+              child: CupertinoLinearActivityIndicator(
+                height: 4,
+                progress: progress ?? 0,
+                color: speed == null ? c.disabled : c.action,
+              ),
+            ),
+          ],
         ),
-        SizedBox(width: 82, child: actions ?? cell('操作', null)),
+        if (speed != null && eta != null)
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 4,
+              children: [
+                Icon(CupertinoIcons.arrow_down, size: 12, color: c.secondary),
+                Text(speed, style: style),
+                const SizedBox(width: 4),
+                Icon(CupertinoIcons.clock, size: 12, color: c.secondary),
+                Text('预计 ${eta.replaceFirst(RegExp(r'^约'), '')}', style: style),
+              ],
+            ),
+          ),
       ],
     );
   }
@@ -238,12 +389,18 @@ extension _DesktopTasks on _DownloadCompactPageState {
     final active = task.taskStatus == TaskStatus.downloading;
     final done = task.taskStatus == TaskStatus.completed;
     final secondary = c.itemMetadataStyle.copyWith(fontSize: 13);
-    final sizeSeparator = width < 680 ? ' /\n' : ' / ';
+    final showProgress = active || task.taskStatus == TaskStatus.paused || task.taskStatus == TaskStatus.queued;
+    final statusLabel = switch (task.taskStatus) {
+      TaskStatus.completed => '已完成',
+      TaskStatus.paused => '已暂停',
+      TaskStatus.queued => '队列中',
+      TaskStatus.error || TaskStatus.fail => '下载失败',
+      _ => task.taskStatus.description,
+    };
     // 按各列实际展示的值刷新，避免下载进度变化时连带重绘操作按钮。
     Widget live<T>(T Function(DownloadTask) select, Widget Function(T) build) =>
         RepaintBoundary(child: Builder(builder: (context) => build(context.select(select))));
 
-    final failed = task.taskStatus == TaskStatus.error || task.taskStatus == TaskStatus.fail;
     // 行内按钮和右键菜单使用同一组操作，保留原来的网络检查和删除确认。
     final ({IconData icon, String label, VoidCallback run})? transfer;
     if (_canOperateTask(task, _TaskOperation.pause)) {
@@ -253,24 +410,34 @@ extension _DesktopTasks on _DownloadCompactPageState {
     } else {
       transfer = null;
     }
-    final primary = done ? (icon: CupertinoIcons.folder, label: '查看任务文件', run: openFiles) : transfer;
+    final open = done ? DesktopOpenAction(isDirectory: task.isDirectory, resolvePath: () => _taskPath(task)) : null;
     final VoidCallback? remove = _canDeleteTask(task) ? () => _deleteTasks({task}) : null;
-    final row = Container(
-      height: 62,
-      decoration: BoxDecoration(
-        color: selected ? c.selectedControl : null,
-        borderRadius: selected ? BorderRadius.circular(12) : null,
-        border: selected ? null : Border(bottom: BorderSide(color: c.separator, width: .5)),
-      ),
+    final highlighted = selected || task == _inspected;
+    // 悬停只更新行底色，复用任务进度、操作按钮和监听器。
+    final content = SizedBox(
+      height: _rowHeight,
       child: _taskColumns(
         c,
         width,
+        selection: _selectionCell(
+          '选择 ${task.name}',
+          selected,
+          remove == null
+              ? null
+              : () => _updateDesktop(() {
+                  if (selected) {
+                    _selectedTasks.remove(task);
+                  } else {
+                    _selectedTasks.add(task);
+                  }
+                }),
+        ),
         inspect: inspect,
         name: Row(
           spacing: 10,
           children: [
             if (width >= 580)
-              FileIcon.build(task.isDirectory ? 'folder' : FileIcon.kindForExtension(task.extension), c, size: 34),
+              FileIcon.build(task.isDirectory ? 'folder' : FileIcon.kindForExtension(task.extension), c, size: 28),
             Expanded(
               child: DesktopNameTooltip(
                 message: task.name,
@@ -284,115 +451,94 @@ extension _DesktopTasks on _DownloadCompactPageState {
             ),
           ],
         ),
-        status: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          spacing: 5,
-          children: [
-            Icon(
-              done ? CupertinoIcons.check_mark_circled_solid : CupertinoIcons.circle_fill,
-              size: done ? 13 : 9,
-              color: done
-                  ? c.uploadData
-                  : active
-                  ? c.action
-                  : failed
-                  ? c.error
-                  : c.disabled,
+        size: live(
+          (t) => (FormatUtil.size(t.totalSize), done ? null : FormatUtil.size(t.totalDone)),
+          (sizes) => FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 3,
+              children: [
+                Text(sizes.$1, style: secondary.copyWith(color: c.label)),
+                if (sizes.$2 != null) Text(sizes.$2!, style: secondary.copyWith(fontSize: 12)),
+              ],
             ),
-            Flexible(
-              child: Text(
-                done
-                    ? '已完成'
-                    : task.taskStatus == TaskStatus.paused
-                    ? '已暂停'
-                    : task.taskStatus.description,
-                style: failed ? secondary.copyWith(color: c.error) : secondary,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        status: Row(
+          children: [
+            SizedBox(
+              width: 74,
+              child: Row(
+                spacing: 5,
+                children: [
+                  Icon(CupertinoIcons.circle_fill, size: 9, color: c.taskStatusColor(task.taskStatus)),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(statusLabel, style: secondary.copyWith(color: c.label)),
+                    ),
+                  ),
+                ],
               ),
             ),
+            if (showProgress)
+              Expanded(
+                child: live(
+                  (t) => (
+                    FormatUtil.taskFraction(t.progress),
+                    active ? FormatUtil.speed(t.downloadRate) : null,
+                    active
+                        ? FormatUtil.eta(remainingBytes: t.totalSize - t.totalDone, bytesPerSec: t.downloadRate)
+                        : null,
+                  ),
+                  (data) => _transferProgress(c, data.$1, data.$2, data.$3),
+                ),
+              ),
           ],
         ),
-        size: live(
-          (t) => done
-              ? FormatUtil.size(t.totalSize)
-              : '${FormatUtil.size(t.totalDone)}$sizeSeparator${FormatUtil.size(t.totalSize)}',
-          (text) => FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(text, textAlign: TextAlign.center, style: secondary),
-          ),
-        ),
-        progress: live(
-          (t) => (
-            done ? 1.0 : FormatUtil.taskFraction(t.progress),
-            active && t.downloadRate > 0 ? FormatUtil.speed(t.downloadRate) : '',
-          ),
-          (data) {
-            final (progress, speed) = data;
-            final progressInfo = [
-              if (speed.isNotEmpty) speed,
-              if (done) '100%' else if (progress != null) FormatUtil.taskProgress(progress),
-            ].join(' · ');
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 5,
-              children: [
-                Semantics(
-                  label: '下载进度',
-                  value: progress == null ? '未知' : FormatUtil.taskProgress(progress),
-                  child: CupertinoLinearActivityIndicator(
-                    height: 4,
-                    progress: progress ?? 0,
-                    color: active || done ? c.action : c.disabled,
-                  ),
-                ),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(progressInfo, textAlign: TextAlign.left, style: secondary.copyWith(fontSize: 12)),
-                ),
-              ],
-            );
-          },
-        ),
-        eta: width < 900
-            ? null
-            : live(
-                (t) => active
-                    ? FormatUtil.eta(remainingBytes: t.totalSize - t.totalDone, bytesPerSec: t.downloadRate)
-                    : '—',
-                (text) => Text(text, style: secondary),
-              ),
         actions: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            if (primary != null) ...[
-              _TaskActionButton(icon: primary.icon, label: primary.label, hoverColor: c.action, onPressed: primary.run),
-              SizedBox(height: 14, child: GlassDivider.vertical(thickness: 1, color: c.separator)),
-            ] else
-              const SizedBox(width: 39),
-            _TaskActionButton(icon: CupertinoIcons.trash, label: '删除任务', hoverColor: c.destructive, onPressed: remove),
+            if (open != null)
+              open.button(context)
+            else if (transfer != null)
+              DesktopActionButton(
+                icon: transfer.icon,
+                label: transfer.label,
+                hoverColor: c.action,
+                onPressed: transfer.run,
+              )
+            else
+              const SizedBox(width: DesktopActionButton.size),
+            const SizedBox(width: 6),
+            DesktopActionButton(
+              icon: CupertinoIcons.trash,
+              label: '删除任务',
+              hoverColor: c.destructive,
+              onPressed: remove,
+            ),
           ],
         ),
       ),
     );
+    final row = DesktopHoverRow(selected: highlighted, builder: (_) => content);
     if (task.taskStatus == TaskStatus.deleting) return row;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onSecondaryTapUp: (details) {
-        final link = task.key?.keyType == kKeyTypeHttp ? task.taskId : task.latestSnapshot?.magnetLink ?? '';
+        final link = task.downloadLink();
         Widget item(IconData icon, String title, VoidCallback run, {bool destructive = false}) =>
             GlassContextMenuAction(
               height: 34,
-              icon: Icon(icon, size: 16),
+              icon: Icon(icon, size: 16, color: destructive ? c.destructive : null),
               isDestructive: destructive,
               onPressed: () {
                 // 菜单打开期间任务可能已被移除，不能操作同名的新任务。
                 final key = task.key;
                 if (mounted && key != null && TaskManager.instance[key] == task) run();
               },
-              child: Text(title, style: const TextStyle(fontSize: 13)),
+              child: Text(title, style: TextStyle(fontSize: 13, color: destructive ? c.destructive : null)),
             );
         showGlassContextMenu<void>(
           context: context,
@@ -402,8 +548,11 @@ extension _DesktopTasks on _DownloadCompactPageState {
           enableHaptics: false,
           actions: [
             if (transfer != null) item(transfer.icon, transfer.label, transfer.run),
-            item(CupertinoIcons.folder, '查看任务文件', openFiles),
-            if (link.isNotEmpty) item(CupertinoIcons.link, '复制下载链接', () => _copyLink(link)),
+            if (open != null)
+              item(DesktopOpenAction.icon, open.label, () => open.run(context))
+            else
+              item(CupertinoIcons.folder, '查看任务文件', openFiles),
+            if (link != null) item(CupertinoIcons.link, '复制下载链接', () => _copyLink(link)),
             if (remove != null) item(CupertinoIcons.trash, '删除任务', remove, destructive: true),
           ],
         );
@@ -412,57 +561,26 @@ extension _DesktopTasks on _DownloadCompactPageState {
     );
   }
 
+  String _taskPath(DownloadTask task) {
+    final base = task.savePath;
+    if (!p.isAbsolute(base)) return '';
+    // 单文件种子可能带有额外子目录，优先打开引擎返回的实际文件。
+    final key = task.key;
+    if (!task.isDirectory && key != null && key.keyType == kKeyTypeBt) {
+      final path = DownloadWrapperBinding.getTask(key).data?.files.firstOrNull?.fullPath;
+      if (path != null && path.isNotEmpty) return p.isWithin(base, path) ? path : '';
+    }
+    final name = task.rootName;
+    if (name.isEmpty || name == '.' || name == '..' || p.basename(name) != name || p.isAbsolute(name)) return '';
+    return p.join(base, name);
+  }
+
   Future<void> _copyLink(String link) async {
     try {
       await Clipboard.setData(ClipboardData(text: link));
       if (mounted) GlassToast.show(context, message: '已复制下载链接');
     } on PlatformException {
-      if (mounted) GlassToast.show(context, message: '复制失败');
+      if (mounted) desktopError(context, '复制失败');
     }
-  }
-}
-
-class _TaskActionButton extends StatefulWidget {
-  const _TaskActionButton({required this.icon, required this.label, required this.hoverColor, required this.onPressed});
-
-  final IconData icon;
-  final String label;
-  final Color hoverColor;
-  final VoidCallback? onPressed;
-
-  @override
-  State<_TaskActionButton> createState() => _TaskActionButtonState();
-}
-
-class _TaskActionButtonState extends State<_TaskActionButton> {
-  bool hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = AppColors(context);
-    final enabled = widget.onPressed != null;
-    final button = GlassIconButton(
-      size: 38,
-      iconSize: 18,
-      shape: GlassIconButtonShape.roundedSquare,
-      borderRadius: 7,
-      style: GlassButtonStyle.clear,
-      semanticLabel: widget.label,
-      icon: Icon(
-        widget.icon,
-        color: !enabled
-            ? c.disabled
-            : hovered
-            ? widget.hoverColor
-            : c.secondary,
-      ),
-      onPressed: widget.onPressed,
-    );
-    if (!enabled) return button;
-    return MouseRegion(
-      onEnter: (_) => setState(() => hovered = true),
-      onExit: (_) => setState(() => hovered = false),
-      child: DesktopNameTooltip.action(key: ValueKey(widget.label), message: widget.label, child: button),
-    );
   }
 }
