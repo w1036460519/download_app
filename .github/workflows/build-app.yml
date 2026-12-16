@@ -22,6 +22,11 @@ jobs:
         include:
           - target: android
             os: ubuntu-24.04
+          - target: ios
+            os: macos-26
+          - target: macos
+            os: macos-26
+            library: build/macos/Build/Products/Release/download_app.app/Contents/Frameworks/download-macos-universal.dylib
           - target: linux
             os: ubuntu-24.04
             library: build/linux/x64/release/bundle/lib/download-linux-x64.so
@@ -53,23 +58,26 @@ jobs:
           cache: true
       - name: Test packaging checks
         run: python -m unittest discover -s scripts
-      # Desktop libraries are versioned in runner/. Android jniLibs are ignored.
-      - name: Fetch Android libraries
-        if: matrix.target == 'android'
+      # Windows and Linux libraries are versioned in runner/.
+      - name: Fetch native libraries
+        if: matrix.target == 'android' || matrix.target == 'ios' || matrix.target == 'macos'
         env:
           GITHUB_TOKEN: ${{ secrets.WRAPPER_TOKEN }}
           WRAPPER_TAG: ${{ vars.WRAPPER_TAG }}
-        run: python scripts/fetch_native_libs.py --platform android
+        run: python scripts/fetch_native_libs.py --platform ${{ matrix.target }} ${{ matrix.target == 'ios' && '--arch arm64' || '' }}
       - run: flutter pub get
       - name: Build and validate release
         run: python scripts/package_release.py ${{ matrix.target }}
       - name: Test packaged download engine
-        if: matrix.target != 'android'
+        if: matrix.library != ''
         env:
           DW_LIB_PATH: ${{ github.workspace }}/${{ matrix.library }}
         run: flutter test test/startup_ffi_test.dart
       - uses: actions/upload-artifact@v4
-        if: (github.event_name == 'workflow_dispatch' && inputs.upload_artifacts) || (github.event_name == 'push' && vars.UPLOAD_ARTIFACTS == 'true')
+        if: >-
+          (github.event_name == 'workflow_dispatch' && inputs.upload_artifacts) ||
+          (github.event_name == 'push' && (vars.UPLOAD_ARTIFACTS == 'true' ||
+          (github.event.repository.visibility == 'public' && vars.UPLOAD_ARTIFACTS == '')))
         with:
           name: release-${{ matrix.target }}
           path: build/distribution/*

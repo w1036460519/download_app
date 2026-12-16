@@ -1,17 +1,8 @@
-// iOS 原生引擎静态链接配置
-//
-// Rust Wrapper 在 iOS 端为静态库（.a），Dart FFI 通过 DynamicLibrary.process()
-// （即 dlsym(RTLD_DEFAULT)）查找 dw_* 符号。静态库默认不把目标文件载入全局符号表，
-// 必须用 -force_load 强制载入全部成员，否则运行时报
-// "Failed to lookup symbol 'dw_init': symbol not found"。
-//
-// 产物来源：Rust Wrapper 仓库构建，
-// 后续可由 fetch_native_libs.py --platform ios 自动同步（阶段二）。
-// 注意：xcconfig 注释只支持 //，不支持 #。
-// libtorrent 的 upnp/natpmp 模块使用 SCNetworkReachability API，需链接 SystemConfiguration.framework
+// Dart FFI 用 dlsym 解析 Rust 接口。Release 开启 dead stripping 时也要保留这些入口。
+DOWNLOAD_FFI_ROOTS = -Wl,-u,_download_abi_version -Wl,-u,_init -Wl,-u,_set_config -Wl,-u,_destroy -Wl,-u,_add_task -Wl,-u,_pause_task -Wl,-u,_resume_task -Wl,-u,_delete_task -Wl,-u,_get_task -Wl,-u,_parse_task -Wl,-u,_list_tasks -Wl,-u,_get_files -Wl,-u,_release_task_result -Wl,-u,_claim_task_event -Wl,-u,_set_progress_callback
 
 // 真机（iphoneos）使用 arm64 设备库
-OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -force_load $(SRCROOT)/native/download-ios-arm64.a -lc++ -framework CoreFoundation -framework SystemConfiguration
+OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) $(DOWNLOAD_FFI_ROOTS) -force_load $(SRCROOT)/native/download-ios-arm64.a -lc++ -framework CoreFoundation -framework SystemConfiguration -framework Security
 
 // 模拟器（iphonesimulator）使用 universal 库
-OTHER_LDFLAGS[sdk=iphonesimulator*] = $(inherited) -force_load $(SRCROOT)/native/download-ios-simulator-universal.a -lc++ -framework CoreFoundation -framework SystemConfiguration
+OTHER_LDFLAGS[sdk=iphonesimulator*] = $(inherited) $(DOWNLOAD_FFI_ROOTS) -force_load $(SRCROOT)/native/download-ios-simulator-universal.a -lc++ -framework CoreFoundation -framework SystemConfiguration -framework Security

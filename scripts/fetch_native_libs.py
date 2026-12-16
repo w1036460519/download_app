@@ -270,7 +270,7 @@ def main() -> None:
     parser.add_argument("--platform", default="auto",
                         choices=["auto", "all", *INSTALL_TARGETS.keys()],
                         help="目标平台（auto=当前宿主，all=全部已配置平台）")
-    parser.add_argument("--arch", choices=("x64", "arm64"), help="仅同步指定架构的 Windows 或 Linux 库")
+    parser.add_argument("--arch", choices=("x64", "arm64"), help="选择桌面库架构或仅同步 iOS 真机 arm64")
     parser.add_argument("--local", nargs="?", const="", metavar="DIR",
                         help="调试模式：从本地 wrapper dist 目录复制覆盖（默认取 "
                              "../download_wrapper/dist，可指定其他目录）")
@@ -288,8 +288,9 @@ def main() -> None:
     else:
         platforms = [args.platform]
 
-    if args.arch and (len(platforms) != 1 or platforms[0] not in ("windows", "linux")):
-        parser.error("--arch 仅用于 Windows 或 Linux 单平台同步")
+    if args.arch and not (platforms in (["windows"], ["linux"]) or
+                          (platforms == ["ios"] and args.arch == "arm64")):
+        parser.error("--arch 仅用于 Windows、Linux 或 iOS 真机 arm64")
 
     # 解析 token（Release 模式需要）
     token = None
