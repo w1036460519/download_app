@@ -165,15 +165,25 @@ def gh_api(url: str, token: str | None, accept: str = "application/vnd.github+js
         with urllib.request.urlopen(request, timeout=60, context=ssl_context()) as response:
             return response.read()
     except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise RuntimeError("GitHub 认证失败，请检查 WRAPPER_TOKEN 是否有效") from e
         if e.code == 404:
             raise RuntimeError(
-                f"GitHub API 返回 404：仓库不存在或无权限（闭源仓库需要配置 token）"
+                "GitHub 返回 404，请检查仓库、版本或资产是否存在。"
+                "私有依赖需要为 WRAPPER_TOKEN 授予目标仓库的 Contents 读取权限"
             ) from e
-        if e.code == 403 and "rate limit" in e.read().decode("utf-8", "ignore").lower():
-            raise RuntimeError(
-                "GitHub API 匿名限流（60 次/小时/IP），请配置 GITHUB_TOKEN 环境变量"
-            ) from e
-        raise
+        if e.code == 429 or (e.code == 403 and (
+            e.headers.get("X-RateLimit-Remaining") == "0"
+            or b"rate limit" in e.read().lower()
+        )):
+            if not token:
+                raise RuntimeError("GitHub API 匿名限流，请配置 GITHUB_TOKEN 环境变量") from e
+            delay = e.headers.get("Retry-After")
+            retry = f"请在 {delay} 秒后重试" if delay and delay.isdigit() else "请稍后重试"
+            raise RuntimeError(f"GitHub API 已认证请求被限流，{retry}") from e
+        if e.code == 403:
+            raise RuntimeError("GitHub 拒绝访问，请检查 WRAPPER_TOKEN 的仓库读取权限") from e
+        raise RuntimeError(f"GitHub API 请求失败，HTTP {e.code}") from e
     except urllib.error.URLError as e:
         raise RuntimeError(f"GitHub API 网络错误：{e.reason}") from e
 
@@ -298,6 +308,8 @@ def main() -> None:
         token = resolve_token(args.token)
         if token is None:
             log("INFO", "未配置 token，按公开仓库匿名访问")
+        else:
+            log("INFO", "使用 Token 访问 GitHub API")
         log("INFO", "模式: release")
         try:
             release = find_wrapper_release(args.tag, token)
