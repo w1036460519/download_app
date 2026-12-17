@@ -1,0 +1,45 @@
+name: Prepare Flutter build
+description: Configure the shared Flutter SDK, packaging tools and Linux desktop dependencies
+inputs:
+  target:
+    description: Flutter build target
+    required: true
+  desktop-arm:
+    description: Bootstrap native Windows or Linux ARM64 Flutter from source
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Read pinned Flutter version
+      id: sdk
+      shell: bash
+      run: |
+        version=$(tr -d '\r' < .flutter-version)
+        [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid .flutter-version'; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: actions/setup-python@v7.1.0
+      if: inputs.desktop-arm != 'true'
+      with:
+        python-version: "3.12"
+    - name: Install Linux desktop dependencies
+      if: inputs.target == 'linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+    - uses: subosito/flutter-action@v2.24.0
+      if: inputs.desktop-arm != 'true'
+      with:
+        flutter-version: ${{ steps.sdk.outputs.version }}
+        channel: stable
+        cache: true
+    # Flutter selects the Windows build target from the Dart VM ABI.
+    - name: Install native ARM64 Flutter SDK
+      if: inputs.desktop-arm == 'true'
+      shell: bash
+      env:
+        FLUTTER_VERSION: ${{ steps.sdk.outputs.version }}
+      run: |
+        git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+        echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+        echo "FLUTTER_HOST_ARCH=arm64" >> "$GITHUB_ENV"
