@@ -95,7 +95,7 @@ void main() {
     }
     await tester.tap(find.text('添加任务'));
     await tester.pumpAndSettle();
-    expect(tester.widgetList<GlassPopover>(find.byType(GlassPopover)).every((menu) => menu.showArrow), isTrue);
+    expect(tester.widgetList<GlassPopover>(find.byType(GlassPopover)).every((menu) => !menu.showArrow && menu.arrowEdge == null), isTrue);
     await tester.tapAt(const Offset(20, 380));
     await tester.pumpAndSettle();
     expect(find.text('添加链接'), findsNothing);

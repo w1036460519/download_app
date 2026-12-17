@@ -15,6 +15,13 @@ on:
           - macos
           - linux
           - windows
+      apple_runner:
+        description: Apple 构建机（ARM64 排队超时可改选 Intel，不改变产物架构）
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
       upload_artifacts:
         description: 上传安装包（取消勾选仅验证，不创建 Release）
         type: boolean
@@ -56,7 +63,9 @@ jobs:
           ${{ fromJSON(inputs.platform == 'all'
               && '["android","ios","macos"]'
               || format('[{0}]', toJSON(inputs.platform))) }}
-    runs-on: ${{ matrix.target == 'android' && 'ubuntu-24.04' || 'macos-26' }}
+    runs-on: >-
+      ${{ matrix.target == 'android' && 'ubuntu-24.04' ||
+          (inputs.apple_runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26') }}
     env:
       PYTHONUTF8: "1"
     steps:
@@ -107,7 +116,11 @@ jobs:
     if: >-
       ${{ !cancelled() && inputs.upload_artifacts &&
           (inputs.release_mode == 'draft' || inputs.release_mode == 'prerelease') &&
-          !failure() && contains(needs.*.result, 'success') }}
+          ((inputs.platform == 'all' && needs.desktop.result == 'success' && needs.release.result == 'success') ||
+           ((inputs.platform == 'windows' || inputs.platform == 'linux') &&
+            needs.desktop.result == 'success' && needs.release.result == 'skipped') ||
+           ((inputs.platform == 'android' || inputs.platform == 'ios' || inputs.platform == 'macos') &&
+            needs.release.result == 'success' && needs.desktop.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

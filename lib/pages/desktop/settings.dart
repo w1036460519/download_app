@@ -167,8 +167,6 @@ extension _DesktopSettings on _SettingsBodyState {
   }
 
   Widget _ratioMenu(AppColors c) => GlassPopover(
-    showArrow: true,
-    arrowEdge: GlassPopoverArrowEdge.top,
     popoverWidth: 128,
     popoverBorderRadius: 10,
     triggerBuilder: (_, toggle) => _SettingsButton('${_engine.seedRatioLimit} 倍', toggle, dropdown: true),

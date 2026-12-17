@@ -53,8 +53,6 @@ class DesktopTaskToolbar extends StatelessWidget {
         action(CupertinoIcons.pause_fill, '全部暂停', onPause),
         action(CupertinoIcons.play_fill, '全部开始', onResume),
         GlassPopover(
-          showArrow: true,
-          arrowEdge: GlassPopoverArrowEdge.top,
           popoverWidth: 160,
           popoverBorderRadius: 10,
           triggerBuilder: (_, toggle) => action(CupertinoIcons.add, '添加任务', toggle, primary: true),

@@ -38,8 +38,6 @@ class _DesktopFolderPickerState extends State<DesktopFolderPicker> {
     final current = widget.current;
     return LayoutBuilder(
       builder: (context, box) => GlassPopover(
-        showArrow: true,
-        arrowEdge: GlassPopoverArrowEdge.top,
         popoverWidth: box.maxWidth.clamp(340.0, 540.0),
         popoverBorderRadius: 12,
         onOpen: () => setOpen(true),
