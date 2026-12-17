@@ -2,7 +2,7 @@
 
 ## GitHub Actions
 
-仅支持手动触发。在 **Actions → Build App → Run workflow** 选择分支和构建平台。默认选项 `all` 并行构建五个平台，单选 `android`、`ios`、`macos`、`linux` 或 `windows` 时只构建对应平台。Flutter 版本固定为 3.50.3，Android 使用 Temurin 21。
+仅支持手动触发。在 **Actions → Build App → Run workflow** 选择分支和构建平台。默认选项 `all` 并行构建五个平台，单选 `android`、`ios`、`macos`、`linux` 或 `windows` 时只构建对应平台。Flutter SDK 版本统一由根目录 `.flutter-version` 指定。Android 使用 Temurin 21，Gradle 缓存按构建配置、依赖锁文件和 Flutter 版本更新。
 
 | 任务 | 架构 | 产物 | 原生库来源 |
 | --- | --- | --- | --- |
@@ -16,8 +16,9 @@ Android 使用调试签名，仅用于测试。iOS 产物为未签名 IPA，需�
 
 - Windows 使用一个安装程序，文件名版本来自 pubspec.yaml。安装程序按 Windows 系统架构选择原生文件。Windows 11 ARM 即使支持 x64 转译，也会使用 ARM64 版本。
 - Linux 解压后保留整个目录，运行 `./bundle/download_app`，启动脚本按当前 CPU 选择对应子目录中的程序并转发命令行参数。
-- Windows 和 Linux 各在 ARM64 Runner 编译并测试原生引擎，再交给 x64 Runner 构建另一架构并合并。无论是否勾选最终上传，都需要 Actions 的临时制品空间。单独的清理任务只删除本次成功合并的 ARM64 中间包，失败时中间包最多保留一天。
+- Windows 和 Linux 各在 ARM64 Runner 编译并测试原生引擎，再交给 x64 Runner 构建另一架构并合并。中间包只压缩一次，直接传输 `.tar.gz` 以保留可执行权限和符号链接。无论是否勾选最终上传，都需要 Actions 的临时制品空间。单独的清理任务只删除本次成功合并的 ARM64 中间包，失败时中间包最多保留一天。
 
+- 全选时，在 Linux、Windows 和 macOS 上各运行一次打包单测。单选时，在所选平台的打包任务中运行一次。各平台仍单独校验实际产物。
 - 公开仓库上传的产物会包含下载引擎二进制文件。
 - 手动运行默认上传，取消勾选即可只验证。上传的制品保留 3 天，上传仍受 GitHub 存储配额限制。
 - 仓库变量 `WRAPPER_TAG` 可固定 Android、iOS 和 macOS 的依赖版本，留空选择最新正式 wrapper-v*。公开依赖默认使用 Actions 自带的 `github.token`，无需手动创建令牌。私有依赖仓库需在 App 仓库的 Actions Secrets 设置具有该仓库 Contents 只读权限的 `WRAPPER_TOKEN`。

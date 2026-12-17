@@ -12,7 +12,6 @@ on:
 
 env:
   PYTHONUTF8: "1"
-  FLUTTER_VERSION: "3.50.3"
 
 jobs:
   arm:
@@ -20,40 +19,30 @@ jobs:
     runs-on: ${{ inputs.target == 'windows' && 'windows-11-arm' || 'ubuntu-24.04-arm' }}
     permissions:
       contents: read
+    env:
+      BUNDLE_NAME: ${{ inputs.target }}-arm64-${{ github.run_attempt }}.tar.gz
     outputs:
+      bundle: ${{ env.BUNDLE_NAME }}
       artifact: ${{ steps.transfer.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v5
-      - name: Install Linux dependencies
-        if: inputs.target == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
-      # Flutter chooses the build target using the Dart VM ABI. Bootstrap
-      # from the pinned tag so an x64 SDK cannot silently select x64.
-      - name: Install native Flutter SDK
-        shell: bash
-        run: |
-          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup-build
+        with:
+          target: ${{ inputs.target }}
+          desktop-arm: 'true'
       - name: Build native application
-        env:
-          FLUTTER_HOST_ARCH: arm64
-        run: |
-          flutter --version
-          flutter pub get
-          flutter build ${{ inputs.target }} --release
+        run: flutter build ${{ inputs.target }} --release
       - name: Test ARM64 download engine
         env:
           DW_LIB_PATH: ${{ github.workspace }}/build/${{ inputs.target }}/arm64/${{ inputs.target == 'windows' && 'runner/Release/download-windows-arm64.dll' || 'release/bundle/lib/download-linux-arm64.so' }}
         run: flutter test test/startup_ffi_test.dart
       - name: Preserve file modes and symbolic links
-        run: tar -cf arm64.tar -C build/${{ inputs.target }}/arm64 ${{ inputs.target == 'windows' && 'runner/Release' || 'release/bundle' }}
+        run: tar -czf ${{ env.BUNDLE_NAME }} -C build/${{ inputs.target }}/arm64 ${{ inputs.target == 'windows' && 'runner/Release' || 'release/bundle' }}
       - id: transfer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
-          name: intermediate-${{ inputs.target }}-arm64-${{ github.run_attempt }}
-          path: arm64.tar
+          path: ${{ env.BUNDLE_NAME }}
+          archive: false
           if-no-files-found: error
           retention-days: 1
 
@@ -64,34 +53,23 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/setup-build
         with:
-          python-version: "3.12"
+          target: ${{ inputs.target }}
       - name: Install Inno Setup
         if: inputs.target == 'windows'
         run: choco install innosetup --yes --no-progress
-      - name: Install Linux dependencies
-        if: inputs.target == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
       - run: python -m unittest discover -s scripts
-      - run: flutter pub get
       - run: flutter build ${{ inputs.target }} --release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           artifact-ids: ${{ needs.arm.outputs.artifact }}
-          merge-multiple: true
+          skip-decompress: true
           path: build/${{ inputs.target }}/arm64
       - name: Restore ARM64 bundle
         working-directory: build/${{ inputs.target }}/arm64
-        run: tar -xf arm64.tar
+        run: tar -xzf ${{ needs.arm.outputs.bundle }}
       - run: python scripts/package_release.py ${{ inputs.target }} --universal
       - name: Verify Windows installation, upgrade, engine and uninstall
         if: inputs.target == 'windows'
@@ -106,7 +84,7 @@ jobs:
           test -x bundle/x64/download_app
           test -x bundle/arm64/download_app
           flutter test test/startup_ffi_test.dart
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         if: inputs.upload_artifacts
         with:
           path: build/distribution/*
