@@ -52,6 +52,9 @@ def upload_asset(release_id, path, label, old):
             if response.status != 201:
                 raise RuntimeError(f'上传 {label} 失败，Release ID {release_id}，'
                                    f'HTTP {response.status}，{body[:500].decode(errors="replace")}')
+            name = json.loads(body)['name']
+            print(f'上传文件名={path.name}，GitHub 返回文件名={name}', flush=True)
+            return name
     finally:
         connection.close()
 
@@ -87,8 +90,6 @@ def publish(folder, version, platform, mode, sha):
                  linux='轻取-linux.tar.gz', windows=f'轻取-{version}-windows-setup.exe')
     if mode not in ('draft', 'prerelease') or platform not in (*files, 'all'):
         raise ValueError('发布参数无效')
-    # GitHub 可能改写非 ASCII 文件名，使用固定的附件名和中文显示标签。
-    names = {label: label.replace('轻取', 'QingQu', 1) for label in files.values()}
     selected = list(files.values()) if platform == 'all' else [files[platform]]
     for label in selected:
         path = folder / label
@@ -115,32 +116,39 @@ def publish(folder, version, platform, mode, sha):
     release_id = release['id']
     print(f'{tag} Release ID={release_id}，draft={release["draft"]}，模式={mode}', flush=True)
     existing = {a['name']: a for a in release['assets']}
+    labels = {a['label']: a for a in release['assets'] if a.get('label')}
     sums = {}
-    with tempfile.TemporaryDirectory(dir=folder) as tmp:
-        pending = []
-        for label, name in names.items():
-            if label in selected:
-                path = Path(tmp) / name
-                path.hardlink_to(folder / label)
-                sums[name] = digest(path)
-                pending.append((path, label))
-            elif name in existing:
-                value = existing[name].get('digest') or ''
-                if not re.fullmatch(r'sha256:[0-9a-f]{64}', value):
-                    raise RuntimeError(f'无法确认 {name} 的校验值，未发布')
+    pending = []
+    for name in files.values():
+        # 兼容同一版本中已按中文标签上传的旧附件。
+        old = existing.get(name) or labels.get(name)
+        if name in selected:
+            path = folder / name
+            value = digest(path)
+            if old and old['name'] == name and old.get('digest') == value:
+                print(f'{tag} 未变化，跳过 {name}')
                 sums[name] = value
+            else:
+                pending.append((path, value, old))
+        elif old:
+            value = old.get('digest') or ''
+            if not re.fullmatch(r'sha256:[0-9a-f]{64}', value):
+                raise RuntimeError(f'无法确认 {name} 的校验值，未发布')
+            sums[old['name']] = value
 
+    # 按打包原名上传。校验清单使用服务器实际保存的名称，便于核对中文是否被改写。
+    for path, value, old in pending:
+        remote_name = upload_asset(release_id, path, path.name, old)
+        sums[remote_name] = value
+
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
         manifest = Path(tmp) / 'SHA256SUMS.txt'
         manifest.write_text(''.join(f'{value[7:]}  {name}\n' for name, value in sorted(sums.items())),
                             encoding='utf-8', newline='\n')
         sums[manifest.name] = digest(manifest)
-        pending.append((manifest, manifest.name))
-        for path, label in pending:
-            old = existing.get(path.name)
-            if old and old.get('digest') == sums[path.name]:
-                print(f'{tag} 未变化，跳过 {label}')
-                continue
-            upload_asset(release_id, path, label, old)
+        old = existing.get(manifest.name)
+        if not old or old.get('digest') != sums[manifest.name]:
+            upload_asset(release_id, manifest, manifest.name, old)
 
     verify_assets(release, sums)
     if mode == 'prerelease' and release['draft']:

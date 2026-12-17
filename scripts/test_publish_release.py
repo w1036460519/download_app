@@ -69,10 +69,14 @@ class PublishTests(unittest.TestCase):
         release = self.by_id(release_id)
         tag = release['tag_name']
         self.calls.append(('upload', tag))
+        if old:
+            del self.assets[tag][old['name']]
         self.assets[tag][path.name] = path.read_bytes()
         release['assets'] = [
             dict(id=i, name=name, digest='sha256:' + hashlib.sha256(data).hexdigest())
             for i, (name, data) in enumerate(self.assets[tag].items(), 1)]
+
+        return path.name
 
     def build(self, target='all', mode='draft', version='1.0.0+1'):
         spec = self.folder / 'pubspec.yaml'
@@ -89,7 +93,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual([c for c, _ in self.calls], ['upload', 'upload', 'edit'])
         assets = self.assets['v1.0.0']
         self.assertEqual(len(assets), 6)
-        self.assertEqual(assets['QingQu.apk'], b'new')
+        self.assertEqual(assets['轻取.apk'], b'new')
         manifest = assets['SHA256SUMS.txt'].decode().splitlines()
         self.assertEqual(len(manifest), 5)
         for line in manifest:
@@ -164,15 +168,29 @@ class PublishTests(unittest.TestCase):
     @patch('publish_release.gh')
     def test_upload_targets_exact_release_and_asset(self, cli, connection):
         from urllib.parse import urlsplit, parse_qs
-        path = self.folder / 'QingQu.apk'
+        path = self.folder / '轻取.apk'
         path.write_bytes(b'apk')
         client = connection.return_value
         client.getresponse.return_value.status = 201
-        upload_asset(42, path, '轻取.apk', {'id': 81})
+        client.getresponse.return_value.read.return_value = json.dumps({'name': '轻取.apk'}).encode()
+        self.assertEqual(upload_asset(42, path, '轻取.apk', {'id': 81}), '轻取.apk')
         cli.assert_called_once_with('api','--method','DELETE',RELEASES+'/assets/81')
         method, url = client.request.call_args.args
         self.assertEqual(method, 'POST')
         self.assertEqual(urlsplit(url).path, '/repos/sample/app/releases/42/assets')
-        self.assertEqual(parse_qs(urlsplit(url).query), {'label':['轻取.apk'], 'name':['QingQu.apk']})
+        self.assertEqual(parse_qs(urlsplit(url).query), {'label':['轻取.apk'], 'name':['轻取.apk']})
         self.assertEqual(client.request.call_args.kwargs['headers']['Content-Length'], '3')
         client.close.assert_called_once()
+
+    def test_same_version_replaces_english_attachment_even_if_digest_matches(self):
+        self.build('windows')
+        name = '轻取-1.0.0-windows-setup.exe'
+        previous = 'QingQu-1.0.0-windows-setup.exe'
+        assets = self.assets['v1.0.0']
+        assets[previous] = assets.pop(name)
+        asset = next(a for a in self.releases['v1.0.0']['assets'] if a['name'] == name)
+        asset.update(name=previous, label=name)
+        self.build('windows')
+        self.assertNotIn(previous, assets)
+        self.assertIn(name, assets)
+        self.assertIn(name, assets['SHA256SUMS.txt'].decode())
