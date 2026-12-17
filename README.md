@@ -20,7 +20,8 @@ Android 使用调试签名，仅用于测试。iOS 产物为未签名 IPA，需�
 
 - 全选时，在 Linux、Windows 和 macOS 上各运行一次打包单测。单选时，在所选平台的打包任务中运行一次。各平台仍单独校验实际产物。
 - 公开仓库上传的产物会包含下载引擎二进制文件。
-- 手动运行默认上传，取消勾选即可只验证。上传的制品保留 3 天，上传仍受 GitHub 存储配额限制。
+- 默认上传 Actions 制品并生成 GitHub Release 草稿（`draft`）。草稿仅对有推送权限的用户可见。确认安全后可在 Releases 页面发布，或运行时选择 `prerelease` 直接公开预发布。选择 `artifacts` 只上传 Actions 制品，取消勾选 `upload_artifacts` 则仅验证。Actions 制品保留 3 天，Release 附件独立保存。
+- 所选平台全部通过后才创建 Release，附带所选安装包和 `SHA256SUMS.txt`。每次运行使用独立标签 `v版本-build.运行ID.尝试次数`，单平台构建不会覆盖之前的五端包。使用仓库自带的 GITHUB_TOKEN，仅发布任务申请 contents 写权限。
 - 仓库变量 `WRAPPER_TAG` 可固定 Android、iOS 和 macOS 的依赖版本，留空选择最新正式 wrapper-v*。公开依赖默认使用 Actions 自带的 `github.token`，无需手动创建令牌。私有依赖仓库需在 App 仓库的 Actions Secrets 设置具有该仓库 Contents 只读权限的 `WRAPPER_TOKEN`。
 - 更新 Rust 接口时，同时核对 Android、iOS、macOS 的 Wrapper Release 和桌面 runner 中的库与 Dart 绑定是否兼容。
 
