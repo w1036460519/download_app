@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../../diagnostics/render_diagnostics.dart';
 import '../../utils/app_colors.dart';
 import 'add_link_dialog.dart';
 import 'add_file_dialog.dart';
@@ -53,6 +54,7 @@ class DesktopTaskToolbar extends StatelessWidget {
         action(CupertinoIcons.pause_fill, '全部暂停', onPause),
         action(CupertinoIcons.play_fill, '全部开始', onResume),
         GlassPopover(
+          onOpen: () => RenderDiagnostics.mark('menu.add'),
           popoverWidth: 160,
           popoverBorderRadius: 10,
           triggerBuilder: (_, toggle) => action(CupertinoIcons.add, '添加任务', toggle, primary: true),
@@ -73,6 +75,7 @@ class DesktopTaskToolbar extends StatelessWidget {
                     titleStyle: const TextStyle(fontSize: 13),
                     onTap: () {
                       close();
+                      RenderDiagnostics.mark(icon == CupertinoIcons.link ? 'dialog.link' : 'dialog.file');
                       open(context);
                     },
                   ),

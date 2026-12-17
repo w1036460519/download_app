@@ -20,6 +20,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
     }).toList();
     Future<void> inspect(DownloadTask task, {bool files = false}) async {
       if (_inspected != null) return;
+      RenderDiagnostics.mark('dialog.task');
       _updateDesktop(() => _inspected = task);
       try {
         await DesktopDrawer.show(
@@ -95,6 +96,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
                     ),
                   ] else
                     GlassPopover(
+                      onOpen: () => RenderDiagnostics.mark('menu.sort'),
                       popoverWidth: 160,
                       popoverBorderRadius: 10,
                       triggerBuilder: (_, toggle) => _listButton(

@@ -23,7 +23,12 @@ class DownloadTaskHandler {
 
   /// 初始化处理器：加载 FFI 库
   void initialize() {
-    DownloadWrapperBinding.initialize();
+    try {
+      DownloadWrapperBinding.initialize();
+    } finally {
+      final runtime = DownloadWrapperBinding.runtime;
+      if (runtime != null) LogManager.instance.i('[RUNTIME] $runtime');
+    }
     LogManager.instance.i('TaskHandler 初始化成功');
   }
 

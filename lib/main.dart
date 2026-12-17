@@ -8,6 +8,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle, rootBundle;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'components/app_splash.dart';
+import 'diagnostics/render_diagnostics.dart';
 import 'engine/download_task_handler.dart';
 import 'engine/engine_config.dart';
 import 'log_manager.dart';
@@ -38,8 +39,15 @@ class MyApp extends StatefulWidget {
 class _MyAppState extends State<MyApp> {
   late final AppLifecycleListener _lifecycleListener;
   bool _exiting = false;
+  final _diagnostics = RenderDiagnostics();
   late Future<void> _ready;
   late Completer<void> _splashEnd;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_exiting) _diagnostics.start(View.of(context));
+  }
 
   Future<void> _prewarmGlass() async {
     try {
@@ -74,6 +82,7 @@ class _MyAppState extends State<MyApp> {
       onExitRequested: () async {
         if (!_exiting) {
           _exiting = true;
+          _diagnostics.stop();
           _releaseStartup();
           // 等待正在执行的原生调用返回，避免销毁后又启动调度器。
           try {
@@ -93,6 +102,7 @@ class _MyAppState extends State<MyApp> {
 
   @override
   void dispose() {
+    _diagnostics.stop();
     _releaseStartup();
     _lifecycleListener.dispose();
     super.dispose();
@@ -159,6 +169,7 @@ class _MyAppState extends State<MyApp> {
         'ffiMs=${ffiEndMs - ffiStartMs} '
         'rustInitMs=${rustEndMs - rustStartMs} loadTasksMs=${readyMs - rustEndMs}';
     LogManager.instance.i(summary);
+    _diagnostics.flush();
     if (kProfileMode) debugPrint(summary);
   }
 
