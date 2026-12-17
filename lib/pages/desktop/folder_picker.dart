@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
 
+import '../../diagnostics/render_diagnostics.dart';
 import '../../utils/app_colors.dart';
 import 'name_tooltip.dart';
 
@@ -40,7 +41,10 @@ class _DesktopFolderPickerState extends State<DesktopFolderPicker> {
       builder: (context, box) => GlassPopover(
         popoverWidth: box.maxWidth.clamp(340.0, 540.0),
         popoverBorderRadius: 12,
-        onOpen: () => setOpen(true),
+        onOpen: () {
+          RenderDiagnostics.mark('menu.folder');
+          setOpen(true);
+        },
         onClose: () => setOpen(false),
         triggerBuilder: (_, toggle) => DesktopNameTooltip(
           message: current ?? '打开目录',

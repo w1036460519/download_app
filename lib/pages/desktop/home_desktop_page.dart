@@ -5,6 +5,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassButton, GlassButtonStyle, LiquidRoundedRectangle;
 
 import '../../components/zodiac_avatar.dart';
+import '../../diagnostics/render_diagnostics.dart';
 import '../../download_compact_page.dart';
 import '../../settings_manager.dart';
 import '../../utils/nickname_util.dart';
@@ -23,6 +24,12 @@ class HomeDesktopPage extends StatefulWidget {
 class _HomeDesktopPageState extends State<HomeDesktopPage> {
   int index = 0;
   bool compact = false;
+
+  @override
+  void initState() {
+    super.initState();
+    RenderDiagnostics.mark('page.tasks');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,7 +51,10 @@ class _HomeDesktopPageState extends State<HomeDesktopPage> {
                       compact: compact,
                       selected: index,
                       toggle: () => setState(() => compact = !compact),
-                      select: (i) => setState(() => index = i),
+                      select: (i) {
+                        RenderDiagnostics.mark(const ['page.tasks', 'page.files', 'page.settings'][i]);
+                        setState(() => index = i);
+                      },
                     ),
                   ),
                   Expanded(

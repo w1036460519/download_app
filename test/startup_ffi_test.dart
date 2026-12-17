@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:download_app/download_task.dart';
@@ -49,6 +50,14 @@ void main() {
     final handler = DownloadTaskHandler.instance;
     handler.initialize();
     try {
+      if (Platform.isWindows) {
+        // flutter test 使用 flutter_tester.exe，不要求它加载桌面端的 flutter_windows.dll。
+        final arch = Abi.current() == Abi.windowsArm64 ? 'arm64' : 'x64';
+        final runtime = DownloadWrapperBinding.runtime;
+        expect(runtime, contains('exe=$arch '));
+        expect(runtime, contains('rust=$arch'));
+        expect(runtime, contains('rustAbi=8 '));
+      }
       expect(DownloadWrapperBinding.setNetworkPolicy(networkType: 0, allowMobileData: false), 0);
       final startup = DownloadWrapperBinding.setConfig(clientId: client, documentPath: dir.path);
       expect(DownloadWrapperBinding.setNetworkPolicy(networkType: 2, allowMobileData: false), 0);

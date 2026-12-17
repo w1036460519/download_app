@@ -15,6 +15,7 @@ import 'components/list_selection_checkbox.dart';
 import 'components/sort_menu_item.dart';
 import 'components/mobile_download_confirmation.dart';
 import 'components/task_status_row.dart';
+import 'diagnostics/render_diagnostics.dart';
 import 'download_detail_page.dart';
 import 'download_task.dart';
 import 'engine/download_task_handler.dart';

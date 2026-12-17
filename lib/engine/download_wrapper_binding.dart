@@ -8,6 +8,7 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:path/path.dart' as p;
 
+import '../diagnostics/windows_runtime.dart';
 import '../playback_history.dart';
 import 'models/dw_result.dart';
 import 'models/task_file.dart';
@@ -35,6 +36,8 @@ typedef _EngineConfig = ({
 /// 通过 UTF-8 JSON 和 Rust 交换数据。
 class DownloadWrapperBinding {
   static DynamicLibrary? _library;
+  static String? _runtime;
+  static String? get runtime => _runtime;
   static _EngineConfig? _config;
   static int _networkType = 1;
   static bool _allowMobileData = false;
@@ -62,6 +65,7 @@ class DownloadWrapperBinding {
     final actualAbi = library.providesSymbol('download_abi_version')
         ? library.lookupFunction<Uint32 Function(), int Function()>('download_abi_version')()
         : null;
+    if (Platform.isWindows) _runtime = windowsRuntime(library, actualAbi);
     if (actualAbi != expectedAbi) {
       final source =
           Platform.environment['DW_LIB_PATH'] ??
