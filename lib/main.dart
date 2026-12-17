@@ -15,7 +15,6 @@ import 'network_manager.dart';
 import 'pages/home_page.dart';
 import 'settings_manager.dart';
 import 'utils/app_colors.dart';
-import 'utils/responsive_layout.dart';
 
 void main() {
   final startupClock = Stopwatch()..start();
@@ -174,57 +173,55 @@ class _MyAppState extends State<MyApp> {
           AppThemeMode.dark => Brightness.dark,
           AppThemeMode.system => MediaQuery.platformBrightnessOf(context),
         };
-        return ScreenTypeProvider(
-          child: CupertinoApp(
-            title: '轻取',
-            debugShowCheckedModeBanner: false,
-            localizationsDelegates: const [GlobalCupertinoLocalizations.delegate],
-            supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
-            theme: CupertinoThemeData(brightness: brightness, primaryColor: AppColors.primary),
-            // 只有移动端导航栏需要跨路由固定和空间不足时的操作折叠。
-            // liquid_glass_widgets 仍使用 SDK 旧版 Cupertino，需同步主题和本地化。
-            // ignore: deprecated_member_use
-            builder: (context, child) => CupertinoUiCompatibilityBridge(
-              // Glass 固定按钮绘制在 Navigator 上方，开屏要覆盖整个导航层。
-              child: FutureBuilder<void>(
-                future: _ready,
-                builder: (context, snapshot) {
-                  // 业务就绪后由 AppSplash 在动画结束时挂载导航树。
-                  final done = snapshot.connectionState == ConnectionState.done;
-                  final home = isDesktop
-                      ? child!
-                      : AnnotatedRegion<SystemUiOverlayStyle>(
-                          // 看图等路由可覆盖状态栏。退出后即使下层页面未设置样式，也能跟随当前主题恢复。
-                          value: SystemUiOverlayStyle(
-                            statusBarBrightness: brightness,
-                            statusBarIconBrightness: brightness == Brightness.dark ? Brightness.light : Brightness.dark,
-                          ),
-                          child: GlassNavigationShell(enableBackButtonHistoryMenu: false, child: child!),
-                        );
-                  return AppSplash(
-                    key: ObjectKey(_ready),
-                    isDesktop: isDesktop,
-                    ready: done,
-                    onSettled: _releaseStartup,
-                    page: done && snapshot.hasError
-                        ? CupertinoPageScaffold(
-                            child: Center(
-                              child: CupertinoButton(
-                                onPressed: () {
-                                  final ready = _bootstrap();
-                                  setState(() => _ready = ready);
-                                },
-                                child: const Text('下载器初始化失败，点击重试'),
-                              ),
+        return CupertinoApp(
+          title: '轻取',
+          debugShowCheckedModeBanner: false,
+          localizationsDelegates: const [GlobalCupertinoLocalizations.delegate],
+          supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
+          theme: CupertinoThemeData(brightness: brightness, primaryColor: AppColors.primary),
+          // 只有移动端导航栏需要跨路由固定和空间不足时的操作折叠。
+          // liquid_glass_widgets 仍使用 SDK 旧版 Cupertino，需同步主题和本地化。
+          // ignore: deprecated_member_use
+          builder: (context, child) => CupertinoUiCompatibilityBridge(
+            // Glass 固定按钮绘制在 Navigator 上方，开屏要覆盖整个导航层。
+            child: FutureBuilder<void>(
+              future: _ready,
+              builder: (context, snapshot) {
+                // 业务就绪后由 AppSplash 在动画结束时挂载导航树。
+                final done = snapshot.connectionState == ConnectionState.done;
+                final home = isDesktop
+                    ? child!
+                    : AnnotatedRegion<SystemUiOverlayStyle>(
+                        // 看图等路由可覆盖状态栏。退出后即使下层页面未设置样式，也能跟随当前主题恢复。
+                        value: SystemUiOverlayStyle(
+                          statusBarBrightness: brightness,
+                          statusBarIconBrightness: brightness == Brightness.dark ? Brightness.light : Brightness.dark,
+                        ),
+                        child: GlassNavigationShell(enableBackButtonHistoryMenu: false, child: child!),
+                      );
+                return AppSplash(
+                  key: ObjectKey(_ready),
+                  isDesktop: isDesktop,
+                  ready: done,
+                  onSettled: _releaseStartup,
+                  page: done && snapshot.hasError
+                      ? CupertinoPageScaffold(
+                          child: Center(
+                            child: CupertinoButton(
+                              onPressed: () {
+                                final ready = _bootstrap();
+                                setState(() => _ready = ready);
+                              },
+                              child: const Text('下载器初始化失败，点击重试'),
                             ),
-                          )
-                        : home,
-                  );
-                },
-              ),
+                          ),
+                        )
+                      : home,
+                );
+              },
             ),
-            home: const HomePage(),
           ),
+          home: const HomePage(),
         );
       },
     );
