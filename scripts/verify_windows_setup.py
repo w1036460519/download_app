@@ -12,7 +12,7 @@ def main():
     if os.name != 'nt' or os.environ.get('GITHUB_ACTIONS') != 'true':
         raise RuntimeError("安装测试只在 Windows Actions Runner 上运行")
     version, _ = windows_version(PROJECT / 'pubspec.yaml')
-    setup = OUTPUT / f'轻取-{version}-windows-x64-setup.exe'
+    setup = OUTPUT / f'轻取-{version}-windows-setup.exe'
     flags = ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART']
     with tempfile.TemporaryDirectory() as tmp:
         install = Path(tmp) / '轻取 CI'
@@ -22,6 +22,8 @@ def main():
             check_bundle(install, 'windows', 'x64')
             subprocess.run(command, check=True, timeout=180)
             engine = check_bundle(install, 'windows', 'x64')
+            if (install / 'download-windows-arm64.dll').exists():
+                raise RuntimeError("x64 系统不应安装 ARM64 库")
             for dll in ['msvcp140.dll', 'vcruntime140.dll']:
                 if not (install / dll).is_file():
                     raise FileNotFoundError(install / dll)

@@ -171,29 +171,19 @@ extension _PlayerControls on _LocalVideoPlayerState {
           style: timeStyle,
         ),
         Expanded(
-          child: SizedBox(
-            height: 44,
-            child: _slider(
-              Slider(
-                value: seekable ? position / durationMs : 0,
-                secondaryTrackValue: seekable ? buffered.clamp(position, durationMs) / durationMs : null,
-                semanticFormatterCallback: (fraction) => _time(Duration(milliseconds: (fraction * durationMs).round())),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                onChangeStart: seekable
-                    ? (_) {
-                        _seekGesture++;
-                        _hideTimer?.cancel();
-                      }
-                    : null,
-                onChanged: seekable ? (fraction) => _seekMs.value = fraction * durationMs : null,
-                onChangeEnd: seekable
-                    ? (fraction) {
-                        _seekMs.value = fraction * durationMs;
-                        _finishSeek(commit: true);
-                      }
-                    : null,
-              ),
-            ),
+          child: PlayerSeekSlider(
+            key: ValueKey(_request),
+            value: seekable ? position / durationMs : 0,
+            buffered: seekable ? buffered / durationMs : 0,
+            enabled: seekable,
+            accent: AppColors(context).action,
+            time: (fraction) => _time(Duration(milliseconds: (fraction * durationMs).round())),
+            onStart: () {
+              _seekGesture++;
+              _hideTimer?.cancel();
+            },
+            onChanged: (fraction) => _seekMs.value = fraction * durationMs,
+            onEnd: (commit) => _finishSeek(commit: commit),
           ),
         ),
         Text(_time(value.duration, hourDigits: hourDigits), style: timeStyle),
@@ -217,25 +207,4 @@ extension _PlayerControls on _LocalVideoPlayerState {
       child: ExcludeSemantics(child: icon),
     ),
   );
-
-  // CupertinoSlider cannot show a buffered segment or customize the thumb size.
-  Widget _slider(Slider slider) {
-    final accent = AppColors(context).action;
-    return Material(
-      type: MaterialType.transparency,
-      child: SliderTheme(
-        data: SliderThemeData(
-          trackShape: const RectangularSliderTrackShape(),
-          trackHeight: 4,
-          activeTrackColor: accent,
-          secondaryActiveTrackColor: const Color(0xFF858585),
-          inactiveTrackColor: const Color(0xFF474747),
-          thumbColor: accent,
-          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5, disabledThumbRadius: 5),
-          thumbSize: const WidgetStatePropertyAll(Size.square(10)),
-        ),
-        child: slider,
-      ),
-    );
-  }
 }

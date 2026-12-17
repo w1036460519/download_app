@@ -24,18 +24,31 @@ permissions:
   contents: read
 
 jobs:
+  desktop:
+    if: inputs.platform == 'all' || inputs.platform == 'windows' || inputs.platform == 'linux'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.platform == 'all' && '["windows","linux"]' || format('[{0}]', toJSON(inputs.platform))) }}
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/desktop-universal.yml
+    with:
+      target: ${{ matrix.target }}
+      upload_artifacts: ${{ inputs.upload_artifacts }}
+
   release:
+    if: inputs.platform == 'all' || inputs.platform == 'android' || inputs.platform == 'ios' || inputs.platform == 'macos'
     name: Release (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
         target: >-
           ${{ fromJSON(inputs.platform == 'all'
-              && '["android","ios","macos","linux","windows"]'
+              && '["android","ios","macos"]'
               || format('[{0}]', toJSON(inputs.platform))) }}
-    runs-on: >-
-      ${{ fromJSON('{"android":"ubuntu-24.04","ios":"macos-26","macos":"macos-26",
-                     "linux":"ubuntu-24.04","windows":"windows-2022"}')[matrix.target] }}
+    runs-on: ${{ matrix.target == 'android' && 'ubuntu-24.04' || 'macos-26' }}
     env:
       PYTHONUTF8: "1"
     steps:
@@ -48,15 +61,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Install Inno Setup
-        if: matrix.target == 'windows'
-        shell: pwsh
-        run: choco install innosetup --yes --no-progress
-      - name: Install Linux dependencies
-        if: matrix.target == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.50.3"
@@ -64,9 +68,7 @@ jobs:
           cache: true
       - name: Test packaging checks
         run: python -m unittest discover -s scripts
-      # Windows and Linux libraries are versioned in runner/.
       - name: Fetch native libraries
-        if: matrix.target == 'android' || matrix.target == 'ios' || matrix.target == 'macos'
         env:
           GITHUB_TOKEN: ${{ secrets.WRAPPER_TOKEN || github.token }}
           WRAPPER_TAG: ${{ vars.WRAPPER_TAG }}
@@ -74,30 +76,15 @@ jobs:
       - run: flutter pub get
       - name: Build and validate release
         run: python scripts/package_release.py ${{ matrix.target }}
-      - name: Verify Windows installation, upgrade, engine and uninstall
-        if: matrix.target == 'windows'
-        run: python scripts/verify_windows_setup.py
-      - name: Test packaged download engine
-        if: matrix.target == 'linux' || matrix.target == 'macos'
+      - name: Test packaged macOS download engine
+        if: matrix.target == 'macos'
         env:
-          DW_LIB_PATH: >-
-            ${{ github.workspace }}/${{ fromJSON('{
-              "macos":"build/macos/Build/Products/Release/download_app.app/Contents/Frameworks/download-macos-universal.dylib",
-              "linux":"build/linux/x64/release/bundle/lib/download-linux-x64.so"
-            }')[matrix.target] }}
+          DW_LIB_PATH: ${{ github.workspace }}/build/macos/Build/Products/Release/download_app.app/Contents/Frameworks/download-macos-universal.dylib
         run: flutter test test/startup_ffi_test.dart
       - uses: actions/upload-artifact@v7
-        if: inputs.upload_artifacts && matrix.target == 'windows'
+        if: inputs.upload_artifacts
         with:
-          path: build/distribution/*-windows-x64-setup.exe
+          path: build/distribution/*
           archive: false
           if-no-files-found: error
           retention-days: 3
-      - uses: actions/upload-artifact@v4
-        if: inputs.upload_artifacts && matrix.target != 'windows'
-        with:
-          name: release-${{ matrix.target }}
-          path: build/distribution/*
-          if-no-files-found: error
-          retention-days: 3
-          compression-level: 0

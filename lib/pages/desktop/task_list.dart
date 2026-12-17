@@ -40,18 +40,20 @@ extension _DesktopTasks on _DownloadCompactPageState {
           padding: EdgeInsets.fromLTRB(wide ? 20 : 10, 16, wide ? 20 : 10, 10),
           child: Column(
             children: [
-              DesktopTaskToolbar(
-                controller: _searchController,
-                onSearch: (v) => _updateDesktop(() {
-                  _selectedTasks.clear();
-                  _query = v.trim().toLowerCase();
-                }),
-                onPause: all.any((t) => _canOperateTask(t, _TaskOperation.pause))
-                    ? () => _pauseTasks(all.toSet())
-                    : null,
-                onResume: all.any((t) => _canOperateTask(t, _TaskOperation.resume))
-                    ? () => _resumeTasks(all.toSet())
-                    : null,
+              RepaintBoundary(
+                child: DesktopTaskToolbar(
+                  controller: _searchController,
+                  onSearch: (v) => _updateDesktop(() {
+                    _selectedTasks.clear();
+                    _query = v.trim().toLowerCase();
+                  }),
+                  onPause: all.any((t) => _canOperateTask(t, _TaskOperation.pause))
+                      ? () => _pauseTasks(all.toSet())
+                      : null,
+                  onResume: all.any((t) => _canOperateTask(t, _TaskOperation.resume))
+                      ? () => _resumeTasks(all.toSet())
+                      : null,
+                ),
               ),
               const SizedBox(height: 6),
               Row(
@@ -164,7 +166,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
                       ),
               ),
               const SizedBox(height: 10),
-              _transferBar(c, wide: wide),
+              RepaintBoundary(child: _transferBar(c, wide: wide)),
             ],
           ),
         );
