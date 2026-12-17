@@ -4,6 +4,8 @@
 
 仅支持手动触发。在 **Actions → Build App → Run workflow** 选择分支和构建平台。默认选项 `all` 并行构建五个平台，单选 `android`、`ios`、`macos`、`linux` 或 `windows` 时只构建对应平台。Flutter SDK 版本统一由根目录 `.flutter-version` 指定。Android 使用 Temurin 21，Gradle 缓存按构建配置、依赖锁文件和 Flutter 版本更新。
 
+如果 iOS 和 macOS 提示构建机容量不足且没有开始执行，可重新运行 **Build App**，将 `apple_runner` 从 `macos-26` 改为 `macos-26-intel`。这只切换构建机，仍校验 iOS arm64 和 macOS 双架构。选择 `all` 时，两组任务都成功才进入发布，缺少任何安装包都不会发布。
+
 | 任务 | 架构 | 产物 | 原生库来源 |
 | --- | --- | --- | --- |
 | Android | arm64-v8a、x86_64 | 轻取.apk | w1036460519/download 的 Wrapper Release |

@@ -95,8 +95,6 @@ extension _DesktopTasks on _DownloadCompactPageState {
                     ),
                   ] else
                     GlassPopover(
-                      showArrow: true,
-                      arrowEdge: GlassPopoverArrowEdge.top,
                       popoverWidth: 160,
                       popoverBorderRadius: 10,
                       triggerBuilder: (_, toggle) => _listButton(
