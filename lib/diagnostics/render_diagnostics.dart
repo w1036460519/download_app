@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/scheduler.dart';
 
 import '../log_manager.dart';
+import 'windows_runtime.dart';
 
 /// Flutter 分批回传帧数据。使用帧自身的时间戳，避免将回调批次间隔当成帧耗时。
 class FrameWindow {
@@ -81,6 +82,12 @@ class RenderDiagnostics {
     if (!Platform.isWindows || _view != null) return;
     _view = view;
     SchedulerBinding.instance.addTimingsCallback(_record);
+  }
+
+  Future<void> logGraphicsAdapter() async {
+    if (_view == null) return;
+    final info = await graphicsAdapterInfo();
+    if (_view != null) LogManager.instance.i('[GPU] $info');
   }
 
   void _record(List<FrameTiming> batch) {

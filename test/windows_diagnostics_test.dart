@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:download_app/diagnostics/render_diagnostics.dart';
 import 'package:download_app/diagnostics/windows_runtime.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 FrameTiming frame(int start, int ui, int raster) => FrameTiming(
@@ -16,6 +17,30 @@ FrameTiming frame(int start, int ui, int raster) => FrameTiming(
 );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const graphics = MethodChannel('leopard/graphics');
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  tearDown(() => messenger.setMockMethodCallHandler(graphics, null));
+
+  test('GPU 诊断保留实际适配器名称和软件渲染标识', () async {
+    for (final software in [true, false]) {
+      final result = 'adapter="Test Adapter" software=$software vendorId=0x1234 deviceId=0x5678';
+      messenger.setMockMethodCallHandler(graphics, (call) async {
+        expect(call.method, 'adapterInfo');
+        return result;
+      });
+      expect(await graphicsAdapterInfo(), result);
+    }
+  });
+
+  test('无原生通道、空响应或读取失败时不误判为软件渲染', () async {
+    expect(await graphicsAdapterInfo(), contains('software=unknown'));
+    messenger.setMockMethodCallHandler(graphics, (_) async => '');
+    expect(await graphicsAdapterInfo(), contains('reason=empty_reply'));
+    messenger.setMockMethodCallHandler(graphics, (_) async => throw PlatformException(code: 'failed'));
+    expect(await graphicsAdapterInfo(), contains('software=unknown'));
+  });
+
   test('读取仓库内两种 Windows 引擎的真实 PE 头', () async {
     for (final arch in ['arm64', 'x64']) {
       final dll = File('windows/runner/download-windows-$arch.dll');

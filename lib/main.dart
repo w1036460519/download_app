@@ -170,6 +170,7 @@ class _MyAppState extends State<MyApp> {
         'rustInitMs=${rustEndMs - rustStartMs} loadTasksMs=${readyMs - rustEndMs}';
     LogManager.instance.i(summary);
     _diagnostics.flush();
+    unawaited(_diagnostics.logGraphicsAdapter());
     if (kProfileMode) debugPrint(summary);
   }
 

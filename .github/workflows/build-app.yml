@@ -15,13 +15,6 @@ on:
           - macos
           - linux
           - windows
-      apple_runner:
-        description: Apple 构建机（ARM64 排队超时可改选 Intel，不改变产物架构）
-        type: choice
-        default: macos-26
-        options:
-          - macos-26
-          - macos-26-intel
       upload_artifacts:
         description: 上传安装包（取消勾选仅验证，不创建 Release）
         type: boolean
@@ -63,9 +56,7 @@ jobs:
           ${{ fromJSON(inputs.platform == 'all'
               && '["android","ios","macos"]'
               || format('[{0}]', toJSON(inputs.platform))) }}
-    runs-on: >-
-      ${{ matrix.target == 'android' && 'ubuntu-24.04' ||
-          (inputs.apple_runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26') }}
+    runs-on: ${{ matrix.target == 'android' && 'ubuntu-24.04' || 'macos-26' }}
     env:
       PYTHONUTF8: "1"
     steps:
@@ -112,6 +103,10 @@ jobs:
   publish:
     name: GitHub Release (${{ inputs.release_mode }})
     needs: [desktop, release]
+    # 只串行化发布，避免多个单平台任务同时更新同一版本的附件和校验清单。
+    concurrency:
+      group: app-release
+      queue: max
     # 单平台构建会跳过另一组任务。只允许本次所选的所有任务成功后发布。
     if: >-
       ${{ !cancelled() && inputs.upload_artifacts &&
@@ -130,7 +125,9 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            pubspec.yaml
+            /pubspec.yaml
+            /scripts/package_release.py
+            /scripts/publish_release.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8.0.2
         with:
@@ -138,36 +135,9 @@ jobs:
           path: packages
           merge-multiple: true
           skip-decompress: true
-      - name: Check packages and create release
+      - name: Publish or update app version
         env:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ inputs.platform }}
           RELEASE_MODE: ${{ inputs.release_mode }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          version=$(awk '/^version:/ {print $2; exit}' pubspec.yaml)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[0-9]+)?$ ]]
-          tag="v${version%+*}-build.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
-          cd packages
-          assets=()
-          for target in android ios macos linux windows; do
-            [[ "$PLATFORM" == all || "$PLATFORM" == "$target" ]] || continue
-            case "$target" in
-              android) file='轻取.apk' ;;
-              ios) file='轻取-ios-unsigned.ipa' ;;
-              macos) file='轻取-macos.zip' ;;
-              linux) file='轻取-linux.tar.gz' ;;
-              windows) file="轻取-${version%+*}-windows-setup.exe" ;;
-            esac
-            [[ -s "$file" && -f "$file" && ! -L "$file" ]] || { echo "::error::缺少安装包 $file"; exit 1; }
-            assets+=("$file")
-          done
-          (( ${#assets[@]} > 0 ))
-          sha256sum "${assets[@]}" > SHA256SUMS.txt
-          flags=(--prerelease)
-          if [[ "$RELEASE_MODE" == draft ]]; then flags+=(--draft); fi
-          gh release create "$tag" "${assets[@]}" SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "${flags[@]}" \
-            --title "轻取 $version · $PLATFORM · #$GITHUB_RUN_NUMBER" \
-            --notes "测试构建，平台 ${PLATFORM}。Android 使用调试签名，iOS 和 Windows 未签名，macOS 未公证。请核对 SHA256SUMS.txt，遇到安全警告请暂停安装。"
+        run: python3 scripts/publish_release.py
