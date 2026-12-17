@@ -1,6 +1,12 @@
 #include "flutter_window.h"
 
+#include "utils.h"
+
+#include <dxgi.h>
+#include <wrl/client.h>
+
 #include <optional>
+#include <sstream>
 #include <string_view>
 
 #include <flutter/standard_method_codec.h>
@@ -22,6 +28,35 @@ using Reply = flutter::MethodResult<Value>;
 using winrt::Windows::Storage::AccessCache::StorageApplicationPermissions;
 
 constexpr std::string_view kDirectPathPrefix = "path:";
+
+// Query the adapter of Flutter's existing D3D device. Creating a separate
+// device or enumerating adapter zero can report a different GPU.
+std::string GraphicsAdapterInfo(flutter::FlutterEngine* engine) {
+  Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+  if (!engine->GetGraphicsAdapter(adapter.GetAddressOf()) || !adapter) {
+    return "adapter=unknown software=unknown reason=no_flutter_adapter";
+  }
+  DXGI_ADAPTER_DESC desc{};
+  if (FAILED(adapter->GetDesc(&desc))) {
+    return "adapter=unknown software=unknown reason=get_desc_failed";
+  }
+
+  const char* software = "unknown";
+  Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter1;
+  DXGI_ADAPTER_DESC1 desc1{};
+  if (SUCCEEDED(adapter.As(&adapter1)) && SUCCEEDED(adapter1->GetDesc1(&desc1))) {
+    software = (desc1.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ? "true" : "false";
+  }
+
+  std::ostringstream info;
+  info << "adapter=\"" << Utf8FromUtf16(desc.Description) << "\""
+       << " software=" << software
+       << " vendorId=0x" << std::hex << desc.VendorId
+       << " deviceId=0x" << desc.DeviceId << std::dec
+       << " dedicatedMiB=" << desc.DedicatedVideoMemory / (1024 * 1024)
+       << " sharedMiB=" << desc.SharedSystemMemory / (1024 * 1024);
+  return info.str();
+}
 
 // 包身份和 AppContainer 是两回事，以进程令牌为准。
 bool IsAppContainer() {
@@ -194,6 +229,17 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  graphics_channel_ = std::make_unique<flutter::MethodChannel<Value>>(
+      flutter_controller_->engine()->messenger(), "leopard/graphics",
+      &flutter::StandardMethodCodec::GetInstance());
+  graphics_channel_->SetMethodCallHandler(
+      [this](const auto& call, std::unique_ptr<Reply> reply) {
+        if (call.method_name() == "adapterInfo") {
+          reply->Success(Value(GraphicsAdapterInfo(flutter_controller_->engine())));
+        } else {
+          reply->NotImplemented();
+        }
+      });
   storage_lifetime_ = std::make_shared<bool>(true);
   disk_channel_ = std::make_unique<flutter::MethodChannel<Value>>(
       flutter_controller_->engine()->messenger(), "leopard/disk_space",
@@ -252,6 +298,8 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   storage_lifetime_.reset();
+  if (graphics_channel_) graphics_channel_->SetMethodCallHandler(nullptr);
+  graphics_channel_.reset();
   if (disk_channel_) disk_channel_->SetMethodCallHandler(nullptr);
   disk_channel_.reset();
   if (storage_channel_) storage_channel_->SetMethodCallHandler(nullptr);

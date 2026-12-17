@@ -4,7 +4,7 @@
 
 仅支持手动触发。在 **Actions → Build App → Run workflow** 选择分支和构建平台。默认选项 `all` 并行构建五个平台，单选 `android`、`ios`、`macos`、`linux` 或 `windows` 时只构建对应平台。Flutter SDK 版本统一由根目录 `.flutter-version` 指定。Android 使用 Temurin 21，Gradle 缓存按构建配置、依赖锁文件和 Flutter 版本更新。
 
-如果 iOS 和 macOS 提示构建机容量不足且没有开始执行，可重新运行 **Build App**，将 `apple_runner` 从 `macos-26` 改为 `macos-26-intel`。这只切换构建机，仍校验 iOS arm64 和 macOS 双架构。选择 `all` 时，两组任务都成功才进入发布，缺少任何安装包都不会发布。
+iOS 和 macOS 统一使用 GitHub 托管的 `macos-26` 构建机。选择 `all` 时，两组任务都成功才进入发布，缺少任何安装包都不会发布。
 
 | 任务 | 架构 | 产物 | 原生库来源 |
 | --- | --- | --- | --- |
@@ -23,7 +23,8 @@ Android 使用调试签名，仅用于测试。iOS 产物为未签名 IPA，需�
 - 全选时，在 Linux、Windows 和 macOS 上各运行一次打包单测。单选时，在所选平台的打包任务中运行一次。各平台仍单独校验实际产物。
 - 公开仓库上传的产物会包含下载引擎二进制文件。
 - 默认上传 Actions 制品并生成 GitHub Release 草稿（`draft`）。草稿仅对有推送权限的用户可见。确认安全后可在 Releases 页面发布，或运行时选择 `prerelease` 直接公开预发布。选择 `artifacts` 只上传 Actions 制品，取消勾选 `upload_artifacts` 则仅验证。Actions 制品保留 3 天，Release 附件独立保存。
-- 所选平台全部通过后才创建 Release，附带所选安装包和 `SHA256SUMS.txt`。每次运行使用独立标签 `v版本-build.运行ID.尝试次数`，单平台构建不会覆盖之前的五端包。使用仓库自带的 GITHUB_TOKEN，仅发布任务申请 contents 写权限。
+- 所选平台全部通过后才创建 Release，附带所选安装包和 `SHA256SUMS.txt`。按 pubspec.yaml 的展示版本归并，`1.0.0+1` 和 `1.0.0+2` 共用 `v1.0.0`。单平台重跑只更新该平台，内容相同则跳过，校验清单覆盖此版本的全部安装包。Release 文件名使用 QingQu 前缀，显示名称保留中文。标签指向首次公开时的提交，后续更新附件不移动标签。
+- 同版本草稿可通过 `prerelease` 连同已有附件一起公开。已公开的预发布只能用 `prerelease` 更新，正式版和不可变版本不覆盖。发布任务串行排队，Actions 临时制品仍按运行独立保留。使用仓库自带的 GITHUB_TOKEN，仅发布任务申请 contents 写权限。
 - 仓库变量 `WRAPPER_TAG` 可固定 Android、iOS 和 macOS 的依赖版本，留空选择最新正式 wrapper-v*。公开依赖默认使用 Actions 自带的 `github.token`，无需手动创建令牌。私有依赖仓库需在 App 仓库的 Actions Secrets 设置具有该仓库 Contents 只读权限的 `WRAPPER_TOKEN`。
 - 更新 Rust 接口时，同时核对 Android、iOS、macOS 的 Wrapper Release 和桌面 runner 中的库与 Dart 绑定是否兼容。
 
