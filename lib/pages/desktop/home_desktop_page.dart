@@ -37,12 +37,15 @@ class _HomeDesktopPageState extends State<HomeDesktopPage> {
               width: box.maxWidth.clamp(compact ? 576.0 : 680.0, double.infinity).toDouble(),
               child: Row(
                 children: [
-                  _Sidebar(
-                    width: compact ? 64 : (box.maxWidth * .17).clamp(168.0, 220.0).toDouble(),
-                    compact: compact,
-                    selected: index,
-                    toggle: () => setState(() => compact = !compact),
-                    select: (i) => setState(() => index = i),
+                  // 侧栏悬停与头像动画不应让右侧任务区一起重绘。
+                  RepaintBoundary(
+                    child: _Sidebar(
+                      width: compact ? 64 : (box.maxWidth * .17).clamp(168.0, 220.0).toDouble(),
+                      compact: compact,
+                      selected: index,
+                      toggle: () => setState(() => compact = !compact),
+                      select: (i) => setState(() => index = i),
+                    ),
                   ),
                   Expanded(
                     child: switch (index) {

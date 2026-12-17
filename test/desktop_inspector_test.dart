@@ -16,6 +16,45 @@ import 'package:download_app/task_manager.dart';
 import 'package:download_app/pages/desktop/desktop_drawer.dart';
 
 void main() {
+  testWidgets('Windows DNS 失败显示可复制的原因，不泄露请求参数', (tester) async {
+    const key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: 'https://example.com/download');
+    final task = DownloadTask(key: key, savePath: '/Downloads', rootName: 'download')..taskStatus = TaskStatus.error;
+    const detail = TaskSnapshot(
+      key: key,
+      savePath: '/Downloads',
+      name: 'download',
+      status: TaskStatus.error,
+      totalSize: -1,
+      totalDone: 0,
+      downloadRate: 0,
+      uploadRate: 0,
+      createdAtMs: 0,
+      isDelete: false,
+      lastError: 'error sending request for url (https://example.com/download?token=SECRET) -> dns error -> 不知道这样的主机。 (os error 11001)',
+    );
+    String? copied;
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: DesktopTaskInspector(
+          task: task,
+          readDetail: () => detail,
+          status: task.taskStatus,
+          fileCount: 0,
+          files: null,
+          tab: 0,
+          onTab: (_) {},
+          onCopy: (value) => copied = value,
+          onClose: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final row = find.ancestor(of: find.text('失败原因'), matching: find.byType(Row)).first;
+    await tester.tap(find.descendant(of: row, matching: find.byIcon(CupertinoIcons.doc_on_doc)));
+    expect(copied, '域名解析失败（DNS 11001）');
+    expect(find.textContaining('SECRET'), findsNothing);
+  });
+
   testWidgets('任务详情抽屉在明暗主题下均使用不透明底色', (tester) async {
     for (final brightness in Brightness.values) {
       await tester.pumpWidget(

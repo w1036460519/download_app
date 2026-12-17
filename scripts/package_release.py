@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
@@ -53,19 +54,26 @@ def check_bundle(bundle, target, arch):
     windows = target == "windows"
     libdir = bundle if windows else bundle / "lib"
     engine = libdir / f"download-{target}-{arch}.{'dll' if windows else 'so'}"
+    executable = bundle / ("download_app.exe" if windows else "download_app")
+    flutter = libdir / ("flutter_windows.dll" if windows else "libflutter_linux_gtk.so")
+    aot = bundle / "data/app.so" if windows else libdir / "libapp.so"
     required = [
-        bundle / ("download_app.exe" if windows else "download_app"),
-        libdir / ("flutter_windows.dll" if windows else "libflutter_linux_gtk.so"),
+        executable, flutter, aot, engine,
         bundle / "data/icudtl.dat",
         bundle / "data/flutter_assets/AssetManifest.bin",
-        bundle / "data/app.so" if windows else libdir / "libapp.so",
-        engine,
     ]
     for path in required:
         if not path.is_file() or not path.stat().st_size:
             raise FileNotFoundError(f"发布目录缺少有效文件：{path}")
-    with engine.open('rb') as stream:
-        check_binary(stream, arch, windows)
+    # Flutter 在 Windows 和 Linux 上均输出 ELF 格式的 Dart AOT 快照。
+    with aot.open('rb') as stream:
+        check_binary(stream, arch)
+    for path in (executable, flutter, engine):
+        with path.open('rb') as stream:
+            check_binary(stream, arch, windows)
+    other = 'arm64' if arch == 'x64' else 'x64'
+    if (libdir / f"download-{target}-{other}.{'dll' if windows else 'so'}").exists():
+        raise ValueError(f"构建目录混入另一架构的下载库：{libdir}")
     return engine
 
 
@@ -87,8 +95,9 @@ def check_apple_bundle(app, target):
     if (resources / 'flutter_assets/kernel_blob.bin').exists():
         raise ValueError(f"不能使用 Flutter Debug 包：{app}")
     archs = subprocess.check_output(['xcrun', 'lipo', '-archs', binary], text=True).split()
-    if 'arm64' not in archs:
-        raise ValueError(f"缺少 arm64 架构：{binary}")
+    expected = {'arm64'} if ios else {'arm64', 'x86_64'}
+    if not expected.issubset(archs):
+        raise ValueError(f"缺少架构 {sorted(expected - set(archs))}：{binary}")
     for path in {engine, aot / 'App', frameworks / f'{flutter}.framework' / flutter}:
         subprocess.run(['xcrun', 'lipo', path, '-verify_arch', *archs], check=True)
     if ios:
@@ -149,12 +158,17 @@ def find_iscc():
     raise FileNotFoundError("找不到 ISCC.exe，请安装 Inno Setup 6.3 或更高版本")
 
 
-def package_windows(bundle, arch, staging):
+def package_windows(bundle, arch, staging, arm_bundle=None):
     version, numeric = windows_version(PROJECT / 'pubspec.yaml')
-    name = f"轻取-{version}-windows-{arch}-setup"
-    setup_arch = {'x64': 'x64compatible', 'arm64': 'arm64'}[arch]
+    if arm_bundle is not None:
+        name = f"轻取-{version}-windows-setup"
+        setup_arch = 'x64compatible or arm64'
+    else:
+        name = f"轻取-{version}-windows-{arch}-setup"
+        setup_arch = {'x64': 'x64compatible', 'arm64': 'arm64'}[arch]
     subprocess.run([
         find_iscc(), '/Qp', f'/O{staging}', f'/DBundle={bundle}',
+        *([f'/DArmBundle={arm_bundle}'] if arm_bundle is not None else []),
         f'/DAppVersion={version}', f'/DFileVersion={numeric}',
         f'/DSetupName={name}', f'/DSetupArch={setup_arch}',
         PROJECT / 'windows/setup.iss',
@@ -166,14 +180,43 @@ def package_windows(bundle, arch, staging):
     return artifact
 
 
+def desktop_bundle(target, arch):
+    leaf = 'runner/Release' if target == 'windows' else 'release/bundle'
+    return PROJECT / 'build' / target / arch / leaf
+
+
+def package_universal(target, staging):
+    bundles = {arch: desktop_bundle(target, arch) for arch in ('x64', 'arm64')}
+    for arch, bundle in bundles.items():
+        check_bundle(bundle, target, arch)
+    if target == 'windows':
+        return package_windows(bundles['x64'], 'x64', staging, bundles['arm64'])
+
+    artifact = staging / '轻取-linux.tar.gz'
+    with tarfile.open(artifact, 'w:gz') as tar:
+        launcher = PROJECT / 'linux/launch.sh'
+        info = tar.gettarinfo(str(launcher), arcname='bundle/download_app')
+        info.mode = 0o755
+        with launcher.open('rb') as stream:
+            tar.addfile(info, stream)
+        for arch, bundle in bundles.items():
+            tar.add(bundle, arcname=f'bundle/{arch}')
+    return artifact
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=("android", "windows", "linux", "ios", "macos"))
     parser.add_argument("--flutter", default="flutter", help="Flutter 可执行文件")
     parser.add_argument("--skip-build", action="store_true", help="只校验和打包现有构建")
     parser.add_argument("--arch", choices=("x64", "arm64"), help="指定已有桌面构建的架构")
+    parser.add_argument("--universal", action="store_true", help="合并已有 x64 和 arm64 桌面构建")
     args = parser.parse_args()
     target = args.platform
+    if args.universal:
+        if args.arch or target not in ('linux', 'windows'):
+            parser.error("--universal 仅用于 Windows、Linux，不能与 --arch 同时使用")
+        args.skip_build = True
     if args.arch and (not args.skip_build or target not in ('linux', 'windows')):
         parser.error("--arch 仅用于 Windows、Linux 的 --skip-build")
     try:
@@ -195,7 +238,9 @@ def main():
         OUTPUT.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=OUTPUT) as temp:
             staging = Path(temp)
-            if target == "android":
+            if args.universal:
+                artifact = package_universal(target, staging)
+            elif target == "android":
                 apk = PROJECT / "build/app/outputs/flutter-apk/app-release.apk"
                 check_apk(apk)
                 artifact = staging / "轻取.apk"
@@ -206,7 +251,7 @@ def main():
                 artifact = package_apple(app, target, staging)
             else:
                 windows = target == 'windows'
-                bundle = PROJECT / 'build' / target / arch / ('runner/Release' if windows else 'release/bundle')
+                bundle = desktop_bundle(target, arch)
                 check_bundle(bundle, target, arch)
                 if windows:
                     artifact = package_windows(bundle, arch, staging)
@@ -216,7 +261,7 @@ def main():
                                                         root_dir=bundle.parent, base_dir=bundle.name))
             artifact.replace(OUTPUT / artifact.name)
             print(OUTPUT / artifact.name)
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile, tarfile.TarError, subprocess.CalledProcessError) as error:
         print(f"打包失败：{error}", file=sys.stderr)
         return 1
     return 0

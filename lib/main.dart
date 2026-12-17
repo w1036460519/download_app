@@ -5,8 +5,6 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart'
     show LicenseEntryWithLineBreaks, LicenseRegistry, kDebugMode, kProfileMode, kReleaseMode;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle, rootBundle;
-// ignore: deprecated_member_use
-import 'package:flutter_localizations/flutter_localizations.dart' show GlobalMaterialLocalizations;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'components/app_splash.dart';
@@ -180,15 +178,11 @@ class _MyAppState extends State<MyApp> {
           child: CupertinoApp(
             title: '轻取',
             debugShowCheckedModeBanner: false,
-            localizationsDelegates: const [
-              GlobalCupertinoLocalizations.delegate,
-              // 视频进度条仍使用支持缓存区间的 Material Slider。
-              // ignore: deprecated_member_use
-              GlobalMaterialLocalizations.delegate,
-            ],
+            localizationsDelegates: const [GlobalCupertinoLocalizations.delegate],
             supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
             theme: CupertinoThemeData(brightness: brightness, primaryColor: AppColors.primary),
             // 只有移动端导航栏需要跨路由固定和空间不足时的操作折叠。
+            // liquid_glass_widgets 仍使用 SDK 旧版 Cupertino，需同步主题和本地化。
             // ignore: deprecated_member_use
             builder: (context, child) => CupertinoUiCompatibilityBridge(
               // Glass 固定按钮绘制在 Navigator 上方，开屏要覆盖整个导航层。

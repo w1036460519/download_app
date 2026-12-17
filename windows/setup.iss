@@ -20,7 +20,18 @@ OutputBaseFilename={#SetupName}
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
+#ifdef ArmBundle
+Source: "{#Bundle}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.ilk,*.exp,*.lib"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: not IsArm64
+Source: "{#ArmBundle}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.ilk,*.exp,*.lib"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: IsArm64
+#else
 Source: "{#Bundle}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.ilk,*.exp,*.lib"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
+
+#ifdef ArmBundle
+[InstallDelete]
+Type: files; Name: "{app}\download-windows-x64.dll"; Check: IsArm64
+Type: files; Name: "{app}\download-windows-arm64.dll"; Check: not IsArm64
+#endif
 
 [Icons]
 Name: "{userprograms}\轻取"; Filename: "{app}\download_app.exe"; WorkingDir: "{app}"

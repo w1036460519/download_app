@@ -1,0 +1,130 @@
+name: Universal desktop package
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      upload_artifacts:
+        type: boolean
+        required: true
+
+env:
+  PYTHONUTF8: "1"
+  FLUTTER_VERSION: "3.50.3"
+
+jobs:
+  arm:
+    name: Build ARM64
+    runs-on: ${{ inputs.target == 'windows' && 'windows-11-arm' || 'ubuntu-24.04-arm' }}
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.transfer.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Linux dependencies
+        if: inputs.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+      # Flutter chooses the build target using the Dart VM ABI. Bootstrap
+      # from the pinned tag so an x64 SDK cannot silently select x64.
+      - name: Install native Flutter SDK
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build native application
+        env:
+          FLUTTER_HOST_ARCH: arm64
+        run: |
+          flutter --version
+          flutter pub get
+          flutter build ${{ inputs.target }} --release
+      - name: Test ARM64 download engine
+        env:
+          DW_LIB_PATH: ${{ github.workspace }}/build/${{ inputs.target }}/arm64/${{ inputs.target == 'windows' && 'runner/Release/download-windows-arm64.dll' || 'release/bundle/lib/download-linux-arm64.so' }}
+        run: flutter test test/startup_ffi_test.dart
+      - name: Preserve file modes and symbolic links
+        run: tar -cf arm64.tar -C build/${{ inputs.target }}/arm64 ${{ inputs.target == 'windows' && 'runner/Release' || 'release/bundle' }}
+      - id: transfer
+        uses: actions/upload-artifact@v4
+        with:
+          name: intermediate-${{ inputs.target }}-arm64-${{ github.run_attempt }}
+          path: arm64.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: Build x64 and combine
+    needs: arm
+    runs-on: ${{ inputs.target == 'windows' && 'windows-2022' || 'ubuntu-24.04' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Inno Setup
+        if: inputs.target == 'windows'
+        run: choco install innosetup --yes --no-progress
+      - name: Install Linux dependencies
+        if: inputs.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: python -m unittest discover -s scripts
+      - run: flutter pub get
+      - run: flutter build ${{ inputs.target }} --release
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.arm.outputs.artifact }}
+          merge-multiple: true
+          path: build/${{ inputs.target }}/arm64
+      - name: Restore ARM64 bundle
+        working-directory: build/${{ inputs.target }}/arm64
+        run: tar -xf arm64.tar
+      - run: python scripts/package_release.py ${{ inputs.target }} --universal
+      - name: Verify Windows installation, upgrade, engine and uninstall
+        if: inputs.target == 'windows'
+        run: python scripts/verify_windows_setup.py
+      - name: Verify Linux launcher and engine
+        if: inputs.target == 'linux'
+        env:
+          DW_LIB_PATH: ${{ github.workspace }}/bundle/x64/lib/download-linux-x64.so
+        run: |
+          tar -xzf build/distribution/*-linux.tar.gz
+          test -x bundle/download_app
+          test -x bundle/x64/download_app
+          test -x bundle/arm64/download_app
+          flutter test test/startup_ffi_test.dart
+      - uses: actions/upload-artifact@v7
+        if: inputs.upload_artifacts
+        with:
+          path: build/distribution/*
+          archive: false
+          if-no-files-found: error
+          retention-days: 3
+
+  cleanup:
+    needs: [arm, package]
+    if: needs.package.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Remove this run's intermediate bundle only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.arm.outputs.artifact }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID"

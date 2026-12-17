@@ -1,5 +1,8 @@
 """Exercise the release checks without requiring a Flutter SDK."""
+import os
 import stat
+import subprocess
+import tarfile
 import sys
 import tempfile
 import unittest
@@ -8,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from package_release import (ANDROID, PROJECT, check_apk, check_bundle, package_apple,
-                             package_windows, windows_version)
+                             package_universal, package_windows, windows_version)
 
 
 def elf(arch):
@@ -71,29 +74,84 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 package_windows(bundle, arch, self.root)
 
+    def make_bundle(self, target, arch):
+        root = self.root / target / arch
+        windows = target == 'windows'
+        name = f"download-{target}-{arch}.{'dll' if windows else 'so'}"
+        with (PROJECT / target / 'runner' / name).open('rb') as source:
+            header = source.read(4096)
+        for filename in ('data/icudtl.dat', 'data/flutter_assets/AssetManifest.bin',
+                         'download_app.exe' if windows else 'download_app',
+                         'flutter_windows.dll' if windows else 'lib/libflutter_linux_gtk.so',
+                         'data/app.so' if windows else 'lib/libapp.so',
+                         name if windows else f'lib/{name}'):
+            path = root / filename
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(elf(arch) if filename.endswith(".so") and filename.startswith("data/") else header)
+            if filename == 'download_app':
+                path.chmod(0o755)
+        return root
+
     def test_desktop_bundles(self):
-        for target in ['linux', 'windows']:
-            windows = target == 'windows'
-            for arch in ['arm64', 'x64']:
+        for target in ('linux', 'windows'):
+            for arch in ('arm64', 'x64'):
                 with self.subTest(target=target, arch=arch):
-                    root = self.root / target / arch
-                    for name in ['data/icudtl.dat', 'data/flutter_assets/AssetManifest.bin',
-                                 'download_app.exe' if windows else 'download_app',
-                                 'data/app.so' if windows else 'lib/libapp.so',
-                                 'flutter_windows.dll' if windows else 'lib/libflutter_linux_gtk.so']:
-                        path = root / name
-                        path.parent.mkdir(exist_ok=True, parents=True)
-                        path.write_bytes(b'test')
-                    with self.assertRaises(FileNotFoundError):
-                        check_bundle(root, target, arch)
-                    name = f"download-{target}-{arch}.{'dll' if windows else 'so'}"
-                    engine = (root if windows else root / 'lib') / name
+                    root = self.make_bundle(target, arch)
+                    engine = check_bundle(root, target, arch)
                     engine.write_bytes(elf('x64' if arch == 'arm64' else 'arm64'))
                     with self.assertRaises(ValueError):
                         check_bundle(root, target, arch)
-                    with (PROJECT / target / 'runner' / name).open('rb') as source:
-                        engine.write_bytes(source.read(4096))
-                    self.assertEqual(check_bundle(root, target, arch), engine)
+                    engine.unlink()
+                    with self.assertRaises(FileNotFoundError):
+                        check_bundle(root, target, arch)
+
+    @patch('package_release.find_iscc', return_value='ISCC.exe')
+    @patch('package_release.subprocess.run')
+    def test_windows_universal(self, run, _compiler):
+        x64 = self.make_bundle('windows', 'x64')
+        arm = self.make_bundle('windows', 'arm64')
+        version, _ = windows_version(PROJECT / 'pubspec.yaml')
+        output = self.root / f'轻取-{version}-windows-setup.exe'
+        output.write_bytes(b'MZ')
+        with patch('package_release.desktop_bundle', side_effect=lambda t, a: self.root / t / a):
+            self.assertEqual(package_universal('windows', self.root), output)
+            args = run.call_args.args[0]
+            self.assertIn(f'/DBundle={x64}', args)
+            self.assertIn(f'/DArmBundle={arm}', args)
+            self.assertIn('/DSetupArch=x64compatible or arm64', args)
+            (arm / 'download_app.exe').write_bytes((x64 / 'download_app.exe').read_bytes())
+            with self.assertRaises(ValueError):
+                package_universal('windows', self.root)
+            run.assert_called_once()
+
+    @unittest.skipIf(os.name == 'nt', 'Linux shell launcher')
+    def test_linux_universal(self):
+        self.make_bundle('linux', 'arm64')
+        with patch('package_release.desktop_bundle', side_effect=lambda t, a: self.root / t / a):
+            with self.assertRaises(FileNotFoundError):
+                package_universal('linux', self.root)
+            self.make_bundle('linux', 'x64')
+            package = package_universal('linux', self.root)
+        folder = self.root / '安装 目录'
+        with tarfile.open(package) as tar:
+            tar.extractall(folder, filter='data')
+        root = folder / 'bundle'
+        for arch in ('arm64', 'x64'):
+            check_bundle(root / arch, 'linux', arch)
+            binary = root / arch / 'download_app'
+            self.assertTrue(os.access(binary, os.X_OK))
+            binary.write_text(f'#!/bin/sh\necho {arch} "$#" "$1"\n')
+        uname = self.root / 'uname'
+        uname.write_text('#!/bin/sh\necho "$TEST_MACHINE"\n')
+        uname.chmod(0o755)
+        env = {**os.environ, 'PATH': f"{self.root}:{os.environ['PATH']}"}
+        for cpu, arch in [('x86_64', 'x64'), ('aarch64', 'arm64'), ('arm64', 'arm64'), ('i686', None)]:
+            result = subprocess.run([root / 'download_app', 'a b'], env={**env, 'TEST_MACHINE': cpu},
+                                    capture_output=True, text=True)
+            if arch:
+                self.assertEqual(result.stdout.strip(), f'{arch} 1 a b', result.stderr)
+            else:
+                self.assertNotEqual(result.returncode, 0)
 
     @unittest.skipUnless(sys.platform == 'darwin', 'Requires macOS ditto')
     @patch('package_release.check_apple_bundle')

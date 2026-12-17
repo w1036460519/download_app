@@ -3,16 +3,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart'
-    show
-        Material,
-        MaterialType,
-        RectangularSliderTrackShape,
-        RoundSliderThumbShape,
-        Slider,
-        SliderTheme,
-        SliderThemeData;
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
@@ -25,6 +15,7 @@ import 'viewer/viewer_system_bars.dart';
 import 'player/player_level_slider.dart';
 import 'player/player_orientation.dart';
 import 'player/player_session.dart';
+import 'player/player_seek_slider.dart';
 import '../utils/app_colors.dart';
 
 part 'player/player_controls.dart';

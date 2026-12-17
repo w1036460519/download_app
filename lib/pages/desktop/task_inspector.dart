@@ -104,6 +104,40 @@ class DesktopTaskInspector extends StatelessWidget {
     );
   }
 
+  // 只展示可识别的错误类别，避免将带签名的 URL、请求头或用户路径复制到剪贴板。
+  String _failureReason(TaskSnapshot? detail) {
+    final message = (detail?.lastError ?? '').trim();
+    final error = (message.isEmpty ? task.latestSnapshot?.lastError ?? '' : message).toLowerCase();
+    if (error.contains('dns error') ||
+        error.contains('os error 11001') ||
+        error.contains('failed to lookup address') ||
+        error.contains('could not resolve host')) {
+      return error.contains('os error 11001') ? '域名解析失败（DNS 11001）' : '域名解析失败（DNS）';
+    }
+    final code = RegExp(r'\bhttp(?:/\d(?:\.\d)?| status(?: code)?| error)?[ :=]+([45]\d\d)\b')
+        .firstMatch(error)
+        ?.group(1);
+    if (code != null) {
+      return switch (code) {
+        '401' => 'HTTP 401，下载需要身份验证',
+        '403' => 'HTTP 403，服务器拒绝访问',
+        '404' => 'HTTP 404，找不到资源',
+        '429' => 'HTTP 429，请求过于频繁',
+        _ => '服务器返回 HTTP $code',
+      };
+    }
+    if (error.contains('no space left') || error.contains('disk full') || error.contains('os error 112)')) {
+      return '磁盘空间不足';
+    }
+    if (error.contains('permission denied') || error.contains('access is denied') || error.contains('os error 5)')) {
+      return '访问被拒绝，请检查保存目录权限';
+    }
+    if (error.contains('certificate') || error.contains('证书')) return '安全证书验证失败';
+    if (error.contains('timed out') || error.contains('timeout')) return '请求超时';
+    if (error.contains('connection refused')) return '连接被拒绝';
+    return '请查看文档中 application/logs 的下载失败记录';
+  }
+
   Widget _properties(AppColors c, TaskSnapshot? detail, int parts) {
     final link = task.downloadLink(detail);
     final path = detail?.savePath ?? task.savePath;
@@ -164,6 +198,8 @@ class DesktopTaskInspector extends StatelessWidget {
       children: [
         field('任务名称', detail?.name ?? task.name),
         field('任务状态', status.description),
+        if (status == TaskStatus.error || status == TaskStatus.fail)
+          field('失败原因', _failureReason(detail), copyLabel: '复制失败原因'),
         if (!completed) field('下载进度', progress == null ? '—' : FormatUtil.taskProgress(progress), fraction: progress),
         field('下载大小', completed ? FormatUtil.size(size) : '${FormatUtil.size(done)} / ${FormatUtil.size(size)}'),
         field('保存位置', path.isEmpty ? '—' : path, copyLabel: path.isNotEmpty ? '复制路径' : null),
