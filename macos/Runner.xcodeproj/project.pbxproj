@@ -21,8 +21,8 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
-		075D79A03003416000ABEB39 /* download-macos-universal.dylib in Bundle Framework */ = {isa = PBXBuildFile; fileRef = 07EC86BB306E0E570013F12D /* download-macos-universal.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
-		07EC86BC306E0E570013F12D /* download-macos-universal.dylib in Frameworks */ = {isa = PBXBuildFile; fileRef = 07EC86BB306E0E570013F12D /* download-macos-universal.dylib */; };
+		075D79A03003416000ABEB39 /* download-kernel-macos-universal.dylib in Bundle Framework */ = {isa = PBXBuildFile; fileRef = 07EC86BB306E0E570013F12D /* download-kernel-macos-universal.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		07EC86BC306E0E570013F12D /* download-kernel-macos-universal.dylib in Frameworks */ = {isa = PBXBuildFile; fileRef = 07EC86BB306E0E570013F12D /* download-kernel-macos-universal.dylib */; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
@@ -56,7 +56,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
-				075D79A03003416000ABEB39 /* download-macos-universal.dylib in Bundle Framework */,
+				075D79A03003416000ABEB39 /* download-kernel-macos-universal.dylib in Bundle Framework */,
 			);
 			name = "Bundle Framework";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -64,7 +64,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		07EC86BB306E0E570013F12D /* download-macos-universal.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; path = "download-macos-universal.dylib"; sourceTree = "<group>"; };
+		07EC86BB306E0E570013F12D /* download-kernel-macos-universal.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; path = "download-kernel-macos-universal.dylib"; sourceTree = "<group>"; };
 		331C80D5294CF71000263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		331C80D7294CF71000263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
@@ -99,7 +99,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
-				07EC86BC306E0E570013F12D /* download-macos-universal.dylib in Frameworks */,
+				07EC86BC306E0E570013F12D /* download-kernel-macos-universal.dylib in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -171,7 +171,7 @@
 		33FAB671232836740065AC1E /* Runner */ = {
 			isa = PBXGroup;
 			children = (
-				07EC86BB306E0E570013F12D /* download-macos-universal.dylib */,
+				07EC86BB306E0E570013F12D /* download-kernel-macos-universal.dylib */,
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,

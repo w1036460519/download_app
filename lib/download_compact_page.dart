@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:download_app/utils/file_icon.dart';
 import 'package:download_app/utils/format_util.dart';
 import 'package:flutter/services.dart';
@@ -17,9 +18,10 @@ import 'components/mobile_download_confirmation.dart';
 import 'components/task_status_row.dart';
 import 'diagnostics/render_diagnostics.dart';
 import 'download_detail_page.dart';
+import 'download_space.dart';
 import 'download_task.dart';
 import 'engine/download_task_handler.dart';
-import 'engine/download_wrapper_binding.dart' show DownloadWrapperBinding;
+import 'engine/download_engine_binding.dart' show DownloadEngineBinding;
 import 'pages/desktop/feedback.dart';
 import 'pages/desktop/action_button.dart';
 import 'pages/desktop/delete_tasks_dialog.dart';
@@ -78,8 +80,14 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   final _searchController = TextEditingController();
   final _searchFocus = FocusNode();
 
-  static const _storageChannel = MethodChannel('leopard/disk_space');
-  final _transfer = ValueNotifier((count: 0, resolving: 0, download: 0, upload: 0, remaining: 0, free: null as int?));
+  final _transfer = ValueNotifier((
+    count: 0,
+    resolving: 0,
+    download: 0,
+    upload: 0,
+    remaining: 0,
+    space: DownloadSpace.current.value,
+  ));
   Timer? _transferTimer;
 
   final Set<DownloadTask> _pendingActions = {};
@@ -159,6 +167,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   @override
   void dispose() {
     TaskManager.instance.removeListener(_onTasksChanged);
+    DownloadSpace.current.removeListener(_refreshTransferRates);
     _transferTimer?.cancel();
     _transfer.dispose();
     _searchFocus.dispose();
@@ -170,12 +179,10 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   void initState() {
     super.initState();
     TaskManager.instance.addListener(_onTasksChanged);
+    DownloadSpace.current.addListener(_refreshTransferRates);
     _refreshTransferRates();
-    unawaited(_refreshFreeSpace());
-    _transferTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      _refreshTransferRates();
-      if (timer.tick % 30 == 0) unawaited(_refreshFreeSpace());
-    });
+    // 每秒只汇总传输速度，不访问磁盘。
+    _transferTimer = Timer.periodic(const Duration(seconds: 1), (_) => _refreshTransferRates());
   }
 
   Future<void> _addDownload(GlassMorphAnchor? anchor) async {
@@ -272,33 +279,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       download: download,
       upload: upload,
       remaining: resolving > 0 ? -1 : remaining,
-      free: _transfer.value.free,
-    );
-  }
-
-  String _lastDiskPath = '';
-
-  Future<void> _refreshFreeSpace() async {
-    final path = SettingsManager.instance.effectiveDownloadPath;
-    if (path.isEmpty) return;
-    _lastDiskPath = path;
-    final int? free;
-    try {
-      free = await _storageChannel.invokeMethod<int>('availableBytes', path);
-    } on MissingPluginException {
-      return;
-    } on PlatformException {
-      return;
-    }
-    if (!mounted || path != SettingsManager.instance.effectiveDownloadPath) return;
-    final current = _transfer.value;
-    _transfer.value = (
-      count: current.count,
-      resolving: current.resolving,
-      download: current.download,
-      upload: current.upload,
-      remaining: current.remaining,
-      free: free,
+      space: DownloadSpace.current.value,
     );
   }
 
@@ -344,7 +325,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
                           '↓ ${value.count > 0 ? FormatUtil.speed(value.download) : '--'}   ↑ ${value.count > 0 ? FormatUtil.speed(value.upload) : '--'}',
                         ),
                       ),
-                      if (value.free case final int bytes) Text('${FormatUtil.size(bytes)} 可用'),
+                      if (value.space.bytes case final int bytes) Text('${FormatUtil.size(bytes)} 可用'),
                     ],
                   ),
                 ),
@@ -637,7 +618,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
         task.taskStatus,
         task.totalSize,
         task.isDownloading ? task.downloadRate : null,
-        task.isPaused ? task.progressPercent : '',
+        task.taskStatus.canResume ? task.progressPercent : '',
       ),
     );
     return TaskStatusRow(status: status, size: FormatUtil.size(size), downloadRate: rate, percent: percent);
@@ -655,7 +636,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       );
     }
     final pause = task.taskStatus == TaskStatus.downloading;
-    if (pause || task.taskStatus == TaskStatus.paused) {
+    if (pause || _canOperateTask(task, _TaskOperation.resume)) {
       return CupertinoButton(
         minimumSize: const Size.square(44),
         padding: EdgeInsets.zero,
@@ -736,11 +717,12 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
 
   void _onTasksChanged() {
     if (mounted) {
-      // 首页可早于下载目录恢复。首批任务（包括空列表）到达后补查一次容量。
-      if (_lastDiskPath != SettingsManager.instance.effectiveDownloadPath) unawaited(_refreshFreeSpace());
       _refreshTransferRates();
       setState(() {
-        _selectedTasks.removeWhere((task) => task.taskStatus == TaskStatus.deleting);
+        _selectedTasks.removeWhere((task) {
+          final key = task.key;
+          return task.taskStatus == TaskStatus.deleting || key == null || TaskManager.instance[key] != task;
+        });
       });
     }
   }
@@ -753,7 +735,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
         TaskStatus.downloading || TaskStatus.queued || TaskStatus.resolving => true,
         _ => false,
       },
-      _TaskOperation.resume => task.taskStatus == TaskStatus.paused || task.taskStatus == TaskStatus.fail,
+      _TaskOperation.resume => task.taskStatus.canResume,
       _TaskOperation.delete => task.taskStatus != TaskStatus.deleting,
     };
   }

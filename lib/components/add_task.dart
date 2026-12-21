@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../download_space.dart';
 import '../engine/download_task_handler.dart';
+import '../engine/engine_config.dart';
 import '../engine/models/task_file.dart';
 import '../settings_manager.dart';
 import '../utils/app_colors.dart';
@@ -29,6 +33,7 @@ class _AddTaskState extends State<AddTask> {
   _TaskSource _source = _TaskSource.link;
   bool _busy = false;
   String? _message;
+  String? _sourceHint;
   XFile? _torrentFile;
   int? _torrentSize;
   String? _torrentError;
@@ -40,14 +45,20 @@ class _AddTaskState extends State<AddTask> {
     for (final String line in text.split(RegExp(r'\r\n?|\n'))) {
       final String link = line.trim();
       if (link.isEmpty) continue;
+      if (link.toLowerCase().startsWith('ed2k://|file|')) {
+        links.add(link);
+        continue;
+      }
       final Uri? uri = Uri.tryParse(link);
       if (uri != null &&
           (uri.scheme == 'magnet' || ((uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty))) {
         links.add(link);
       }
     }
-    final changed = links.length != _links.length || _message != null;
+    final hint = EngineConfig.instance.sourceHint(links);
+    final changed = links.length != _links.length || _message != null || _sourceHint != hint;
     _links = links;
+    _sourceHint = hint;
     if (changed) setState(() => _message = null);
   }
 
@@ -72,10 +83,12 @@ class _AddTaskState extends State<AddTask> {
     });
     try {
       final List<String> failed = [];
+      final directory = SettingsManager.instance.effectiveDownloadPath;
+      final handler = widget.handler ?? DownloadTaskHandler.instance;
       int added = 0;
       for (final String link in links) {
         try {
-          final Set<String> result = await DownloadTaskHandler.instance.addLinkTasks([link]);
+          final Set<String> result = await handler.addLinkTasks([link], savePath: directory);
           if (result.isEmpty) {
             failed.add(link);
           } else {
@@ -85,6 +98,7 @@ class _AddTaskState extends State<AddTask> {
           failed.add(link);
         }
       }
+      if (added > 0) unawaited(DownloadSpace.refresh(directory));
       if (!mounted) return;
       if (failed.isEmpty) {
         Navigator.pop(context, true);
@@ -163,17 +177,16 @@ class _AddTaskState extends State<AddTask> {
       name: file.name,
       files: parsedFiles,
       saveLocation: isDesktop ? settings.effectiveDownloadPath : null,
-      onDownload: (selected) {
-        final indexes = selected.map((file) => file.fileIndex).toSet();
-        final allSelected = selected.length == parsedFiles.length;
-        if (!allSelected && (indexes.length != selected.length || indexes.any((index) => index < 0))) {
-          throw StateError('无法识别所选文件，请重新选择种子文件或选择全部文件。');
-        }
-        return (widget.handler ?? DownloadTaskHandler.instance).addTorrentFiles(
+      onDownload: (selected) async {
+        final directory = settings.effectiveDownloadPath;
+        final ok = await (widget.handler ?? DownloadTaskHandler.instance).addTorrentFiles(
+          savePath: directory,
           torrentFile: file.path,
           infoHash: torrent.infoHash,
-          fileIndexes: allSelected ? null : (indexes.toList()..sort()),
+          fileIndexes: selected.map((f) => f.fileIndex).toList(),
         );
+        if (ok) unawaited(DownloadSpace.refresh(directory));
+        return ok;
       },
     );
     final bool? added = await Navigator.of(context)
@@ -331,13 +344,12 @@ class _AddTaskState extends State<AddTask> {
                   onChanged: _parseLinks,
                 ),
               ),
-              Row(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                    child: Text('已解析 ${_links.length} 个链接', style: colors.editorCaption()),
-                  ),
-                ],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(_sourceHint ?? '已解析 ${_links.length} 个链接', style: colors.editorCaption()),
+                ),
               ),
               const SizedBox(height: 12),
               SizedBox(

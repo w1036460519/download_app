@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:download_app/download_compact_page.dart';
 import 'package:download_app/download_task.dart';
 import 'package:download_app/engine/models/dw_result.dart';
@@ -41,6 +43,57 @@ void main() {
     });
   }
 
+  testWidgets('切换下载目录时忽略旧的 HTTP 结果，离开页面后忽略在途请求', (tester) async {
+    final requests = <String, Completer<DwResult<List<TaskFile>>>>{};
+    Future<void> show(String directory) => tester.pumpWidget(
+      CupertinoApp(
+        home: FileCompactPage(
+          directory: directory,
+          readFiles: (path) => (requests[path] = Completer<DwResult<List<TaskFile>>>()).future,
+        ),
+      ),
+    );
+    void respond(String dir) {
+      final name = '${dir.substring(1)}.zip';
+      requests[dir]!.complete(
+        DwResult(
+          code: 0,
+          data: [TaskFile(fileIndex: -1, name: name, path: name, fullPath: '$dir/$name', totalSize: 10)],
+        ),
+      );
+    }
+
+    await show('/old');
+    await show('/new');
+    respond('/new');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('/new/new.zip')), findsOneWidget);
+    respond('/old');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('/new/new.zip')), findsOneWidget);
+    expect(find.byKey(const ValueKey('/old/old.zip')), findsNothing);
+
+    await show('/closed');
+    await tester.pumpWidget(const SizedBox.shrink());
+    respond('/closed');
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('创建时间默认从新到旧，文件系统未提供日期的文件排在最后', (tester) async {
+    TaskFile file(String name, int? created) => TaskFile(
+      fileIndex: -1, name: name, path: name, fullPath: '/Downloads/$name', totalSize: 10, createdAtMs: created,
+    );
+    final files = [file('a.zip', null), file('b.zip', 10), file('c.zip', 20)];
+    await tester.pumpWidget(CupertinoApp(
+      home: FileCompactPage(directory: '/Downloads', readFiles: (_) async => DwResult(code: 0, data: files)),
+    ));
+    await tester.pumpAndSettle();
+    double top(String name) => tester.getTopLeft(find.byKey(ValueKey('/Downloads/$name'))).dy;
+    expect(top('c.zip'), lessThan(top('b.zip')));
+    expect(top('b.zip'), lessThan(top('a.zip')));
+  });
+
   testWidgets('从文件页打开图片时沿用搜索结果和排序，多选时仅切换勾选', (tester) async {
     TaskFile photo(String name) =>
         TaskFile(fileIndex: -1, name: name, path: name, fullPath: '/Downloads/$name', totalSize: 48);
@@ -50,7 +103,7 @@ void main() {
         theme: const CupertinoThemeData(brightness: Brightness.light),
         home: FileCompactPage(
           directory: '/Downloads',
-          readFiles: (_) => DwResult(code: 0, data: files),
+          readFiles: (_) async => DwResult(code: 0, data: files),
         ),
       ),
     );
@@ -127,9 +180,9 @@ void main() {
     await show(500);
     expect(tester.widget<CupertinoLinearActivityIndicator>(linear).progress, .5);
     await show(500, const [
-      FileSegment(start: 500, end: 999, status: FileSegmentStatus.downloaded),
-      FileSegment(start: -1, end: 99, status: FileSegmentStatus.failed),
-      FileSegment(start: 100, end: 499, status: FileSegmentStatus.notDownloaded),
+      FileSegment(start: 500, end: 1000, status: FileSegmentStatus.downloaded),
+      FileSegment(start: -1, end: 100, status: FileSegmentStatus.downloaded),
+      FileSegment(start: 100, end: 500, status: FileSegmentStatus.pending),
     ]);
     expect(linear, findsNothing);
     expect(
@@ -206,7 +259,7 @@ void main() {
     });
     await tester.pump();
     expect(tester.widget<CupertinoLinearActivityIndicator>(progress), same(bar));
-    task.progress = 50;
+    task.progress = .5;
     await tester.pump();
     expect(tester.widget<GlassListTile>(tile), same(original));
     expect(tester.widget<CupertinoLinearActivityIndicator>(progress).progress, .5);
@@ -230,53 +283,130 @@ void main() {
     expect(find.text('demo.zip'), findsOneWidget);
   });
 
-  testWidgets('文件进度只刷新对应行，增删文件时同步刷新列表', (tester) async {
+  testWidgets('文件页只在任务增删、定名、完成或手动刷新时重读目录，进度不触发刷新', (tester) async {
     const key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: 'item');
     final task = DownloadTask(key: key, savePath: '/Downloads', rootName: 'item.zip', totalSize: 100, totalDone: 10);
-    TaskManager.instance.addTask(task);
-    addTearDown(() => TaskManager.instance.removeTask(key));
-    bool includeTask = true;
-    DwResult<List<TaskFile>> read(String path) => DwResult(
-      code: 0,
-      data: [
-        if (includeTask)
-          TaskFile(
-            fileIndex: 0,
-            name: 'item.zip',
-            path: 'item.zip',
-            fullPath: '/Downloads/item.zip',
-            taskId: 'item',
-            totalSize: 100,
-            totalDone: task.totalDone,
-            modifiedAtMs: task.totalDone,
-          ),
-        const TaskFile(fileIndex: 1, name: 'b.zip', path: 'b.zip', fullPath: '/Downloads/b.zip', totalSize: 6),
-      ],
-    );
+    final manager = TaskManager.instance;
+    addTearDown(() => manager.removeTask(key));
+    var reads = 0;
+    Future<DwResult<List<TaskFile>>> read(String path) async {
+      reads++;
+      final complete = task.taskStatus == TaskStatus.completed;
+      return DwResult(
+        code: 0,
+        data: [
+          if (manager[key] != null)
+            TaskFile(
+              fileIndex: 0,
+              name: task.name,
+              path: task.name,
+              fullPath: '/Downloads/${task.name}',
+              taskId: complete ? null : key.naturalKey,
+              totalSize: 100,
+              totalDone: complete ? null : task.totalDone,
+            ),
+          const TaskFile(fileIndex: -1, name: 'b.zip', path: 'b.zip', fullPath: '/Downloads/b.zip', totalSize: 6),
+        ],
+      );
+    }
+
     await tester.pumpWidget(
       CupertinoApp(
         home: FileCompactPage(directory: '/Downloads', readFiles: read),
       ),
     );
     await tester.pumpAndSettle();
-    final bar = find.byType(GlassAppBar);
-    final original = tester.widget<GlassAppBar>(bar);
-    final other = find.descendant(
-      of: find.byKey(const ValueKey('/Downloads/b.zip')),
-      matching: find.byType(GlassListTile),
-    );
-    final untouched = tester.widget<GlassListTile>(other);
-    expect(find.text('10.0%'), findsOneWidget);
-    task.totalDone = 50;
-    await tester.pump(const Duration(milliseconds: 510));
-    expect(find.text('50.0%'), findsOneWidget);
-    expect(tester.widget<GlassAppBar>(bar), same(original));
-    expect(tester.widget<GlassListTile>(other), same(untouched));
-    includeTask = false;
-    task.totalDone = 100;
-    await tester.pump(const Duration(milliseconds: 510));
-    expect(find.byType(GlassListTile), findsOneWidget);
+    expect(reads, 1);
+    expect(find.text('6 B'), findsOneWidget);
+    manager.addTask(task);
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(find.text('未完成'), findsOneWidget);
+    expect(find.text('100 B'), findsOneWidget);
     expect(find.byType(FileSegmentBar), findsNothing);
+    expect(find.text('10.0%'), findsNothing);
+    for (var i = 1; i < 5; i++) {
+      task.totalDone += 10;
+      task.downloadRate = i * 1024;
+      await tester.pump(const Duration(seconds: 1));
+    }
+    task.taskStatus = TaskStatus.paused;
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    final refresh = tester.widget<CupertinoSliverRefreshControl>(
+      find.byType(CupertinoSliverRefreshControl, skipOffstage: false),
+    );
+    await refresh.onRefresh!();
+    await tester.pumpAndSettle();
+    expect(reads, 3);
+    task.rootName = 'renamed.zip';
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('/Downloads/renamed.zip')), findsOneWidget);
+    expect(reads, 4);
+    final context = tester.element(find.byType(FileCompactPage));
+    unawaited(showCupertinoDialog<void>(context: context, builder: (_) => const CupertinoAlertDialog()));
+    await tester.pumpAndSettle();
+    task.totalDone = 100;
+    task.taskStatus = TaskStatus.completed;
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(reads, 5);
+    expect(find.text('未完成'), findsNothing);
+    expect(find.text('100 B'), findsOneWidget);
+    manager.removeTask(key);
+    await tester.pumpAndSettle();
+    expect(reads, 6);
+    expect(find.byType(GlassListTile), findsOneWidget);
+    expect(find.text('6 B'), findsOneWidget);
+  });
+
+  testWidgets('文件夹不显示递归大小，进入才读子项，未完成的图片不能打开', (tester) async {
+    const folder = TaskFile(
+      fileIndex: -1,
+      name: 'sub',
+      path: 'sub',
+      fullPath: '/Downloads/sub',
+      isDirectory: true,
+      totalSize: 0,
+    );
+    const photo = TaskFile(
+      fileIndex: 0,
+      name: 'a.png',
+      path: 'sub/a.png',
+      fullPath: '/Downloads/sub/a.png',
+      taskId: 'image',
+      totalSize: 1200,
+      totalDone: 100,
+    );
+    final reads = <String>[];
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: FileCompactPage(
+          directory: '/Downloads',
+          readFiles: (path) async {
+            reads.add(path);
+            return DwResult(code: 0, data: path == '/Downloads' ? [folder] : [photo]);
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(reads, ['/Downloads']);
+    expect(tester.widget<GlassListTile>(find.byType(GlassListTile)).subtitle, isNull);
+    await tester.tap(find.byKey(const ValueKey('/Downloads/sub')));
+    await tester.pumpAndSettle();
+    expect(reads, ['/Downloads', '/Downloads/sub']);
+    expect(find.text('未完成'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('/Downloads/sub/a.png')));
+    await tester.pumpAndSettle();
+    expect(find.byType(LocalImageViewer), findsNothing);
+    expect(find.textContaining('尚未下载完成'), findsOneWidget);
+    await tester.tap(find.text('好'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(reads.last, '/Downloads');
   });
 
   testWidgets('120Hz 下下载和文件行左滑显示删除按钮，不自动删除', (tester) async {
@@ -289,7 +419,7 @@ void main() {
       const DownloadCompactPage(),
       FileCompactPage(
         directory: '/Downloads',
-        readFiles: (_) => DwResult(
+        readFiles: (_) async => DwResult(
           code: 0,
           data: const [
             TaskFile(fileIndex: -1, name: 'demo.zip', path: 'demo.zip', fullPath: '/Downloads/demo.zip', totalSize: 48),

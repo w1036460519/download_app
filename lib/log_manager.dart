@@ -88,7 +88,7 @@ class LogManager {
   ///
   /// 必须在 WidgetsFlutterBinding.ensureInitialized() 之后调用
   Future<void> initialize() async {
-    if (_initialized) return;
+    if (kIsWeb || _initialized) return;
 
     // 获取日志保存目录
     final documents = await getApplicationDocumentsDirectory();
@@ -108,7 +108,7 @@ class LogManager {
 
     _initialized = true;
 
-    i('LogManager 初始化完成, 日志目录: $_logDir');
+    i('[日志] 初始化完成');
   }
 
   /// 确保当前日期的日志文件已准备好
@@ -156,7 +156,7 @@ class LogManager {
         }
       }
     } on FileSystemException catch (error) {
-      if (kDebugMode) debugPrint('清理日志失败: $error');
+      if (kDebugMode) debugPrint('[日志] 清理失败 type=${error.runtimeType} osCode=${error.osError?.errorCode}');
     }
   }
 
@@ -185,7 +185,7 @@ class LogManager {
   /// 核心日志输出
   ///
   /// [time] 为 null 时取 [DateTime.now()]，非 null 时使用传入值（用于保留原始时间戳，
-  /// 例如来自 FFI 回调的 Unix 毫秒时间戳）。
+  /// 例如下载引擎记录的 Unix 毫秒时间戳）。
   void _log(LogLevel level, String message, {DateTime? time}) {
     final now = DateTime.now();
     final timestamp = time ?? now;
@@ -215,7 +215,7 @@ class LogManager {
       debugPrintSynchronously(logLine);
     }
 
-    _writeToFile(logLine);
+    if (!kIsWeb) _writeToFile(logLine);
   }
 
   /// 打开当天的文件后再写日志，旧文件的关闭和过期清理放在后台。

@@ -91,7 +91,7 @@ class AppColors {
   Color taskStatusColor(TaskStatus status, {bool text = false}) => switch (status) {
     TaskStatus.downloading || TaskStatus.resolving => text ? actionLabel : action,
     TaskStatus.completed => success,
-    TaskStatus.error || TaskStatus.fail || TaskStatus.invalidated => error,
+    TaskStatus.error => error,
     _ => text ? secondary : disabled,
   };
 

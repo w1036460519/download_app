@@ -1,10 +1,12 @@
-import 'package:flutter/services.dart';
+import 'dart:async';
+
 import 'package:path/path.dart' as p;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../components/file_operations.dart';
+import '../../download_space.dart';
 import '../../engine/download_task_handler.dart';
 import '../../engine/models/task_file.dart';
 import '../../settings_manager.dart';
@@ -55,18 +57,12 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
   late String folder = SettingsManager.instance.effectiveDownloadPath;
   int? availableBytes;
 
+  int _capacityRequest = 0;
+
   Future<void> refreshCapacity() async {
-    final path = folder;
-    if (path.isEmpty) return;
-    int? bytes;
-    try {
-      bytes = await const MethodChannel('leopard/disk_space').invokeMethod<int>('availableBytes', path);
-    } on MissingPluginException {
-      return;
-    } on PlatformException {
-      return;
-    }
-    if (mounted && folder == path) setState(() => availableBytes = bytes);
+    final request = ++_capacityRequest;
+    final bytes = await DownloadSpace.read(folder);
+    if (mounted && request == _capacityRequest) setState(() => availableBytes = bytes);
   }
 
   @override
@@ -119,18 +115,13 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
 
   void submit() => run(() async {
     if (selected.isEmpty || hash == null) return;
-    final all = selected.length == root.files.length;
-    final indexes = selected.map((f) => f.fileIndex).toSet();
-    if (!all && (indexes.length != selected.length || indexes.any((i) => i < 0))) {
-      error = '文件索引无效，请重新选择种子文件';
-      return;
-    }
     final ok = await widget.handler.addTorrentFiles(
       torrentFile: source.path,
       infoHash: hash!,
-      fileIndexes: all ? null : (indexes.toList()..sort()),
       savePath: folder,
+      fileIndexes: selected.map((f) => f.fileIndex).toList(),
     );
+    if (ok) unawaited(DownloadSpace.refresh(folder));
     if (!mounted) return;
     if (ok) {
       Navigator.pop(context);

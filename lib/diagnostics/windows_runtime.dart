@@ -3,18 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
-import 'package:flutter/services.dart' show FlutterVersion, MethodChannel;
+import 'package:flutter/services.dart' show FlutterVersion;
 
-Future<String> graphicsAdapterInfo() async {
-  try {
-    final info = await const MethodChannel('leopard/graphics').invokeMethod<String>('adapterInfo');
-    if (info != null && info.isNotEmpty) return info;
-    return 'adapter=unknown software=unknown reason=empty_reply';
-  } catch (error) {
-    // 诊断失败不能阻塞启动，也不能据此断定已回退软件渲染。
-    return 'adapter=unknown software=unknown reason=${error.runtimeType}';
-  }
-}
+export 'graphics_adapter.dart';
 
 String machineName(int machine) => switch (machine) {
   0xaa64 => 'arm64',
@@ -32,11 +23,11 @@ String peArchitecture(ByteData bytes) {
 }
 
 /// 只读取本进程已加载模块的 PE 头，不根据安装包名称或磁盘上存在的 DLL 推断。
-String windowsRuntime(DynamicLibrary rust, int? abi) {
+String windowsRuntime(DynamicLibrary rust) {
   final process = Abi.current();
   final info =
       'dartAbi=$process flutterVersion=${FlutterVersion.version ?? "unknown"} '
-      'engineRevision=${FlutterVersion.engineRevision ?? "unknown"} rustAbi=${abi ?? "unknown"}';
+      'engineRevision=${FlutterVersion.engineRevision ?? "unknown"} rustApi=http-v1';
   if (!Platform.isWindows) return info;
   try {
     return using((arena) {

@@ -17,31 +17,42 @@ void main() {
     ),
   );
 
-  for (final reduced in [false, true]) {
-    testWidgets('末帧提交后仅放行一次原生初始化，减少动态效果=$reduced', (tester) async {
-      var calls = 0;
-      await tester.pumpWidget(
-        CupertinoApp(
-          home: MediaQuery(
-            data: MediaQueryData(disableAnimations: reduced),
-            child: AppSplash(isDesktop: false, ready: false, page: home, onSettled: () => calls++),
-          ),
+  testWidgets('初始化提前失败时仍播完动画，普通重试保留现有代理设置', (tester) async {
+    final choices = <bool>[];
+    await tester.pumpWidget(app(ready: false));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(AppSplash.duration ~/ 2);
+    await tester.pumpWidget(
+      app(page: StartupFailure(proxyError: null, onRetry: ({required bool disableProxy}) => choices.add(disableProxy))),
+    );
+    expect(artwork(tester).progress, closeTo(.5, .01));
+    expect(find.byType(StartupFailure), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.text('关闭代理并重试'), findsNothing);
+    await tester.tap(find.text('下载器初始化失败，点击重试'));
+    expect(choices, [false]);
+  });
+
+  testWidgets('无效代理只在用户明确选择后关闭，失败页无需 Navigator', (tester) async {
+    final choices = <bool>[];
+    await tester.pumpWidget(
+      CupertinoApp(
+        builder: (_, _) => StartupFailure(
+          proxyError: '保存的代理类型无法识别',
+          onRetry: ({required bool disableProxy}) => choices.add(disableProxy),
         ),
-      );
-      if (!reduced) {
-        await tester.pump();
-        await tester.pump();
-        await tester.pump(AppSplash.duration - const Duration(milliseconds: 1));
-        expect(calls, 0);
-        await tester.pump(const Duration(milliseconds: 2));
-      }
-      expect(artwork(tester).progress, 1);
-      expect(calls, 1);
-      await tester.pumpAndSettle();
-      expect(calls, 1);
-      expect(find.text('首页'), findsNothing);
-    });
-  }
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Navigator), findsNothing);
+    expect(find.text('保存的代理类型无法识别'), findsOneWidget);
+    expect(choices, isEmpty);
+    await tester.tap(find.text('保留代理并重试'));
+    expect(choices, [false]);
+    await tester.tap(find.text('关闭代理并重试'));
+    expect(choices, [false, true]);
+  });
 
   for (final desktop in [false, true]) {
     testWidgets('${desktop ? '桌面' : '手机'}开屏画布居中且无文字，快速初始化仍播满 1.5 秒', (tester) async {

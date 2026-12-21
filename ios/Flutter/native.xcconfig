@@ -1,8 +1,8 @@
-// Dart FFI 用 dlsym 解析 Rust 接口。Release 开启 dead stripping 时也要保留这些入口。
-DOWNLOAD_FFI_ROOTS = -Wl,-u,_download_abi_version -Wl,-u,_init -Wl,-u,_set_config -Wl,-u,_destroy -Wl,-u,_add_task -Wl,-u,_pause_task -Wl,-u,_resume_task -Wl,-u,_delete_task -Wl,-u,_get_task -Wl,-u,_parse_task -Wl,-u,_list_tasks -Wl,-u,_get_files -Wl,-u,_release_task_result -Wl,-u,_claim_task_event -Wl,-u,_set_progress_callback
+// Dart 通过 dlsym 调用引擎启停。Release 开启 dead stripping 时也要保留这两个入口。
+DOWNLOAD_FFI_ROOTS = -Wl,-u,_engine_start -Wl,-u,_engine_stop
 
 // 真机（iphoneos）使用 arm64 设备库
-OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) $(DOWNLOAD_FFI_ROOTS) -force_load $(SRCROOT)/native/download-ios-arm64.a -lc++ -framework CoreFoundation -framework SystemConfiguration -framework Security
+OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) $(DOWNLOAD_FFI_ROOTS) -force_load $(SRCROOT)/native/download-kernel-ios-arm64.a -lc++ -framework CoreFoundation -framework SystemConfiguration -framework Security
 
 // 模拟器（iphonesimulator）使用 universal 库
-OTHER_LDFLAGS[sdk=iphonesimulator*] = $(inherited) $(DOWNLOAD_FFI_ROOTS) -force_load $(SRCROOT)/native/download-ios-simulator-universal.a -lc++ -framework CoreFoundation -framework SystemConfiguration -framework Security
+OTHER_LDFLAGS[sdk=iphonesimulator*] = $(inherited) $(DOWNLOAD_FFI_ROOTS) -force_load $(SRCROOT)/native/download-kernel-ios-simulator-universal.a -lc++ -framework CoreFoundation -framework SystemConfiguration -framework Security

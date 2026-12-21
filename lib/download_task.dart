@@ -1,29 +1,25 @@
 import 'package:flutter/foundation.dart';
 
-import 'engine/download_wrapper_binding.dart';
+import 'engine/download_engine_binding.dart';
 import 'task_status.dart';
 import 'utils/format_util.dart';
 
-export 'engine/download_wrapper_binding.dart' show TaskKey, kKeyTypeHttp, kKeyTypeBt, kKeyTypeLocal;
+export 'engine/download_engine_binding.dart' show TaskKey, kKeyTypeHttp, kKeyTypeBt, kKeyTypeEd2k, kKeyTypeLocal;
 
 /// 下载任务（内存态展示模型）
 ///
 /// 继承 [ChangeNotifier]，可变字段变更时自动通知监听者。
 /// UI 层通过 `AnimatedBuilder` 精确监听单个任务变更，无需整个列表重建。
 ///
-/// 字段与 wrapper Task JSON 对齐，协议差异由 wrapper 内部处理，
+/// 字段与 引擎 Task JSON 对齐，协议差异由 引擎 内部处理，
 /// app 侧不再区分子类。
 class DownloadTask extends ChangeNotifier {
   // ========== 标识字段（不可变） ==========
 
-  /// 任务唯一键（三元组：clientId + keyType + naturalKey）
-  ///
-  /// 与 wrapper 侧 union_id 对齐：
-  ///   - HTTP  任务：naturalKey = url
-  ///   - BT    任务：naturalKey = info_hash
-  ///   - LOCAL 条目：naturalKey = root_name
+  /// 内核任务按不可复用的实例号定位。本地条目使用文件键。
   final TaskKey? key;
-  final String _magnetLink;
+  String magnetLink;
+  bool get canShare => key?.keyType == kKeyTypeBt || key?.keyType == kKeyTypeEd2k;
 
   /// 保存目录
   String savePath;
@@ -44,8 +40,10 @@ class DownloadTask extends ChangeNotifier {
   int _uploadRate = -1;
   int modifiedAtMs;
 
-  /// 引擎最近推送的详情和速率历史，文件明细按需查询。
-  TaskSnapshot? latestSnapshot;
+  /// 摘要只保留诊断文本，文件、分片和速率历史由详情页按需获取。
+  String lastError;
+  String? failureKind;
+  int? httpStatus;
 
   /// 批量更新抑制标志：为 true 时 setter 跳过 notifyListeners
   bool _suppressNotify = false;
@@ -54,7 +52,10 @@ class DownloadTask extends ChangeNotifier {
 
   DownloadTask({
     this.key,
-    this._magnetLink = '',
+    this.magnetLink = '',
+    this.lastError = '',
+    this.failureKind,
+    this.httpStatus,
     this.modifiedAtMs = 0,
     required this.savePath,
     this._rootName = '',
@@ -71,7 +72,7 @@ class DownloadTask extends ChangeNotifier {
 
   // ========== 可变字段 getter / setter ==========
 
-  /// Wrapper 返回的任务名称，元数据尚未就绪时可能为空。
+  /// 引擎 返回的任务名称，元数据尚未就绪时可能为空。
   String get rootName => _rootName;
   set rootName(String v) {
     if (_rootName == v) return;
@@ -139,7 +140,7 @@ class DownloadTask extends ChangeNotifier {
 
   /// 批量更新（仅在所有字段赋值完成后触发一次 notifyListeners）
   ///
-  /// 适用于进度回调等一次更新多个字段的场景，
+  /// 适用于合并任务摘要等一次更新多个字段的场景，
   /// 避免每个 setter 各触发一次重建。
   void applyUpdate(void Function(DownloadTask) updater) {
     _suppressNotify = true;
@@ -153,20 +154,48 @@ class DownloadTask extends ChangeNotifier {
 
   // ========== 计算属性 ==========
 
-  /// 兼容旧 API：等同于 `key?.naturalKey`。
-  ///
-  /// UI 层（选择状态、播放器导航）以 naturalKey 作为字符串标识使用。
-  /// 注意：naturalKey 在 keyType 间不冲突（url / info_hash / root_name
-  /// 三类取值域互不相交），所以用 naturalKey 字符串作主键不会跨类型冲突。
-  String get taskId => key?.naturalKey ?? '';
+  /// 列表和详情共用错误提示。只展示引擎分类，不透传含路径或签名链接的诊断文本。
+  String failureReason(TaskSnapshot? detail) {
+    final kind = detail?.failureKind ?? failureKind;
+    final code = detail?.httpStatus ?? httpStatus;
+    if (kind == 'http_status' && code != null) {
+      return switch (code) {
+        401 => 'HTTP 401，下载需要身份验证',
+        403 => 'HTTP 403，服务器拒绝访问',
+        404 => 'HTTP 404，找不到资源',
+        429 => 'HTTP 429，请求过于频繁',
+        _ => '服务器返回 HTTP $code',
+      };
+    }
+    return switch (kind) {
+      'source' => '本机来源记录或文件映射不可用，请检查目标目录',
+      'kernel' => '下载失败，请检查下载来源和网络后重试',
+      'dns' => '域名解析失败（DNS）',
+      'tls' => '安全证书验证失败',
+      'network_timeout' => '请求超时',
+      'connection' => '无法连接下载服务器',
+      'network' => '网络传输失败',
+      'disk_full' => '磁盘空间不足',
+      'permission' => '访问被拒绝，请检查保存目录权限',
+      'disk_io' => '文件读写失败',
+      'unexpected_eof' => '下载连接提前中断',
+      'checkpoint' => '下载进度保存失败',
+      'invalid_path' => '请检查下载目录和文件名',
+      'invalid_response' => '下载服务器响应无效',
+      'torrent' => 'BT 下载失败，请查看下载日志',
+      _ => '请查看 application/logs 中的下载失败记录',
+    };
+  }
 
-  /// 保留原始参数和编码。BT 任务的主键是哈希，不能直接作为下载链接。
+  /// 保留原始参数和编码。种子文件指纹不能直接作为下载链接。
   String? downloadLink([TaskSnapshot? detail]) {
     switch (key?.keyType) {
+      case kKeyTypeEd2k:
+        return key!.naturalKey.startsWith('ed2k://') ? key!.naturalKey : null;
       case kKeyTypeHttp:
         return _httpLink;
       case kKeyTypeBt:
-        for (final value in [detail?.magnetLink, latestSnapshot?.magnetLink, _magnetLink]) {
+        for (final value in [detail?.magnetLink, magnetLink]) {
           if (value != null && _magnetScheme.hasMatch(value)) return value;
         }
         return null;
@@ -176,7 +205,7 @@ class DownloadTask extends ChangeNotifier {
   }
 
   static final _magnetScheme = RegExp(r'^magnet:', caseSensitive: false);
-  late final String? _httpLink = _validatedUrl(taskId);
+  late final String? _httpLink = _validatedUrl(key?.naturalKey ?? '');
 
   static String? _validatedUrl(String value) {
     final uri = Uri.tryParse(value);
@@ -184,7 +213,7 @@ class DownloadTask extends ChangeNotifier {
   }
 
   /// 是否已完成
-  bool get isCompleted => FormatUtil.taskFraction(progress) == 1;
+  bool get isCompleted => taskStatus == TaskStatus.completed;
 
   /// 是否正在下载
   bool get isDownloading => taskStatus == TaskStatus.downloading;

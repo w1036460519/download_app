@@ -29,8 +29,10 @@ Source: "{#Bundle}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.ilk,*.exp,*.lib"; Fl
 
 #ifdef ArmBundle
 [InstallDelete]
-Type: files; Name: "{app}\download-windows-x64.dll"; Check: IsArm64
-Type: files; Name: "{app}\download-windows-arm64.dll"; Check: not IsArm64
+Type: files; Name: "{app}\download-windows-x64.dll"
+Type: files; Name: "{app}\download-windows-arm64.dll"
+Type: files; Name: "{app}\download-kernel-windows-x64.dll"; Check: IsArm64
+Type: files; Name: "{app}\download-kernel-windows-arm64.dll"; Check: not IsArm64
 #endif
 
 [Icons]

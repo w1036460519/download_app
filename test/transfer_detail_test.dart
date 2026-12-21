@@ -1,8 +1,10 @@
+import 'dart:async';
+
 import 'package:download_app/components/chart/download_speed_chart.dart';
 import 'package:download_app/components/http_parts_card.dart';
 import 'package:download_app/download_detail_page.dart';
 import 'package:download_app/download_task.dart';
-import 'package:download_app/engine/models/task_snapshot.dart';
+import 'package:download_app/engine/download_engine_binding.dart' show DwResult, TaskDetails, TaskSnapshot, HttpPart;
 import 'package:download_app/task_status.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -46,6 +48,24 @@ void main() {
     });
   }
 
+  testWidgets('移动端失败任务保留继续入口', (tester) async {
+    final task = DownloadTask(
+      key: const TaskKey(clientId: 'demo', keyType: kKeyTypeHttp, naturalKey: url),
+      savePath: '/Downloads',
+      rootName: 'demo.zip',
+      taskStatus: TaskStatus.error,
+    );
+    addTearDown(task.dispose);
+    task.failureKind = 'http_status';
+    task.httpStatus = 403;
+    expect(task.failureReason(null), 'HTTP 403，服务器拒绝访问');
+    final request = Completer<DwResult<TaskDetails>>();
+    await tester.pumpWidget(CupertinoApp(home: DownloadDetailPage(task: task, readTask: (_) => request.future)));
+    await tester.pumpAndSettle();
+    expect(find.text('继续'), findsOneWidget);
+    expect(find.text('暂停'), findsNothing);
+  });
+
   test('只有哈希时不展示下载链接，收到磁力链接后可复制', () {
     final task = DownloadTask(
       key: const TaskKey(clientId: 'demo', keyType: kKeyTypeBt, naturalKey: hash),
@@ -53,7 +73,87 @@ void main() {
     );
     addTearDown(task.dispose);
     expect(task.downloadLink(), isNull);
-    expect(task.downloadLink(TaskSnapshot.fromJson({'magnet_link': magnet})), magnet);
+    final detail = TaskSnapshot(
+      key: task.key!,
+      savePath: task.savePath,
+      name: 'demo',
+      magnetLink: magnet,
+      status: TaskStatus.resolving,
+      totalSize: -1,
+      totalDone: 0,
+      downloadRate: 0,
+      uploadRate: 0,
+      createdAtMs: 1,
+      isDelete: false,
+    );
+    expect(task.downloadLink(detail), magnet);
+  });
+
+  testWidgets('详情只为当前任务加载，合并慢请求期间的更新，迟到结果不会覆盖新任务', (tester) async {
+    final requests = <Completer<DwResult<TaskDetails>>>[];
+    DownloadTask task(String id) => DownloadTask(
+      key: TaskKey(clientId: 'demo', keyType: kKeyTypeHttp, naturalKey: 'https://example.org/$id'),
+      savePath: '/Downloads',
+      rootName: id,
+      totalSize: 100,
+    );
+    final first = task('first');
+    final next = task('next');
+    addTearDown(first.dispose);
+    addTearDown(next.dispose);
+    Future<void> show(DownloadTask current) => tester.pumpWidget(
+      CupertinoApp(
+        home: DownloadDetailPage(
+          task: current,
+          readTask: (key) {
+            expect(key, current.key);
+            final request = Completer<DwResult<TaskDetails>>();
+            requests.add(request);
+            return request.future;
+          },
+        ),
+      ),
+    );
+    void respond(int index, DownloadTask current, String name) {
+      final snapshot = TaskSnapshot(
+        key: current.key!,
+        savePath: current.savePath,
+        name: name,
+        status: current.taskStatus,
+        totalSize: 100,
+        totalDone: 10,
+        downloadRate: 10,
+        uploadRate: 0,
+        createdAtMs: 1,
+        modifiedAtMs: index + 1,
+        isDelete: false,
+      );
+      requests[index].complete(DwResult(code: 0, data: (snapshot: snapshot, files: const [], torrentPath: '')));
+    }
+
+    await show(first);
+    expect(requests, hasLength(1));
+    await show(next);
+    expect(requests, hasLength(2));
+    next.totalDone = 10;
+    next.totalDone = 20;
+    expect(requests, hasLength(2));
+    respond(1, next, 'next-v1.zip');
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(3));
+    respond(2, next, 'next-v2.zip');
+    await tester.pumpAndSettle();
+    expect(find.text('next-v2.zip'), findsWidgets);
+    respond(0, first, 'stale.zip');
+    await tester.pumpAndSettle();
+    expect(find.text('stale.zip'), findsNothing);
+    expect(find.text('next-v2.zip'), findsWidgets);
+
+    next.totalDone = 30;
+    await tester.pumpWidget(const SizedBox.shrink());
+    respond(3, next, 'closed.zip');
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('详情使用 Cupertino 进度条，连续更新时复用玻璃卡片、导航和分段控件', (tester) async {
@@ -71,10 +171,10 @@ void main() {
     expect(find.byType(GlassProgressIndicator), findsNothing);
     expect(progress().height, 4);
     expect(progress().progress, 0);
-    for (final value in [.25, 50.0, .75]) {
+    for (final value in [.25, .5, .75]) {
       task.progress = value;
       await tester.pump();
-      expect(progress().progress, value > 1 ? value / 100 : value);
+      expect(progress().progress, value);
       expect(tester.widget<AdaptiveGlass>(card), same(glass));
       expect(tester.widget<GlassAppBar>(find.byType(GlassAppBar)), same(nav));
       expect(tester.widget<GlassSegmentedControl>(find.byType(GlassSegmentedControl)), same(tabs));

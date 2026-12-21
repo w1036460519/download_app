@@ -1,7 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/services.dart' show FilteringTextInputFormatter;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import 'components/discovery_settings.dart';
 import 'components/middle_ellipsis_text.dart';
 import 'components/tracker_settings.dart';
 import 'engine/engine_config.dart';
@@ -13,15 +14,28 @@ import 'utils/app_colors.dart';
 
 part 'pages/desktop/settings.dart';
 
-const _ratios = [3, 4, 5, 6, 7, 8, 9, 10];
+const _limits = [0, 128 * 1024, 256 * 1024, 512 * 1024, 1048576, 2097152, 5242880, 10485760, 20971520];
+String _limitLabel(int value) => switch (value) {
+  -2 => '未读取',
+  -1 => '已阻止',
+  0 => '不限',
+  _ when value % 1048576 == 0 => '${value ~/ 1048576} MiB/s',
+  _ when value % 1024 == 0 => '${value ~/ 1024} KiB/s',
+  _ => '$value B/s',
+};
+String _ratioLabel(int ratio) => switch (ratio) {
+  -1 => '关闭',
+  0 => '不限',
+  _ => '$ratio 倍',
+};
+const _ratios = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 /// 分组设置表单。
 class SettingsBody extends StatefulWidget {
-  const SettingsBody({super.key, this.mobile = false, this.scrollPadding = EdgeInsets.zero, this.keyboardInset = 0});
+  const SettingsBody({super.key, this.mobile = false, this.scrollPadding = EdgeInsets.zero});
 
   final bool mobile;
   final EdgeInsets scrollPadding;
-  final double keyboardInset;
 
   @override
   State<SettingsBody> createState() => _SettingsBodyState();
@@ -31,61 +45,38 @@ class _SettingsBodyState extends State<SettingsBody> {
   final SettingsManager _settings = SettingsManager.instance;
   final EngineConfig _engine = EngineConfig.instance;
 
-  late BtProxyType _proxyType;
-  late bool _proxyOn;
-  late final TextEditingController _proxyHost;
-  late final TextEditingController _proxyPort;
-  late final TextEditingController _proxyUsername;
-  late final TextEditingController _proxyPassword;
-  String? _proxyError;
-  final _desktopProxyActions = GlobalKey();
-
-  String get _savedProxyPort => _engine.proxyPort > 0 ? '${_engine.proxyPort}' : '';
-
-  bool get _proxyHasChanges =>
-      (_proxyOn ? _proxyType : BtProxyType.none) != _engine.btProxyType ||
-      _proxyOn &&
-          (_proxyHost.text != _engine.proxyHost ||
-              _proxyPort.text != _savedProxyPort ||
-              _proxyUsername.text != _engine.proxyUsername ||
-              _proxyPassword.text != _engine.proxyPassword);
-
-  @override
-  void initState() {
-    super.initState();
-    _proxyOn = _engine.btProxyType != BtProxyType.none;
-    _proxyType = _proxyOn ? _engine.btProxyType : BtProxyType.http;
-    _proxyHost = TextEditingController(text: _engine.proxyHost);
-    _proxyPort = TextEditingController(text: _savedProxyPort);
-    _proxyUsername = TextEditingController(text: _engine.proxyUsername);
-    _proxyPassword = TextEditingController(text: _engine.proxyPassword);
+  int get _ratio => _engine.seedingEnabled ? _engine.seedRatioLimit : -1;
+  String get _nodeStatus {
+    if (_engine.invalidNodes) return '配置无效';
+    if (_engine.nodesPending) return '重启生效';
+    if (_engine.inboundUnavailable) return '监听失败';
+    return _engine.nodes.count == 0 && !_engine.nodes.hasInbound ? '未设置' : '已设置';
   }
 
-  @override
-  void didUpdateWidget(covariant SettingsBody oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!_proxyOn || widget.keyboardInset <= oldWidget.keyboardInset) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || widget.keyboardInset == 0) return;
-      final focused = FocusManager.instance.primaryFocus?.context;
-      if (focused != null && focused.mounted) {
-        Scrollable.ensureVisible(focused, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
-      }
-    });
+  Future<void> _update(Future<void> Function() apply) async {
+    try {
+      await apply();
+    } catch (_) {
+      if (!mounted) return;
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: const Text('设置未完成'),
+          content: const Text('请检查下载服务及当前任务状态。'),
+          actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(context), child: const Text('好'))],
+        ),
+      );
+    }
   }
 
-  @override
-  void dispose() {
-    _proxyHost.dispose();
-    _proxyPort.dispose();
-    _proxyUsername.dispose();
-    _proxyPassword.dispose();
-    super.dispose();
-  }
+  void _changeRatio(int ratio) =>
+      _update(() => _engine.saveSharing(ratio: ratio < 0 ? _engine.seedRatioLimit : ratio, enabled: ratio >= 0));
+
+  String _limitTitle(bool upload) => upload ? '上传限速' : '下载限速';
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_engine, _settings]),
+    listenable: Listenable.merge([_engine, _engine.inbound, _settings]),
     builder: (context, _) => !widget.mobile
         ? _desktopSettings(context)
         : ColoredBox(
@@ -136,7 +127,7 @@ class _SettingsBodyState extends State<SettingsBody> {
                       badge: (CupertinoIcons.antenna_radiowaves_left_right, CupertinoColors.systemGreen),
                     ),
                   ]),
-                  _section('BT', [
+                  _section('BT 和 ED2K', [
                     _tile(
                       'Tracker',
                       badge: (CupertinoIcons.globe, CupertinoColors.systemBlue),
@@ -147,49 +138,40 @@ class _SettingsBodyState extends State<SettingsBody> {
                       ),
                     ),
                     _tile(
+                      'P2P 节点',
+                      badge: (CupertinoIcons.link, CupertinoColors.systemTeal),
+                      detail: _nodeStatus,
+                      wrapControl: true,
+                      trailing: Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors(context).secondary),
+                      onTap: () => Navigator.of(context).push<void>(
+                        CupertinoPageRoute<void>(builder: (_) => DiscoverySettings(engine: _engine, mobile: true)),
+                      ),
+                    ),
+                    _tile(
                       '分享倍率',
                       badge: (CupertinoIcons.arrow_up_arrow_down, CupertinoColors.systemOrange),
                       wrapControl: true,
-                      trailing: _menu(
-                        '分享倍率',
-                        _engine.seedRatioLimit,
-                        _ratios,
-                        (ratio) => '$ratio 倍',
-                        (ratio) => _engine.seedRatioLimit = ratio,
-                      ),
+                      trailing: _menu('分享倍率', _ratio, _ratios, _ratioLabel, _changeRatio),
                     ),
                   ]),
-                  _section('代理', [
-                    _toggle(
-                      '启用代理',
-                      _proxyOn,
-                      _toggleProxy,
-                      badge: (CupertinoIcons.lock_shield_fill, CupertinoColors.systemPurple),
-                    ),
-                    if (_proxyOn) ...[
+                  _section('共享限速', [
+                    for (final upload in [false, true])
                       _tile(
-                        '代理类型',
+                        _limitTitle(upload),
+                        badge: (
+                          upload ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down,
+                          CupertinoColors.systemPurple,
+                        ),
                         wrapControl: true,
-                        trailing: SizedBox(
-                          // 为两个等宽选项预留足够空间，放大字号时仍显示完整的 SOCKS5。
-                          width: MediaQuery.textScalerOf(context).scale(14) * 11,
-                          child: GlassSegmentedControl(
-                            segments: const [
-                              GlassSegment(label: 'HTTP'),
-                              GlassSegment(label: 'SOCKS5'),
-                            ],
-                            selectedIndex: _proxyType == BtProxyType.http ? 0 : 1,
-                            onSegmentSelected: _selectProxyType,
-                          ),
+                        trailing: _menu(
+                          _limitTitle(upload),
+                          _engine.limit(upload) ?? -2,
+                          _limits,
+                          _limitLabel,
+                          (value) => _update(() => _engine.saveLimit(upload, value)),
                         ),
                       ),
-                      _proxyField('服务器', _proxyHost, placeholder: '127.0.0.1'),
-                      _proxyField('端口', _proxyPort, placeholder: '80', number: true),
-                      _proxyField('用户名', _proxyUsername, placeholder: '选填'),
-                      _proxyField('密码', _proxyPassword, placeholder: '选填', secret: true),
-                    ],
-                  ], footer: _proxyError),
-                  if (_proxyHasChanges) _mobileProxyActions(),
+                  ], footer: 'HTTP、BT 和 ED2K 共享带宽。当前内核暂不支持代理。'),
                   const SizedBox(height: 24),
                 ],
               ),
@@ -197,7 +179,7 @@ class _SettingsBodyState extends State<SettingsBody> {
           ),
   );
 
-  Widget _section(String title, List<Widget> children, {String? footer}) {
+  Widget _section(String title, List<Widget> children, {String? footer, bool error = false}) {
     final colors = AppColors(context);
     // 让分组与任务、文件列表共用页面底色。标题和列表行各自提供 16 点侧边距。
     return GlassGroupedSection(
@@ -211,7 +193,10 @@ class _SettingsBodyState extends State<SettingsBody> {
       ),
       footer: footer == null
           ? null
-          : Semantics(liveRegion: true, child: Text(footer, style: colors.editorCaption(error: true))),
+          : Semantics(
+              liveRegion: error,
+              child: Text(footer, style: colors.editorCaption(error: error)),
+            ),
       children: children,
     );
   }
@@ -278,41 +263,6 @@ class _SettingsBodyState extends State<SettingsBody> {
     ),
   );
 
-  Widget _mobileProxyActions() {
-    final colors = AppColors(context);
-    const shape = LiquidRoundedRectangle(borderRadius: 23);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-      child: Row(
-        spacing: 12,
-        children: [
-          Expanded(
-            child: GlassButton.custom(
-              surfaceStyle: GlassSurfaceStyle.solid,
-              height: 46,
-              shape: shape,
-              onTap: _cancelProxyEdit,
-              child: Text('取消', style: TextStyle(fontSize: 16, color: colors.label)),
-            ),
-          ),
-          Expanded(
-            child: GlassButton.custom(
-              surfaceStyle: GlassSurfaceStyle.solid,
-              height: 46,
-              shape: shape,
-              style: GlassButtonStyle.prominent,
-              onTap: _saveProxy,
-              child: Text(
-                '保存',
-                style: TextStyle(color: colors.onFilledAction, fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _menu<T>(String title, T selected, List<T> options, String Function(T) label, ValueChanged<T> onChanged) =>
       GlassPullDownButton(
         icon: const Icon(CupertinoIcons.chevron_down, size: 14),
@@ -324,104 +274,6 @@ class _SettingsBodyState extends State<SettingsBody> {
             GlassMenuItem(title: label(option), isSelected: option == selected, onTap: () => onChanged(option)),
         ],
       );
-
-  void _selectProxyType(int index) => setState(() {
-    _proxyType = index == 0 ? BtProxyType.http : BtProxyType.socks5;
-    _proxyError = null;
-  });
-
-  void _toggleProxy(bool enabled) {
-    setState(() {
-      _proxyOn = enabled;
-      _proxyError = null;
-    });
-    if (!enabled) FocusScope.of(context).unfocus();
-    if (!widget.mobile && (enabled || _proxyHasChanges)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final actions = _desktopProxyActions.currentContext;
-        if (actions == null || !actions.mounted) return;
-        Scrollable.ensureVisible(
-          actions,
-          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-          duration: MediaQuery.disableAnimationsOf(actions) ? Duration.zero : const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-        );
-      });
-    }
-  }
-
-  void _saveProxy() {
-    if (!_proxyOn) {
-      _engine.saveBtProxy(
-        BtProxyType.none,
-        _engine.proxyHost,
-        _engine.proxyPort,
-        _engine.proxyUsername,
-        _engine.proxyPassword,
-      );
-      _cancelProxyEdit();
-      return;
-    }
-    final host = _proxyHost.text.trim();
-    final port = int.tryParse(_proxyPort.text);
-    if (host.isEmpty || port == null || port < 1 || port > 65535) {
-      setState(() => _proxyError = '请输入服务器地址和 1–65535 之间的端口');
-      return;
-    }
-    FocusScope.of(context).unfocus();
-    if (_proxyHost.text != host) _proxyHost.text = host;
-    if (_proxyPort.text != '$port') _proxyPort.text = '$port';
-    setState(() => _proxyError = null);
-    _engine.saveBtProxy(_proxyType, host, port, _proxyUsername.text, _proxyPassword.text);
-  }
-
-  void _cancelProxyEdit() {
-    FocusScope.of(context).unfocus();
-    _proxyHost.text = _engine.proxyHost;
-    _proxyPort.text = _savedProxyPort;
-    _proxyUsername.text = _engine.proxyUsername;
-    _proxyPassword.text = _engine.proxyPassword;
-    setState(() {
-      _proxyOn = _engine.btProxyType != BtProxyType.none;
-      _proxyType = _proxyOn ? _engine.btProxyType : BtProxyType.http;
-      _proxyError = null;
-    });
-  }
-
-  void _clearProxyError(String _) {
-    if (_proxyError != null) setState(() => _proxyError = null);
-  }
-
-  Widget _proxyField(
-    String title,
-    TextEditingController controller, {
-    required String placeholder,
-    bool number = false,
-    bool secret = false,
-  }) {
-    final keyboardType = number && !_settings.isIOS ? TextInputType.number : TextInputType.text;
-    final formatters = number ? [FilteringTextInputFormatter.digitsOnly] : null;
-    final colors = AppColors(context);
-    return GlassTextField(
-      controller: controller,
-      prefixIcon: SizedBox(
-        width: MediaQuery.textScalerOf(context).scale(48),
-        child: Text(title, style: colors.itemNameStyle),
-      ),
-      placeholder: placeholder,
-      placeholderStyle: TextStyle(color: colors.secondary, fontSize: 15),
-      textStyle: TextStyle(color: colors.label, fontSize: 15),
-      color: CupertinoColors.transparent,
-      minHeight: 48,
-      autocorrect: false,
-      enableSuggestions: false,
-      obscureText: secret,
-      keyboardType: keyboardType,
-      textInputAction: secret ? TextInputAction.done : TextInputAction.next,
-      onChanged: _clearProxyError,
-      inputFormatters: formatters,
-    );
-  }
 
   Future<void> _pickFolder() async {
     try {
@@ -473,7 +325,6 @@ class SettingsPage extends StatelessWidget {
       resizeToAvoidBottomInset: true,
       body: SettingsBody(
         mobile: true,
-        keyboardInset: keyboardInset,
         scrollPadding: EdgeInsets.only(
           top: safeArea.top + appBar.preferredSize.height,
           left: safeArea.left,

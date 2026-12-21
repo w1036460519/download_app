@@ -30,8 +30,7 @@ enum Zodiac {
 const List<String> _kAdjectives = ['灵动的', '安静的', '快乐的', '勇敢的', '慵懒的', '机智的', '温柔的', '好奇的', '活泼的', '沉稳的', '优雅的', '呆萌的'];
 
 bool isGeneratedNickname(String name) {
-  final display = zodiacDisplayName(name);
-  return _kAdjectives.any((prefix) => display == '$prefix${Zodiac.forName(display).label}');
+  return _kAdjectives.any((prefix) => name == '$prefix${Zodiac.forName(name).label}');
 }
 
 String generateAnimalNickname({Zodiac? excluding}) {
@@ -39,15 +38,4 @@ String generateAnimalNickname({Zodiac? excluding}) {
   final adjective = _kAdjectives[random.nextInt(_kAdjectives.length)];
   final animals = Zodiac.values.where((animal) => animal != excluding).toList();
   return '$adjective${animals[random.nextInt(animals.length)].label}';
-}
-
-// 旧版本自动生成的非生肖昵称只在展示时映射，保留存储值。
-String zodiacDisplayName(String name) {
-  const legacy = ['狐狸', '熊猫', '考拉', '狮子', '猫咪', '仓鼠', '猫头鹰', '企鹅', '海豚', '小鹿', '鲸鱼', '浣熊', '松鼠'];
-  for (final prefix in _kAdjectives) {
-    if (name.startsWith(prefix) && legacy.contains(name.substring(prefix.length))) {
-      return '$prefix${Zodiac.forName(name).label}';
-    }
-  }
-  return name;
 }

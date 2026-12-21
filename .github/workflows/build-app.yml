@@ -42,6 +42,8 @@ jobs:
       contents: read
       actions: write
     uses: ./.github/workflows/desktop-universal.yml
+    secrets:
+      ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
     with:
       target: ${{ matrix.target }}
       upload_artifacts: ${{ inputs.upload_artifacts }}
@@ -82,16 +84,17 @@ jobs:
         run: python -m unittest discover -s scripts
       - name: Fetch native libraries
         env:
-          GITHUB_TOKEN: ${{ secrets.WRAPPER_TOKEN || github.token }}
-          WRAPPER_TAG: ${{ vars.WRAPPER_TAG }}
+          GITHUB_TOKEN: ${{ secrets.ENGINE_TOKEN || github.token }}
+          ENGINE_REPO: ${{ vars.ENGINE_REPO }}
+          ENGINE_TAG: ${{ vars.ENGINE_TAG }}
         run: python scripts/fetch_native_libs.py --platform ${{ matrix.target }} ${{ matrix.target == 'ios' && '--arch arm64' || '' }}
       - name: Build and validate release
         run: python scripts/package_release.py ${{ matrix.target }}
       - name: Test packaged macOS download engine
         if: matrix.target == 'macos'
         env:
-          DW_LIB_PATH: ${{ github.workspace }}/build/macos/Build/Products/Release/download_app.app/Contents/Frameworks/download-macos-universal.dylib
-        run: flutter test test/startup_ffi_test.dart
+          DW_LIB_PATH: ${{ github.workspace }}/build/macos/Build/Products/Release/download_app.app/Contents/Frameworks/download-kernel-macos-universal.dylib
+        run: flutter test --concurrency=1 test/startup_ffi_test.dart test/rust_ffi_test.dart test/p2p_ffi_test.dart
       - uses: actions/upload-artifact@v7.0.2
         if: inputs.upload_artifacts
         with:

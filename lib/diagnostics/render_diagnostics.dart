@@ -1,11 +1,13 @@
 import 'dart:async';
-import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+
 import 'dart:ui';
 
 import 'package:flutter/scheduler.dart';
 
 import '../log_manager.dart';
-import 'windows_runtime.dart';
+import 'graphics_adapter.dart';
 
 /// Flutter 分批回传帧数据。使用帧自身的时间戳，避免将回调批次间隔当成帧耗时。
 class FrameWindow {
@@ -70,16 +72,17 @@ class FrameWindow {
 }
 
 class RenderDiagnostics {
+  static bool get _isWindows => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
   final _frames = FrameWindow();
   Timer? _timer;
   FlutterView? _view;
 
   static void mark(String event) {
-    if (Platform.isWindows) LogManager.instance.i('[PERF] event=$event');
+    if (_isWindows) LogManager.instance.i('[PERF] event=$event');
   }
 
   void start(FlutterView view) {
-    if (!Platform.isWindows || _view != null) return;
+    if (!_isWindows || _view != null) return;
     _view = view;
     SchedulerBinding.instance.addTimingsCallback(_record);
   }

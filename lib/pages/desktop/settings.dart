@@ -95,68 +95,59 @@ extension _DesktopSettings on _SettingsBodyState {
                             ),
                     ),
                   ]),
-                  group('BitTorrent', [
-                    setting(
-                      CupertinoIcons.globe,
-                      'Tracker',
-                      _SettingsButton(
-                        '管理',
-                        () => DesktopDrawer.show(
-                          context,
-                          barrierLabel: '关闭 Tracker 设置',
-                          builder: (_) => TrackerSettings(engine: _engine),
-                        ),
-                      ),
-                      subtitle: Text('已配置 ${_engine.trackers.length} 个地址', style: c.itemMetadataStyle),
-                    ),
-                    setting(
-                      CupertinoIcons.arrow_up_arrow_down,
-                      '分享倍率',
-                      _ratioMenu(c),
-                      subtitle: Text('上传量达到下载量的指定倍数后停止做种', style: c.itemMetadataStyle),
-                    ),
-                  ]),
-                  group('代理', [
-                    setting(
-                      CupertinoIcons.lock_shield,
-                      '启用代理',
-                      GlassSwitch(
-                        value: _proxyOn,
-                        activeColor: c.action,
-                        width: 44,
-                        height: 24,
-                        semanticLabel: '启用代理',
-                        onChanged: _toggleProxy,
-                      ),
-                    ),
-                    if (_proxyOn) _desktopProxy(c),
-                    if (_proxyOn || _proxyHasChanges)
-                      ListenableBuilder(
-                        key: _desktopProxyActions,
-                        listenable: Listenable.merge([_proxyHost, _proxyPort, _proxyUsername, _proxyPassword]),
-                        builder: (_, child) => Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          child: Row(
-                            spacing: 8,
-                            children: [
-                              Expanded(
-                                child: Semantics(
-                                  liveRegion: true,
-                                  child: Text(
-                                    _proxyError ?? (_proxyHasChanges ? '更改尚未保存' : ''),
-                                    style: c.itemMetadataStyle.copyWith(
-                                      color: _proxyError == null ? c.secondary : c.error,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              _SettingsButton('取消', _proxyHasChanges ? _cancelProxyEdit : null),
-                              _SettingsButton('保存', _proxyHasChanges ? _saveProxy : null, primary: true),
-                            ],
+                  if (kIsWeb)
+                    Text('请在下载设备上修改分享和限速设置', style: c.itemMetadataStyle)
+                  else ...[
+                    group('BT 和 ED2K', [
+                      setting(
+                        CupertinoIcons.globe,
+                        'Tracker',
+                        _SettingsButton(
+                          '管理',
+                          () => DesktopDrawer.show(
+                            context,
+                            barrierLabel: '关闭 Tracker 设置',
+                            builder: (_) => TrackerSettings(engine: _engine),
                           ),
                         ),
+                        subtitle: Text('新建公开磁链使用，已配置 ${_engine.trackers.length} 个地址', style: c.itemMetadataStyle),
                       ),
-                  ]),
+                      setting(
+                        CupertinoIcons.link,
+                        'P2P 节点',
+                        _SettingsButton(
+                          '配置',
+                          () => DesktopDrawer.show(
+                            context,
+                            barrierLabel: '关闭节点设置',
+                            builder: (_) => DiscoverySettings(engine: _engine),
+                          ),
+                        ),
+                        subtitle: Text('ED2K、Kad 和 BT DHT · $_nodeStatus', style: c.itemMetadataStyle),
+                      ),
+                      setting(
+                        CupertinoIcons.arrow_up_arrow_down,
+                        '分享倍率',
+                        _choice(c, _ratio, _ratios, _ratioLabel, _changeRatio),
+                        subtitle: Text('达到指定倍率后停止分享，默认不限', style: c.itemMetadataStyle),
+                      ),
+                    ]),
+                    group('共享限速', [
+                      for (final upload in [false, true])
+                        setting(
+                          upload ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down,
+                          _limitTitle(upload),
+                          _choice(
+                            c,
+                            _engine.limit(upload) ?? -2,
+                            _limits,
+                            _limitLabel,
+                            (value) => _update(() => _engine.saveLimit(upload, value)),
+                          ),
+                        ),
+                    ]),
+                    Text('HTTP、BT 和 ED2K 共享带宽。当前内核暂不支持代理。', style: c.itemMetadataStyle),
+                  ],
                 ],
               ),
             ),
@@ -166,128 +157,51 @@ extension _DesktopSettings on _SettingsBodyState {
     );
   }
 
-  Widget _ratioMenu(AppColors c) => GlassPopover(
-    popoverWidth: 128,
-    popoverBorderRadius: 10,
-    triggerBuilder: (_, toggle) => _SettingsButton('${_engine.seedRatioLimit} 倍', toggle, dropdown: true),
-    contentBuilder: (_, close) => ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .55),
-      child: ListView(
-        shrinkWrap: true,
-        primary: false,
-        padding: const EdgeInsets.all(4),
-        children: [
-          for (final ratio in _ratios)
-            GlassMenuItem(
-              title: '$ratio 倍',
-              height: 32,
-              titleStyle: TextStyle(color: c.label, fontSize: 13),
-              isSelected: ratio == _engine.seedRatioLimit,
-              onTap: () {
-                close();
-                _engine.seedRatioLimit = ratio;
-              },
-            ),
-        ],
-      ),
-    ),
-  );
-
-  Widget _desktopProxy(AppColors c) {
-    Widget field(
-      String title,
-      TextEditingController controller,
-      String placeholder, {
-      bool number = false,
-      bool secret = false,
-    }) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 6,
-      children: [
-        Text(title, style: c.itemMetadataStyle),
-        CupertinoTextField(
-          controller: controller,
-          placeholder: placeholder,
-          autocorrect: false,
-          enableSuggestions: false,
-          obscureText: secret,
-          style: TextStyle(color: c.label, fontSize: 13),
-          placeholderStyle: TextStyle(color: c.secondary, fontSize: 13),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: c.elevatedSurface,
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(color: c.separator, width: .6),
-          ),
-          inputFormatters: number ? [FilteringTextInputFormatter.digitsOnly] : null,
-          onChanged: _clearProxyError,
-        ),
-      ],
-    );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      child: Column(
-        spacing: 12,
-        children: [
-          Row(
+  Widget _choice(AppColors c, int selected, List<int> values, String Function(int) label, ValueChanged<int> change) =>
+      GlassPopover(
+        popoverWidth: 128,
+        popoverBorderRadius: 10,
+        triggerBuilder: (_, toggle) => _SettingsButton(label(selected), toggle, dropdown: true),
+        contentBuilder: (_, close) => ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .55),
+          child: ListView(
+            shrinkWrap: true,
+            primary: false,
+            padding: const EdgeInsets.all(4),
             children: [
-              Expanded(child: Text('代理类型', style: c.itemNameStyle.copyWith(fontSize: 13))),
-              SizedBox(
-                width: 182,
-                child: GlassSegmentedControl(
+              for (final value in values)
+                GlassMenuItem(
+                  title: label(value),
                   height: 32,
-                  borderRadius: 8,
-                  indicatorBorderRadius: 6,
-                  indicatorColor: c.elevatedSurface,
-                  selectedTextStyle: TextStyle(fontSize: 13, color: c.label, fontWeight: FontWeight.w600),
-                  unselectedTextStyle: TextStyle(fontSize: 13, color: c.label),
-                  segments: const [
-                    GlassSegment(label: 'HTTP'),
-                    GlassSegment(label: 'SOCKS5'),
-                  ],
-                  selectedIndex: _proxyType == BtProxyType.http ? 0 : 1,
-                  onSegmentSelected: _selectProxyType,
+                  titleStyle: TextStyle(color: c.label, fontSize: 13),
+                  isSelected: value == selected,
+                  onTap: () {
+                    close();
+                    change(value);
+                  },
                 ),
-              ),
             ],
           ),
-          Row(
-            spacing: 12,
-            children: [
-              Expanded(child: field('服务器', _proxyHost, '127.0.0.1')),
-              SizedBox(width: 112, child: field('端口', _proxyPort, '80', number: true)),
-            ],
-          ),
-          Row(
-            spacing: 12,
-            children: [
-              Expanded(child: field('用户名', _proxyUsername, '选填')),
-              Expanded(child: field('密码', _proxyPassword, '选填', secret: true)),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+        ),
+      );
 }
 
 class _SettingsButton extends StatelessWidget {
-  const _SettingsButton(this.title, this.action, {this.primary = false, this.dropdown = false});
+  const _SettingsButton(this.title, this.action, {this.dropdown = false});
   final String title;
   final VoidCallback? action;
-  final bool primary;
   final bool dropdown;
   @override
   Widget build(BuildContext context) {
     final c = AppColors(context);
-    final color = primary ? c.onFilledAction : c.label;
+    final color = c.label;
     return GlassButton.custom(
-      width: 96,
+      width: dropdown ? 116 : 96,
       height: 30,
       shape: const LiquidRoundedRectangle(borderRadius: 8),
       enabled: action != null,
       onTap: action ?? () {},
-      style: primary ? GlassButtonStyle.prominent : GlassButtonStyle.clear,
+      style: GlassButtonStyle.clear,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         spacing: 6,

@@ -1,50 +1,48 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import '../../task_status.dart';
 
-// HTTP 协议标识（对应 dw_protocol_t.DW_PROTOCOL_HTTP）
-const int _kProtocolHttp = 0;
+// 客户端列表的协议分类。本地文件不提交内核。
+const int kKeyTypeHttp = 0;
+const int kKeyTypeBt = 1;
+const int kKeyTypeLocal = 2;
+const int kKeyTypeEd2k = 3;
 
-// BT/Torrent 协议标识（对应 dw_protocol_t.DW_PROTOCOL_TORRENT）
-const int _kProtocolTorrent = 1;
-
-// 本地文件协议标识（对应 dw_protocol_t.DW_PROTOCOL_LOCAL）
-const int _kProtocolLocal = 2;
-
-// 任务键类型别名（与 dw_protocol_t 同值域）
-//   HTTP  → naturalKey = url
-//   BT    → naturalKey = info_hash
-//   LOCAL → naturalKey = root_name
-const int kKeyTypeHttp = _kProtocolHttp;
-const int kKeyTypeBt = _kProtocolTorrent;
-const int kKeyTypeLocal = _kProtocolLocal;
-
-/// 任务唯一键（Dart 侧值对象）
-///
-/// 三元组 `(clientId, keyType, naturalKey)` 与 wrapper 侧 union_id 对齐：
-///   - clientId    ：客户端标识（UUID v4）
-///   - keyType     ：协议枚举（dw_protocol_t）
-///   - naturalKey  ：HTTP=url / BT=info_hash / LOCAL=root_name
+/// 命令使用 kernelId 定位实例，保留来源用于展示和复制。
 class TaskKey {
-  /// 所属客户端标识，对应 client_id。
+  /// 任务所属的客户端。
   final String clientId;
 
-  /// 任务协议编码，0 为 HTTP，1 为 BT，2 为本地文件。
+  /// HTTP、BT、本地文件、ED2K 分别用 0、1、2、3 表示。
   final int keyType;
 
-  /// 任务标识，对应 task_id。HTTP 使用 URL，BT 使用 info hash。
+  /// 本地来源标识。含有签名或链接时禁止写入日志。
   final String naturalKey;
 
-  const TaskKey({required this.clientId, required this.keyType, required this.naturalKey});
+  /// Rust 的命名空间与任务序号。相同地址删除后重建会分配新序号。
+  final (int, int)? kernelId;
+  const TaskKey({required this.clientId, required this.keyType, required this.naturalKey, this.kernelId});
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      (other is TaskKey && other.clientId == clientId && other.keyType == keyType && other.naturalKey == naturalKey);
+      (other is TaskKey &&
+          other.clientId == clientId &&
+          other.keyType == keyType &&
+          other.naturalKey == naturalKey &&
+          other.kernelId == kernelId);
 
   @override
-  int get hashCode => Object.hash(clientId, keyType, naturalKey);
+  int get hashCode => Object.hash(clientId, keyType, naturalKey, kernelId);
+
+  /// 日志只记录短摘要。
+  /// 同一来源在不同设备上会得到相同值，任务匹配仍需使用完整的 TaskKey。
+  String get logTag => sha256.convert(utf8.encode(naturalKey)).toString().substring(0, 16);
 
   @override
-  String toString() => 'TaskKey($clientId, $keyType, $naturalKey)';
+  String toString() => 'TaskKey(type=$keyType, ref=$logTag)';
 }
 
 /// 文件中的固定逻辑区间，结束位置不包含在内。
@@ -56,7 +54,7 @@ class HttpPart {
 
   double get fraction => end <= start ? 0 : (downloaded / (end - start)).clamp(0.0, 1.0);
 
-  // 每次回调都会重新解析分片，按区间与已下载量判断是否需要刷新。
+  // 每次读取详情都会构造新的分片对象。区间和已下载量没变，就不必重绘。
   @override
   bool operator ==(Object other) =>
       other is HttpPart && start == other.start && end == other.end && downloaded == other.downloaded;
@@ -72,38 +70,66 @@ class HttpPart {
   ];
 }
 
-/// Wrapper 的任务列表元素和进度回调使用相同的 JSON 结构。
+/// 列表与变更使用同一份摘要，详情另含速率历史及分片。
 class TaskSnapshot {
   /// 由客户端、协议和任务标识组成的复合键。
   final TaskKey key;
 
-  /// 任务保存目录，对应 save_path。
+  /// 引擎最终使用的目录，可能包含为避开重名文件而新建的子目录。
   final String savePath;
 
-  /// 任务名称，对应 name。
   final String name;
 
-  /// BT 任务的磁力链接，对应 magnet_link。
+  /// 磁力链接保留原始参数。通过种子文件添加的任务可能没有链接。
   final String magnetLink;
 
-  /// 对应 Wrapper 的 file_type 和 ext。
+  /// 多文件种子即使只选一个文件，也按目录展示。
   final bool isDirectory;
   final String extension;
 
-  /// 任务状态，由 wrapper 的 status 解码得到。
   final TaskStatus status;
 
-  /// 任务总大小，单位为字节，未知时为 -1。
+  /// 任务总大小（字节），BT 只统计已选文件，未知时为 -1。
   final int totalSize;
 
   /// 任务已下载的字节数。
   final int totalDone;
 
-  /// 实时下载速率，单位为字节每秒，缺失时为 -1。
+  /// 实时速率（字节/秒）。-1 表示未提供，0 表示当前没有流量。
   final int downloadRate;
-
-  /// 实时上传速率，单位为字节每秒，缺失时为 -1。
   final int uploadRate;
+  final int uploadedBytes;
+  final int? connections;
+  final String? share;
+
+  String? get shareLabel => switch (share) {
+    'Waiting' => '等待分享',
+    'Available' => '可分享',
+    'Serving' => '分享中',
+    'Stopping' => '正在停止',
+    'Paused' => '已暂停',
+    'Stopped' => '已停止',
+    'TargetReached' => '已达分享目标',
+    _ => null,
+  };
+
+  /// 活动任务的详情仍需更新连接数和速度曲线，静止任务只在状态改变时刷新。
+  bool needsRefresh(TaskSnapshot old) =>
+      status == TaskStatus.downloading ||
+      status == TaskStatus.resolving ||
+      share == 'Serving' ||
+      status != old.status ||
+      totalSize != old.totalSize ||
+      totalDone != old.totalDone ||
+      downloadRate != old.downloadRate ||
+      uploadRate != old.uploadRate ||
+      share != old.share ||
+      uploadedBytes != old.uploadedBytes ||
+      lastError != old.lastError ||
+      name != old.name ||
+      savePath != old.savePath ||
+      isDirectory != old.isDirectory ||
+      magnetLink != old.magnetLink;
 
   /// 下载阶段记录到的峰值速率，单位为字节每秒。
   final int maxDownloadRate;
@@ -120,13 +146,15 @@ class TaskSnapshot {
   /// 任务创建时间，单位为 Unix 毫秒。
   final int createdAtMs;
 
-  /// 引擎诊断信息，仅供日志使用。
+  /// 用于识别错误类别，原文可能包含路径或签名链接，不能直接记录。
   final String lastError;
+  final String? failureKind;
+  final int? httpStatus;
 
-  /// 软删除标记，进度回调中为 true 时移除任务。
+  /// 删除成功的事件标记，为 true 时从列表移除任务。
   final bool isDelete;
 
-  /// 任务最近一次同步的时间，单位为 Unix 毫秒。
+  /// 引擎最后修改任务的时间（Unix 毫秒），用于忽略迟到的旧摘要。
   final int modifiedAtMs;
 
   const TaskSnapshot({
@@ -141,6 +169,9 @@ class TaskSnapshot {
     required this.totalDone,
     required this.downloadRate,
     required this.uploadRate,
+    this.share,
+    this.uploadedBytes = 0,
+    this.connections,
     this.maxDownloadRate = -1,
     this.maxUploadRate = -1,
     this.completedAtMs = 0,
@@ -149,43 +180,27 @@ class TaskSnapshot {
     this.httpParts = const [],
     required this.createdAtMs,
     this.lastError = '',
+    this.failureKind,
+    this.httpStatus,
     required this.isDelete,
     this.modifiedAtMs = 0,
   });
 
-  factory TaskSnapshot.fromJson(Map<String, dynamic> json) {
-    List<double> readRateHistory(String key) => (json[key] as List? ?? const [])
-        .map((sample) => sample is num && sample.isFinite && sample >= 0 ? sample.toDouble() : -1.0)
-        .toList(growable: false);
+  /// 删除增量只携带任务键，不能继续展示或读取详情。
+  const TaskSnapshot.deleted(TaskKey key)
+    : this(
+        key: key,
+        savePath: '',
+        name: '',
+        status: TaskStatus.deleting,
+        totalSize: -1,
+        totalDone: 0,
+        downloadRate: 0,
+        uploadRate: 0,
+        createdAtMs: 0,
+        isDelete: true,
+      );
 
-    return TaskSnapshot(
-      key: TaskKey(
-        clientId: json['client_id'] as String? ?? '',
-        keyType: (json['task_protocol'] as num?)?.toInt() ?? kKeyTypeLocal,
-        naturalKey: json['task_id'] as String? ?? '',
-      ),
-      savePath: json['save_path'] as String? ?? '',
-      name: json['name'] as String? ?? '',
-      magnetLink: json['magnet_link'] as String? ?? '',
-      isDirectory: json['file_type'] as bool? ?? true,
-      extension: json['ext'] as String? ?? '',
-      status: TaskStatus.fromValue((json['status'] as num?)?.toInt() ?? 0),
-      totalSize: (json['total_size'] as num?)?.toInt() ?? -1,
-      totalDone: (json['total_done'] as num?)?.toInt() ?? 0,
-      downloadRate: (json['download_rate'] as num?)?.toInt() ?? -1,
-      uploadRate: (json['upload_rate'] as num?)?.toInt() ?? -1,
-      maxDownloadRate: (json['max_download_rate'] as num?)?.toInt() ?? -1,
-      maxUploadRate: (json['max_upload_rate'] as num?)?.toInt() ?? -1,
-      completedAtMs: (json['completed_at'] as num?)?.toInt() ?? 0,
-      downloadRateHistory: readRateHistory('download_rate_history'),
-      httpParts: HttpPart.read(json['http_parts']),
-      uploadRateHistory: readRateHistory('upload_rate_history'),
-      lastError: json['last_error'] as String? ?? '',
-      createdAtMs: (json['created_at'] as num?)?.toInt() ?? 0,
-      modifiedAtMs: (json['modified_at'] as num?)?.toInt() ?? 0,
-      isDelete: json['is_delete'] as bool? ?? false,
-    );
-  }
-
+  /// Rust 返回字节数，界面统一使用 0 到 1 的比例。
   double get progress => totalSize > 0 ? totalDone / totalSize : -1.0;
 }

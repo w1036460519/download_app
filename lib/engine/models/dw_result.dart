@@ -1,10 +1,12 @@
 class DwResult<T> {
   const DwResult({required this.code, this.message = '', this.data});
 
-  /// 原生响应码，0 表示成功。
+  /// 业务码。HTTP 请求成功后，仍需检查这里是否为 0。
   final int code;
-  /// 原生或 FFI 封装层返回的错误说明，缺省为空字符串。
+
+  /// 供调用方展示的错误说明，可能包含用户数据，不直接写入日志。
   final String message;
+
   /// 解码后的业务数据，失败或接口无返回数据时为 null。
   final T? data;
 

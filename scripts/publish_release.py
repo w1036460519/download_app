@@ -33,10 +33,10 @@ def digest(path):
         return 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def upload_asset(release_id, path, label, old):
-    # gh release upload 会再次按标签查找草稿。直接按 ID 上传，保留中文显示名。
+def upload_asset(release_id, path, name, old):
+    # gh release upload 会再次按标签查找草稿。直接按 ID 上传，附件名和显示名统一使用英文。
     repo = os.environ['GITHUB_REPOSITORY']
-    query = urlencode({'name': path.name, 'label': label})
+    query = urlencode({'name': name, 'label': name})
     endpoint = f'/repos/{repo}/releases/{release_id}/assets?{query}'
     headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
                'User-Agent': 'QingQu-release', 'Content-Type': 'application/octet-stream',
@@ -50,11 +50,12 @@ def upload_asset(release_id, path, label, old):
             response = connection.getresponse()
             body = response.read()
             if response.status != 201:
-                raise RuntimeError(f'上传 {label} 失败，Release ID {release_id}，'
+                raise RuntimeError(f'上传 {name} 失败，Release ID {release_id}，'
                                    f'HTTP {response.status}，{body[:500].decode(errors="replace")}')
-            name = json.loads(body)['name']
-            print(f'上传文件名={path.name}，GitHub 返回文件名={name}', flush=True)
-            return name
+            remote_name = json.loads(body)['name']
+            if remote_name != name:
+                raise RuntimeError(f'附件名称不一致，上传 {name}，GitHub 返回 {remote_name}')
+            print(f'已上传 {name}', flush=True)
     finally:
         connection.close()
 
@@ -119,27 +120,27 @@ def publish(folder, version, platform, mode, sha):
     labels = {a['label']: a for a in release['assets'] if a.get('label')}
     sums = {}
     pending = []
-    for name in files.values():
-        # 兼容同一版本中已按中文标签上传的旧附件。
-        old = existing.get(name) or labels.get(name)
-        if name in selected:
-            path = folder / name
+    for local_name in files.values():
+        # 打包产物保持原名，仅在发布时使用英文。旧版附件可能只保留了中文标签。
+        name = 'QingQu' + local_name.removeprefix('轻取')
+        old = existing.get(name) or existing.get(local_name) or labels.get(local_name)
+        if local_name in selected:
+            path = folder / local_name
             value = digest(path)
-            if old and old['name'] == name and old.get('digest') == value:
+            if old and old['name'] == name and old.get('label') == name and old.get('digest') == value:
                 print(f'{tag} 未变化，跳过 {name}')
                 sums[name] = value
             else:
-                pending.append((path, value, old))
+                pending.append((path, name, value, old))
         elif old:
             value = old.get('digest') or ''
             if not re.fullmatch(r'sha256:[0-9a-f]{64}', value):
                 raise RuntimeError(f'无法确认 {name} 的校验值，未发布')
             sums[old['name']] = value
 
-    # 按打包原名上传。校验清单使用服务器实际保存的名称，便于核对中文是否被改写。
-    for path, value, old in pending:
-        remote_name = upload_asset(release_id, path, path.name, old)
-        sums[remote_name] = value
+    for path, name, value, old in pending:
+        upload_asset(release_id, path, name, old)
+        sums[name] = value
 
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         manifest = Path(tmp) / 'SHA256SUMS.txt'

@@ -35,7 +35,6 @@ class TorrentFilePage extends StatefulWidget {
     this.selected = const {},
     this.showSelectionCount = false,
     this.onSelectionChanged,
-    this.fileTrailingBuilder,
     this.onFileTap,
   });
 
@@ -43,7 +42,6 @@ class TorrentFilePage extends StatefulWidget {
   final Set<TaskFile> selected;
   final bool showSelectionCount;
   final ValueChanged<Set<TaskFile>>? onSelectionChanged;
-  final Widget? Function(TaskFile file)? fileTrailingBuilder;
   final ValueChanged<TaskFile>? onFileTap;
 
   @override
@@ -167,7 +165,6 @@ class _TorrentFilePageState extends State<TorrentFilePage> {
                 isDirectory: file == null,
                 expanded: expanded,
                 showProgress: !selectable,
-                trailing: !selectable && file != null ? widget.fileTrailingBuilder?.call(file) : null,
                 checked: selectedCount == 0 ? false : (selectedCount == descendants.length ? true : null),
                 onToggle: selectable ? () => _toggleFiles(descendants) : null,
                 onTap: file == null

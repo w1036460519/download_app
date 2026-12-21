@@ -6,7 +6,7 @@ import 'package:download_app/settings_page.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassSwitch, GlassButton, GlassButtonStyle;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassButton, GlassButtonStyle, GlassSwitch;
 
 void main() {
   Future<void> show(
@@ -27,6 +27,36 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('桌面最小窗口可编辑 P2P 节点，关闭丢弃未保存的更改', (tester) async {
+    await show(tester, size: const Size(680, 480));
+    await tester.ensureVisible(find.text('配置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('配置'));
+    await tester.pumpAndSettle();
+    final bt = find.byKey(const ValueKey('bt_inbound'));
+    final ed = find.byKey(const ValueKey('ed2k_inbound'));
+    expect(tester.widget<GlassSwitch>(bt).value, isFalse);
+    expect(tester.widget<GlassSwitch>(ed).value, isFalse);
+    await tester.tap(bt);
+    await tester.pumpAndSettle();
+    expect(tester.widget<GlassSwitch>(bt).value, isTrue);
+    expect(tester.widget<GlassSwitch>(ed).value, isFalse);
+    final field = find.byType(EditableText).first;
+    await tester.enterText(field, '1.1.1.1:4661');
+    await tester.pumpAndSettle();
+    expect(find.text('已识别 1 个节点'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('未设置'), findsOneWidget);
+    expect(find.byType(DesktopDrawer), findsNothing);
+    await tester.tap(find.text('配置'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<GlassSwitch>(bt).value, isFalse);
+    expect(tester.widget<GlassSwitch>(ed).value, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets('桌面设置 $brightness 适配最小窗口，三种外观立即切换', (tester) async {
       final settings = SettingsManager.instance;
@@ -43,11 +73,13 @@ void main() {
       }
       await tester.binding.setSurfaceSize(const Size(1300, 800));
       await tester.pumpAndSettle();
-      expect(find.text('启用代理'), findsOneWidget);
+      expect(find.text('启用代理'), findsNothing);
+      expect(find.text('共享限速'), findsOneWidget);
       expect(tester.getTopLeft(find.text('设置').last).dy, closeTo(20, 1));
-      await tester.tap(find.text('3 倍'));
+      await tester.tap(find.text('不限'));
       await tester.pumpAndSettle();
-      expect(find.text('10 倍'), findsOneWidget);
+      expect(find.text('3 倍'), findsOneWidget);
+      expect(find.text('关闭'), findsOneWidget);
       await tester.tapAt(const Offset(20, 390));
       await tester.pumpAndSettle();
     });
@@ -98,7 +130,7 @@ void main() {
     expect(style(find.byIcon(CupertinoIcons.gear_alt).first).color, CupertinoColors.transparent);
   });
 
-  testWidgets('折叠边栏保留代理草稿，窄窗口可使用图标导航', (tester) async {
+  testWidgets('折叠边栏保留分享策略，窄窗口可使用图标导航', (tester) async {
     final settings = SettingsManager.instance;
     final original = settings.nickname;
     addTearDown(() => settings.nickname = original);
@@ -111,15 +143,13 @@ void main() {
     expect(tester.getBottomLeft(avatar).dy, lessThan(tester.getTopLeft(find.text('灵动的小龙')).dy));
     expect(find.text('灵动的小龙'), findsOneWidget);
     expect(find.byKey(const ValueKey('guest-avatar')), findsOneWidget);
-    await tester.tap(find.byType(GlassSwitch));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(CupertinoTextField).first, 'example.org');
+    expect(find.text('不限'), findsOneWidget);
     final toggle = find.byIcon(CupertinoIcons.sidebar_left);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(find.text('灵动的小龙'), findsNothing);
     expect(find.byKey(const ValueKey('guest-avatar')), findsOneWidget);
-    expect(find.text('example.org'), findsOneWidget);
+    expect(find.text('不限'), findsOneWidget);
     await tester.binding.setSurfaceSize(const Size(576, 480));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(CupertinoIcons.arrow_down_circle).first);
@@ -152,27 +182,21 @@ void main() {
     expect(find.text('下载位置'), findsOneWidget);
   });
 
-  testWidgets('代理表单支持切换协议、校验和撤销', (tester) async {
+  testWidgets('共享限速分别展示上下行，提交失败时不显示假成功', (tester) async {
     await show(tester, size: const Size(680, 590));
-    final proxy = find.byType(GlassSwitch);
-    await tester.ensureVisible(proxy);
+    expect(find.text('下载限速'), findsOneWidget);
+    expect(find.text('上传限速'), findsOneWidget);
+    expect(find.text('未读取'), findsNWidgets(2));
+    final download = find.text('未读取').first;
+    await tester.ensureVisible(download);
     await tester.pumpAndSettle();
-    await tester.tap(proxy);
+    await tester.tap(download);
     await tester.pumpAndSettle();
-    final fields = find.byType(CupertinoTextField);
-    expect(fields, findsNWidgets(4));
-    expect(tester.widget<CupertinoTextField>(fields.last).obscureText, isTrue);
-    expect(tester.getBottomLeft(find.text('保存')).dy, lessThan(590));
+    await tester.tap(find.text('128 KiB/s'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('SOCKS5').first);
+    expect(find.text('设置未完成'), findsOneWidget);
+    await tester.tap(find.text('好'));
     await tester.pumpAndSettle();
-    await tester.enterText(fields.first, '127.0.0.1');
-    await tester.enterText(fields.at(1), '65536');
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('1–65535'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(fields, findsNothing);
+    expect(find.text('未读取'), findsNWidgets(2));
   });
 }

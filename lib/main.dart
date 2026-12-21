@@ -9,6 +9,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'components/app_splash.dart';
 import 'diagnostics/render_diagnostics.dart';
+import 'download_space.dart';
 import 'engine/download_task_handler.dart';
 import 'engine/engine_config.dart';
 import 'log_manager.dart';
@@ -41,7 +42,6 @@ class _MyAppState extends State<MyApp> {
   bool _exiting = false;
   final _diagnostics = RenderDiagnostics();
   late Future<void> _ready;
-  late Completer<void> _splashEnd;
 
   @override
   void didChangeDependencies() {
@@ -54,12 +54,8 @@ class _MyAppState extends State<MyApp> {
       await LiquidGlassWidgets.initialize();
     } catch (error) {
       // 预热失败时保留 1.30 的首次挂载懒加载路径。
-      debugPrint('[Glass] 预热失败：$error');
+      debugPrint('[Glass] 预热失败 type=${error.runtimeType}');
     }
-  }
-
-  void _releaseStartup() {
-    if (!_splashEnd.isCompleted) _splashEnd.complete();
   }
 
   // ============================================================
@@ -83,7 +79,6 @@ class _MyAppState extends State<MyApp> {
         if (!_exiting) {
           _exiting = true;
           _diagnostics.stop();
-          _releaseStartup();
           // 等待正在执行的原生调用返回，避免销毁后又启动调度器。
           try {
             await _ready;
@@ -103,7 +98,6 @@ class _MyAppState extends State<MyApp> {
   @override
   void dispose() {
     _diagnostics.stop();
-    _releaseStartup();
     _lifecycleListener.dispose();
     super.dispose();
   }
@@ -113,14 +107,18 @@ class _MyAppState extends State<MyApp> {
     DownloadTaskHandler.instance.destroy();
   }
 
-  Future<void> _bootstrap({Stopwatch? startupClock}) async {
-    _splashEnd = Completer<void>();
+  Future<void> _bootstrap({Stopwatch? startupClock, bool disableProxy = false}) async {
     final clock = startupClock ?? (Stopwatch()..start());
     try {
+      // 只有用户明确选择“关闭代理并重试”才更改已保存的设置。
+      if (disableProxy) {
+        await EngineConfig.instance.disableProxy();
+        if (!mounted || _exiting) return;
+      }
       await _initialize(clock, retry: startupClock == null);
-    } catch (error, stackTrace) {
+    } catch (error) {
       _shutdown();
-      debugPrint('下载器初始化失败：$error\n$stackTrace');
+      debugPrint('[STARTUP] 初始化失败 elapsedMs=${clock.elapsedMilliseconds} type=${error.runtimeType}');
       rethrow;
     } finally {
       clock.stop();
@@ -142,14 +140,11 @@ class _MyAppState extends State<MyApp> {
     try {
       await NetworkManager.instance.initialize();
     } catch (e) {
-      LogManager.instance.e('[NETWORK] 网络管理器初始化失败，降级为默认放行：$e');
+      LogManager.instance.e('[NETWORK] 网络管理器初始化失败，降级为默认放行 type=${e.runtimeType}');
     }
     if (!mounted || _exiting) return;
 
-    // 原生 ABI 同步返回。先提交末帧，避免动态库加载、init 和 list_tasks 打断动画。
-    final waitStart = clock.elapsedMilliseconds;
-    await _splashEnd.future;
-    if (!mounted || _exiting) return;
+    // 开屏只控制首页何时出现。网络策略就绪后立即启动引擎，原生启动在后台 isolate 运行。
     final ffiStartMs = clock.elapsedMilliseconds;
     DownloadTaskHandler.instance.initialize();
     final ffiEndMs = clock.elapsedMilliseconds;
@@ -161,11 +156,12 @@ class _MyAppState extends State<MyApp> {
     await DownloadTaskHandler.instance.loadTasks();
     if (!mounted || _exiting) return;
     final readyMs = clock.elapsedMilliseconds;
+    // 容量查询不影响首页显示，当次会话切换标签时直接复用结果。
+    unawaited(DownloadSpace.refresh(SettingsManager.instance.effectiveDownloadPath));
     final mode = kDebugMode ? 'debug' : (kProfileMode ? 'profile' : 'release');
     final summary =
-        '[STARTUP] mode=$mode retry=$retry readyMs=$readyMs '
-        'firstFrameMs=${frameMs ?? "pending"} splashWaitMs=${readyMs - (frameMs ?? readyMs)} '
-        'bootstrapMs=${readyMs - startMs - (ffiStartMs - waitStart)} animationWaitMs=${ffiStartMs - waitStart} '
+        '[STARTUP] 下载服务和任务列表已就绪 mode=$mode retry=$retry readyMs=$readyMs '
+        'firstFrameMs=${frameMs ?? "pending"} bootstrapMs=${readyMs - startMs} '
         'ffiMs=${ffiEndMs - ffiStartMs} '
         'rustInitMs=${rustEndMs - rustStartMs} loadTasksMs=${readyMs - rustEndMs}';
     LogManager.instance.i(summary);
@@ -199,8 +195,9 @@ class _MyAppState extends State<MyApp> {
             child: FutureBuilder<void>(
               future: _ready,
               builder: (context, snapshot) {
-                // 业务就绪后由 AppSplash 在动画结束时挂载导航树。
+                // 先完成的一方等待另一方。初始化失败时也要等动画播放完，再显示重试入口。
                 final done = snapshot.connectionState == ConnectionState.done;
+                final attempt = _ready;
                 final home = isDesktop
                     ? child!
                     : AnnotatedRegion<SystemUiOverlayStyle>(
@@ -212,21 +209,18 @@ class _MyAppState extends State<MyApp> {
                         child: GlassNavigationShell(enableBackButtonHistoryMenu: false, child: child!),
                       );
                 return AppSplash(
-                  key: ObjectKey(_ready),
+                  key: ObjectKey(attempt),
                   isDesktop: isDesktop,
                   ready: done,
-                  onSettled: _releaseStartup,
                   page: done && snapshot.hasError
-                      ? CupertinoPageScaffold(
-                          child: Center(
-                            child: CupertinoButton(
-                              onPressed: () {
-                                final ready = _bootstrap();
-                                setState(() => _ready = ready);
-                              },
-                              child: const Text('下载器初始化失败，点击重试'),
-                            ),
-                          ),
+                      ? StartupFailure(
+                          proxyError: EngineConfig.instance.proxyError,
+                          onRetry: ({required bool disableProxy}) {
+                            // 快速连点时只有第一次点击能启动新的引擎。
+                            if (_exiting || attempt != _ready) return;
+                            final ready = _bootstrap(disableProxy: disableProxy);
+                            setState(() => _ready = ready);
+                          },
                         )
                       : home,
                 );

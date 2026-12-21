@@ -1,14 +1,20 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../../download_space.dart';
 import '../../engine/download_task_handler.dart';
+import '../../engine/engine_config.dart';
 import '../../settings_manager.dart';
 import '../../utils/app_colors.dart';
 import 'feedback.dart';
 
 class DesktopLinkDialog extends StatefulWidget {
-  const DesktopLinkDialog({super.key});
+  const DesktopLinkDialog({super.key, this.handler});
+  final DownloadTaskHandler? handler;
 
   static Future<void> show(BuildContext context) => showCupertinoDialog<void>(
     context: context,
@@ -31,9 +37,11 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
   bool invalid = false;
   String? error;
   String? folder;
+  final sourceHint = ValueNotifier<String?>(null);
 
   @override
   void dispose() {
+    sourceHint.dispose();
     input.dispose();
     super.dispose();
   }
@@ -45,6 +53,10 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
     for (final line in value.split(RegExp(r'\r\n?|\n'))) {
       final text = line.trim();
       if (text.isEmpty) continue;
+      if (text.toLowerCase().startsWith('ed2k://|file|')) {
+        links.add(text);
+        continue;
+      }
       final uri = Uri.tryParse(text);
       if (uri == null ||
           !((uri.isScheme('https') || uri.isScheme('http')) && uri.host.isNotEmpty ||
@@ -56,6 +68,7 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
       links.add(text);
     }
     if (links.length > 50) error = '一次最多添加 50 个链接';
+    sourceHint.value = EngineConfig.instance.sourceHint(links);
   }
 
   Future<void> changeFolder() async {
@@ -75,15 +88,23 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
     setState(() => busy = true);
     final directory = folder ?? SettingsManager.instance.effectiveDownloadPath;
     final failed = <String>[];
+    final handler = widget.handler ?? DownloadTaskHandler.instance;
+    var added = false;
     for (final link in links.toList()) {
-      if (!mounted) return;
+      if (!mounted) break;
       try {
-        final result = await DownloadTaskHandler.instance.addLinkTasks([link], savePath: directory);
-        if (result.isEmpty) failed.add(link);
+        final result = await handler.addLinkTasks([link], savePath: directory);
+        if (result.isEmpty) {
+          failed.add(link);
+        } else {
+          added = true;
+        }
       } catch (_) {
         failed.add(link);
       }
     }
+    // 一批链接共用同一保存目录，部分成功也只查一次。
+    if (added) unawaited(DownloadSpace.refresh(directory));
     if (!mounted) return;
     if (failed.isEmpty) {
       Navigator.pop(context);
@@ -143,7 +164,11 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
                   ),
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: Text('支持 HTTP、HTTPS 和磁力链接，每行一个', style: c.itemMetadataStyle),
+                    child: ValueListenableBuilder<String?>(
+                      valueListenable: sourceHint,
+                      builder: (_, hint, _) =>
+                          Text(hint ?? '支持 HTTP、HTTPS、ED2K 和磁力链接，每行一个', style: c.itemMetadataStyle),
+                    ),
                   ),
                   GlassTextArea(
                     controller: input,
@@ -167,7 +192,7 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
                   CupertinoButton(
                     padding: EdgeInsets.zero,
                     minimumSize: const Size(0, 32),
-                    onPressed: busy ? null : changeFolder,
+                    onPressed: kIsWeb || busy ? null : changeFolder,
                     child: Row(
                       spacing: 10,
                       children: [
@@ -180,7 +205,7 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        Icon(CupertinoIcons.chevron_right, size: 12, color: c.secondary),
+                        if (!kIsWeb) Icon(CupertinoIcons.chevron_right, size: 12, color: c.secondary),
                       ],
                     ),
                   ),

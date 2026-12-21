@@ -48,6 +48,8 @@ app.*.map.json
 macos/Runner/*.dylib
 android/app/src/main/jniLibs/**/*.so
 ios/native/*.a
+linux/native/*.so
+windows/native/*.dll
 
 # 本地测试数据库（引擎层验证脚本产物）
 leopard_tasks.db*

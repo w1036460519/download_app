@@ -13,16 +13,16 @@ class FormatUtil {
     if (size <= 0 || done < 0) return unknownText;
     final tenths = done >= size
         ? 1000
-        : done <= 0x7fffffffffffffff ~/ 1000
+        : done <= 0x1fffffffffffff ~/ 1000
         ? done * 1000 ~/ size
         : (BigInt.from(done) * BigInt.from(1000) ~/ BigInt.from(size)).toInt();
     return '${tenths ~/ 10}.${tenths % 10}%';
   }
 
-  /// 兼容旧任务的百分数，用同一比例绘制进度条和格式化文本。
+  /// 任务进度统一使用比例，负值表示进度未知。
   static double? taskFraction(double progress) {
     if (!progress.isFinite || progress < 0) return null;
-    return progress <= 1 ? progress : (progress / 100).clamp(0.0, 1.0);
+    return progress.clamp(0.0, 1.0);
   }
 
   /// 将进度比例换算成百分比，舍去一位小数之后的数字。

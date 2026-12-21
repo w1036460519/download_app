@@ -98,7 +98,7 @@ packages:
     source: hosted
     version: "0.3.5+5"
   crypto:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: crypto
       sha256: e3626ae6270383c9e3a549f34c9e4cd26c09ae6a9adaab2bf4737a00340efdc4
@@ -310,7 +310,7 @@ packages:
     source: hosted
     version: "0.15.8"
   http:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: http
       sha256: "79f17b885a65319586e991fd2a5adaf1cb5d42e2a5c284ed9eb214fb7fa0346c"
@@ -409,10 +409,10 @@ packages:
     dependency: "direct main"
     description:
       name: liquid_glass_widgets
-      sha256: "013d252e7462618ef399e80b6af58f019f4d78275fc904a8088030777d66cccb"
+      sha256: "619d2c964a5dc07b9fa70964f4108526ef249f46064f8f5f5360b3277c4e9f75"
       url: "https://pub.flutter-io.cn"
     source: hosted
-    version: "1.30.0"
+    version: "1.31.0"
   listen:
     dependency: transitive
     description:

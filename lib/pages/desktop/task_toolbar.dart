@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../diagnostics/render_diagnostics.dart';
@@ -65,7 +66,7 @@ class DesktopTaskToolbar extends StatelessWidget {
               children: [
                 for (final (icon, title, open) in [
                   (CupertinoIcons.link, '添加链接', DesktopLinkDialog.show),
-                  (CupertinoIcons.doc, '添加文件', DesktopFileDialog.show),
+                  if (!kIsWeb) (CupertinoIcons.doc, '添加文件', DesktopFileDialog.show),
                 ])
                   GlassMenuItem(
                     title: title,

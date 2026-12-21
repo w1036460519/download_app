@@ -210,6 +210,10 @@ void main() {
     tester.view.viewInsets = FakeViewPadding(bottom: 300 * tester.view.devicePixelRatio);
     await tester.pumpAndSettle();
     expect(find.text('已解析 1 个链接'), findsOneWidget);
+    await tester.enterText(field, 'ed2k://|file|sample.bin|26|D79E1C308AA5BBCDEEA8ED63DF412DA9|/');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('ED2K 暂无来源'), findsOneWidget);
+    expect(find.text('开始下载（1）'), findsOneWidget);
     expect(tester.getTopLeft(find.byType(AddTaskPopup)).dy, lessThan(initialTop));
     expect(tester.getBottomLeft(field).dy, lessThanOrEqualTo(512));
     await tester.tap(find.byIcon(CupertinoIcons.xmark).hitTestable());

@@ -8,12 +8,7 @@ final class LocalStore {
   static final Future<LocalStore> instance = _initialize();
 
   static Future<LocalStore> _initialize() async {
-    final store = LocalStore._(await SharedPreferences.getInstance());
-    // 清理旧版的文件路径和标签缓存。
-    for (final key in ['add_task_mobile_path', 'add_task_mobile_link_mode', 'add_task_mobile_source']) {
-      if (store._preferences.containsKey(key)) await store._preferences.remove(key);
-    }
-    return store;
+    return LocalStore._(await SharedPreferences.getInstance());
   }
 
   final SharedPreferences _preferences;
@@ -97,18 +92,24 @@ final class LocalStore {
 
   Future<bool> setSortAscending(bool value) => _preferences.setBool(_sortAscending, value);
 
+  static const _discoveryNodes = 'discovery_nodes_v1';
+
+  String? getDiscoveryNodes() => _preferences.getString(_discoveryNodes);
+
+  Future<bool> setDiscoveryNodes(String value) => _preferences.setString(_discoveryNodes, value);
+
   static const String _trackers = 'bt_trackers';
 
-  List<String>? getTrackers() => _preferences.getStringList(_trackers);
+  List<String>? getTrackers() {
+    final value = _preferences.get(_trackers);
+    return value is List ? value.whereType<String>().toList() : null;
+  }
 
   Future<bool> setTrackers(List<String> value) => _preferences.setStringList(_trackers, value);
 
-  // 旧版偏好可能以 double 保存整数。先读取原值，避免 getInt 强转导致启动失败。
   int? _readInt(String key) {
     final value = _preferences.get(key);
-    if (value is int) return value;
-    if (value is double && value.isFinite && value == value.toInt()) return value.toInt();
-    return null;
+    return value is int ? value : null;
   }
 
   static const _seedRatioLimit = 'seed_ratio_limit';
@@ -116,12 +117,6 @@ final class LocalStore {
   int? getSeedRatioLimit() => _readInt(_seedRatioLimit);
 
   Future<bool> setSeedRatioLimit(int value) => _preferences.setInt(_seedRatioLimit, value);
-
-  static const _uploadRateLimit = 'upload_rate_limit_kbps';
-
-  int? getUploadRateLimit() => _readInt(_uploadRateLimit);
-
-  Future<bool> setUploadRateLimit(int value) => _preferences.setInt(_uploadRateLimit, value);
 
   static const _seedingEnabled = 'seeding_enabled';
 
@@ -134,12 +129,6 @@ final class LocalStore {
   String? getBtProxyType() => _preferences.getString(_btProxyType);
 
   Future<bool> setBtProxyType(String value) => _preferences.setString(_btProxyType, value);
-
-  static const _proxyEnabled = 'proxy_enabled';
-
-  bool? getProxyEnabled() => _preferences.getBool(_proxyEnabled);
-
-  Future<bool> setProxyEnabled(bool value) => _preferences.setBool(_proxyEnabled, value);
 
   static const _proxyHost = 'proxy_host';
 

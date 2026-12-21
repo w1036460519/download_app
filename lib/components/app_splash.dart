@@ -5,12 +5,11 @@ import 'splash_artwork.dart';
 
 /// 动画末帧提交且业务就绪后才挂载首页，随后淡出遮罩。
 class AppSplash extends StatefulWidget {
-  const AppSplash({super.key, required this.isDesktop, required this.ready, required this.page, this.onSettled});
+  const AppSplash({super.key, required this.isDesktop, required this.ready, required this.page});
 
   final bool isDesktop;
   final bool ready;
   final Widget page;
-  final VoidCallback? onSettled;
   static const duration = Duration(milliseconds: 1500);
 
   @override
@@ -36,20 +35,14 @@ class _AppSplashState extends State<AppSplash> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _phase != _SplashPhase.playing) return;
       setState(() => _phase = _SplashPhase.settled);
-      widget.onSettled?.call();
     });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // 关闭系统的“减少动态效果”后也不重新触发开屏。
+    // 进入静止状态后，即使再关闭“减少动态效果”也不重播。
     if (MediaQuery.disableAnimationsOf(context) && _phase != _SplashPhase.dismissed) {
-      if (_phase != _SplashPhase.settled) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) widget.onSettled?.call();
-        });
-      }
       _phase = _SplashPhase.dismissed;
     }
   }
@@ -107,5 +100,40 @@ class _AppSplashState extends State<AppSplash> {
     key: const ValueKey('splash-logo'),
     size: Size.square(widget.isDesktop ? 384 : 320),
     painter: SplashArtwork(t, isDesktop: widget.isDesktop),
+  );
+}
+
+/// 启动失败时还没有挂载首页的 Navigator，重试直接交给应用入口。
+class StartupFailure extends StatelessWidget {
+  const StartupFailure({super.key, required this.proxyError, required this.onRetry});
+
+  final String? proxyError;
+  final void Function({required bool disableProxy}) onRetry;
+
+  @override
+  Widget build(BuildContext context) => CupertinoPageScaffold(
+    child: SafeArea(
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (proxyError case final message?) ...[
+                const Text('代理设置无效，下载器未启动', textAlign: TextAlign.center),
+                const SizedBox(height: 6),
+                Text(message, textAlign: TextAlign.center),
+                const SizedBox(height: 12),
+                CupertinoButton(onPressed: () => onRetry(disableProxy: true), child: const Text('关闭代理并重试')),
+              ],
+              CupertinoButton(
+                onPressed: () => onRetry(disableProxy: false),
+                child: Text(proxyError == null ? '下载器初始化失败，点击重试' : '保留代理并重试'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
   );
 }

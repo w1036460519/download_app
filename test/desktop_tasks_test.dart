@@ -108,13 +108,14 @@ void main() {
     addTearDown(() => TaskManager.instance.removeTask(key));
     await tester.pumpWidget(const CupertinoApp(home: HomePage()));
     final row = find.text('item.zip');
-    for (final status in [TaskStatus.paused, TaskStatus.downloading, TaskStatus.completed]) {
+    for (final status in [TaskStatus.paused, TaskStatus.error, TaskStatus.downloading, TaskStatus.completed]) {
       task.taskStatus = status;
       await tester.pumpAndSettle();
       await tester.tap(row, buttons: kSecondaryMouseButton, kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
       expect(find.text('暂停下载'), status == TaskStatus.downloading ? findsOneWidget : findsNothing);
-      expect(find.text('继续下载'), status == TaskStatus.paused ? findsOneWidget : findsNothing);
+      final canResume = [TaskStatus.paused, TaskStatus.error].contains(status);
+      expect(find.text('继续下载'), canResume ? findsOneWidget : findsNothing);
       expect(find.text('复制下载链接'), findsOneWidget);
       expect(find.text(status == TaskStatus.completed ? '打开文件' : '查看任务文件'), findsOneWidget);
       expect(find.text('实时速度'), findsNothing);
@@ -324,6 +325,25 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(find.text('demo.zip'), findsOneWidget);
+  });
+
+  testWidgets('删除请求失败时保留任务并显示错误', (tester) async {
+    const key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: 'https://example.com/retained.zip');
+    final task = DownloadTask(key: key, savePath: '/Downloads', rootName: 'retained.zip');
+    TaskManager.instance.addTask(task);
+    addTearDown(() => TaskManager.instance.removeTask(key));
+    await tester.pumpWidget(const CupertinoApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(CupertinoIcons.trash));
+    await tester.pumpAndSettle();
+    // 没有连接引擎。HTTP 层返回失败时，列表不得先行移除任务。
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 项任务删除失败'), findsOneWidget);
+    expect(TaskManager.instance[key], same(task));
+    expect(find.text('retained.zip'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('已完成任务的文件夹按钮分别打开文件和目录', (tester) async {

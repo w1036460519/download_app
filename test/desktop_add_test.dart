@@ -78,6 +78,12 @@ void main() {
     expect(find.text('取消'), findsNothing);
     expect(find.text('0 / 50'), findsNothing);
     expect(find.text('已识别 0 个链接'), findsOneWidget);
+    await tester.enterText(field, 'magnet:?xt=urn:btih:0123456789012345678901234567890123456789');
+    await tester.pump();
+    expect(find.textContaining('磁链缺少来源'), findsOneWidget);
+    await tester.enterText(field, 'https://example.test/x');
+    await tester.pump();
+    expect(find.textContaining('磁链缺少来源'), findsNothing);
     final area = tester.widget<GlassTextArea>(field);
     expect(area.textStyle?.fontSize, 13);
     expect(area.placeholderStyle?.fontSize, area.textStyle?.fontSize);

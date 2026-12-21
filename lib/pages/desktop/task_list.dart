@@ -185,13 +185,15 @@ extension _DesktopTasks on _DownloadCompactPageState {
           builder: (context, v, _) {
             final status = _transferStatus(v.count, v.resolving);
             final active = v.count > 0 || v.resolving > 0;
-            final space = v.free == null ? '—' : FormatUtil.size(v.free!);
+            final space = v.space.bytes == null ? '—' : FormatUtil.size(v.space.bytes!);
+            // 桌面上单个任务可以改存到其他磁盘。悬停时指明数字对应的目录。
+            final spaceHint = v.space.directory.isEmpty ? '可用空间 $space' : '${v.space.directory} · 可用 $space';
             final eta = v.download > 0 && v.remaining > 0
                 ? FormatUtil.eta(remainingBytes: v.remaining, bytesPerSec: v.download)
                 : '—';
-            Widget metric(Widget icon, String title, String value) => Flexible(
+            Widget metric(Widget icon, String title, String value, {String? hint}) => Flexible(
               child: DesktopNameTooltip.action(
-                message: '$title $value',
+                message: hint ?? '$title $value',
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: Row(
@@ -244,15 +246,18 @@ extension _DesktopTasks on _DownloadCompactPageState {
                   ),
                   metric(Icon(CupertinoIcons.clock, size: 15, color: c.secondary), '预计剩余', eta),
                   Container(width: .5, height: 16, color: c.separator),
-                  metric(disk, '可用空间', space),
+                  metric(disk, '可用空间', space, hint: spaceHint),
                 ] else
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: 5,
-                    children: [
-                      disk,
-                      Text('可用 $space', style: c.itemMetadataStyle),
-                    ],
+                  DesktopNameTooltip.action(
+                    message: spaceHint,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 5,
+                      children: [
+                        disk,
+                        Text('可用 $space', style: c.itemMetadataStyle),
+                      ],
+                    ),
                   ),
               ],
             );
@@ -391,12 +396,12 @@ extension _DesktopTasks on _DownloadCompactPageState {
     final active = task.taskStatus == TaskStatus.downloading;
     final done = task.taskStatus == TaskStatus.completed;
     final secondary = c.itemMetadataStyle.copyWith(fontSize: 13);
-    final showProgress = active || task.taskStatus == TaskStatus.paused || task.taskStatus == TaskStatus.queued;
+    final showProgress = active || task.taskStatus.canResume || task.taskStatus == TaskStatus.queued;
     final statusLabel = switch (task.taskStatus) {
       TaskStatus.completed => '已完成',
       TaskStatus.paused => '已暂停',
       TaskStatus.queued => '队列中',
-      TaskStatus.error || TaskStatus.fail => '下载失败',
+      TaskStatus.error => '下载失败',
       _ => task.taskStatus.description,
     };
     // 按各列实际展示的值刷新，避免下载进度变化时连带重绘操作按钮。
@@ -412,7 +417,9 @@ extension _DesktopTasks on _DownloadCompactPageState {
     } else {
       transfer = null;
     }
-    final open = done ? DesktopOpenAction(isDirectory: task.isDirectory, resolvePath: () => _taskPath(task)) : null;
+    final open = done && !kIsWeb
+        ? DesktopOpenAction(isDirectory: task.isDirectory, resolvePath: () => _taskPath(task))
+        : null;
     final VoidCallback? remove = _canDeleteTask(task) ? () => _deleteTasks({task}) : null;
     final highlighted = selected || task == _inspected;
     // 悬停只更新行底色，复用任务进度、操作按钮和监听器。
@@ -563,13 +570,15 @@ extension _DesktopTasks on _DownloadCompactPageState {
     );
   }
 
-  String _taskPath(DownloadTask task) {
+  Future<String> _taskPath(DownloadTask task) async {
     final base = task.savePath;
     if (!p.isAbsolute(base)) return '';
     // 单文件种子可能带有额外子目录，优先打开引擎返回的实际文件。
     final key = task.key;
     if (!task.isDirectory && key != null && key.keyType == kKeyTypeBt) {
-      final path = DownloadWrapperBinding.getTask(key).data?.files.firstOrNull?.fullPath;
+      final details = await DownloadEngineBinding.getTask(key);
+      if (!mounted || TaskManager.instance[key] != task || !details.isSuccess) return '';
+      final path = details.data?.files.firstOrNull?.fullPath;
       if (path != null && path.isNotEmpty) return p.isWithin(base, path) ? path : '';
     }
     final name = task.rootName;

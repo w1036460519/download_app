@@ -59,7 +59,7 @@ class FileListRow extends StatelessWidget {
         downloaded != null &&
         entry.totalSize > 0 &&
         downloaded < entry.totalSize &&
-        entry.prioritize != 0;
+        entry.selected != false;
     final playback = entry != null && entry.playbackDurationMs > 0
         ? '已播 ${(100 * entry.playbackPositionMs.clamp(0, entry.playbackDurationMs) / entry.playbackDurationMs).round()}%'
         : null;

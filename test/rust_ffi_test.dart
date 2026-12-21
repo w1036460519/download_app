@@ -1,240 +1,233 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:download_app/engine/download_wrapper_binding.dart';
+import 'package:crypto/crypto.dart';
+import 'package:download_app/engine/download_engine_binding.dart';
 import 'package:download_app/task_status.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+typedef Binding = DownloadEngineBinding;
 
 void main() {
-  test('the App loads the Rust native ABI and exchanges JSON tasks and events', () async {
-    final directory = await Directory.systemTemp.createTemp('下载-bridge-');
-    DownloadWrapperBinding.initialize();
-    try {
-      expect(DownloadWrapperBinding.setNetworkPolicy(networkType: 2, allowMobileData: false), 0);
-      expect(await DownloadWrapperBinding.setConfig(clientId: 'bridge-test', documentPath: directory.path), 0);
+  group('kernel v1 发布库', () {
+    late Directory dir;
+    late HttpServer origin;
+    late String base;
+    late int calls;
+    late int status;
+    final body = utf8.encode('native download sample\n' * 1500);
 
-      expect(File('${directory.path}/application/db/tasks.sqlite3').existsSync(), isTrue);
-      expect(Directory('${directory.path}/application/logs').existsSync(), isTrue);
-
-      final paused = Completer<TaskSnapshot>();
-      final resumed = Completer<TaskSnapshot>();
-      final deleted = Completer<TaskSnapshot>();
-      const url = 'https://example.invalid/测试?name="file"';
-      DownloadWrapperBinding.setProgressCallback((task) {
-        if (task.key.naturalKey != url) return;
-        if (task.isDelete && !deleted.isCompleted) {
-          deleted.complete(task);
-        } else if (task.status == TaskStatus.paused && !paused.isCompleted) {
-          paused.complete(task);
-        } else if (task.status == TaskStatus.queued && paused.isCompleted && !resumed.isCompleted) {
-          resumed.complete(task);
-        }
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('kernel-ffi-');
+      calls = 0;
+      status = 200;
+      origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      base = 'http://127.0.0.1:${origin.port}';
+      origin.listen((req) async {
+        calls++;
+        req.response.statusCode = status;
+        req.response.contentLength = body.length;
+        req.response.add(body);
+        await req.response.close();
       });
-
-      const key = TaskKey(clientId: 'bridge-test', keyType: kKeyTypeHttp, naturalKey: url);
-      expect(DownloadWrapperBinding.addTask(savePath: '${directory.path}/download', url: url).isSuccess, isTrue);
-      expect(DownloadWrapperBinding.pauseTask(key).code, DwReason.none);
-      expect((await paused.future.timeout(const Duration(seconds: 5))).key, key);
-      expect(DownloadWrapperBinding.resumeTask(key).code, DwReason.none);
-      expect((await resumed.future.timeout(const Duration(seconds: 5))).key, key);
-      expect(DownloadWrapperBinding.listTasks().single.key, key);
-      expect(DownloadWrapperBinding.getTask(key).data?.snapshot.key.naturalKey, url);
-
-      final seedFile = await File('${directory.path}/picked.torrent')
-          .writeAsString('d4:infod6:lengthi1e4:name5:a.txt12:piece lengthi64e6:pieces20:00000000000000000000ee');
-      final seed = await DownloadWrapperBinding.parseTorrentFile(seedFile.path);
-      expect(seed.isSuccess, isTrue, reason: seed.message);
-      expect(seed.data?.name, 'a.txt');
-      expect(seed.data?.files.single.name, 'a.txt');
-      final infoHash = seed.data!.infoHash;
-      expect(await Directory('${directory.path}/torrent').exists(), isFalse);
-      final added = DownloadWrapperBinding.addTorrentTask(
-        savePath: '${directory.path}/custom',
-        torrentFile: seedFile.path,
-        infoHash: infoHash,
-      );
-      expect(added.isSuccess, isTrue, reason: added.message);
-      final saved = File('${directory.path}/torrent/$infoHash.torrent');
-      expect(await saved.readAsString(), await seedFile.readAsString());
-      await seedFile.delete();
-      final seedKey = TaskKey(clientId: 'bridge-test', keyType: kKeyTypeBt, naturalKey: infoHash);
-      final details = DownloadWrapperBinding.getTask(seedKey).data;
-      expect(details?.torrentPath, saved.path);
-      expect(details?.snapshot.status, TaskStatus.queued);
-      expect(details?.snapshot.savePath, '${directory.path}/custom');
-      expect(details?.files.single.name, 'a.txt');
-      final cached = await DownloadWrapperBinding.parseMagnet('magnet:?xt=urn:btih:$infoHash');
-      expect(cached.data?.torrentPath, saved.path);
-      expect(cached.data?.infoHash, infoHash);
-      expect(DownloadWrapperBinding.deleteTask(seedKey).code, DwReason.none);
-      final addedFromArchive = DownloadWrapperBinding.addTorrentTask(
-        savePath: '${directory.path}/custom',
-        torrentFile: cached.data?.torrentPath,
-        infoHash: cached.data?.infoHash,
-      );
-      expect(addedFromArchive.isSuccess, isTrue, reason: addedFromArchive.message);
-      expect(DownloadWrapperBinding.getTask(seedKey).data?.torrentPath, saved.path);
-      expect(DownloadWrapperBinding.deleteTask(seedKey).code, DwReason.none);
-
-      expect(DownloadWrapperBinding.getFiles(directory.path).isSuccess, isTrue);
-
-      expect(DownloadWrapperBinding.deleteTask(key).code, DwReason.none);
-      expect((await deleted.future.timeout(const Duration(seconds: 5))).key, key);
-      expect(DownloadWrapperBinding.listTasks(), isEmpty);
-
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      try {
-        final requested = Completer<void>();
-        server.listen((request) {
-          if (!requested.isCompleted) requested.complete();
-          request.response.contentLength = 2;
-          request.response.write('ok');
-          unawaited(request.response.close());
-        });
-        final mobileUrl = 'http://127.0.0.1:${server.port}/mobile';
-        final mobileKey = TaskKey(clientId: 'bridge-test', keyType: kKeyTypeHttp, naturalKey: mobileUrl);
-        expect(
-          DownloadWrapperBinding.addTask(savePath: '${directory.path}/download', url: mobileUrl).isSuccess,
-          isTrue,
-        );
-        expect(DownloadWrapperBinding.getTask(mobileKey).data?.snapshot.status, TaskStatus.queued);
-        expect(requested.isCompleted, isFalse);
-        expect(DownloadWrapperBinding.setNetworkPolicy(networkType: 2, allowMobileData: true), 0);
-        await requested.future.timeout(const Duration(seconds: 5));
-      } finally {
-        DownloadWrapperBinding.destroy();
-        await server.close(force: true);
-      }
-    } finally {
-      DownloadWrapperBinding.destroy();
-      await directory.delete(recursive: true);
-    }
-  }, skip: Platform.environment['DW_LIB_PATH'] == null);
-  test('HTTP 分片通过回调更新，暂停并重启服务后从数据库还原', () async {
-    final dir = await Directory.systemTemp.createTemp('parts-');
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    const size = 9 * 1024 * 1024;
-    final url = 'http://127.0.0.1:${server.port}/sample.bin';
-    final key = TaskKey(clientId: 'parts', keyType: kKeyTypeHttp, naturalKey: url);
-    final release = Completer<void>();
-    server.listen((request) async {
-      final range = request.headers.value('range')!.substring(6).split('-').map(int.parse).toList();
-      final length = range.last - range.first + 1;
-      final response = request.response;
-      response.statusCode = 206;
-      response.headers.set('etag', '"sample"');
-      response.headers.set('content-range', 'bytes ${range.first}-${range.last}/$size');
-      response.contentLength = length;
-      try {
-        final first = length.clamp(0, 65536);
-        response.add(Uint8List(first));
-        await response.flush();
-        if (length > first) {
-          await release.future;
-          response.add(Uint8List(length - first));
-        }
-        await response.close();
-      } on IOException {
-        // 暂停时引擎主动断开未完成的分片。
-      }
     });
-    Future<void> start() async {
-      DownloadWrapperBinding.initialize();
-      expect(await DownloadWrapperBinding.setConfig(clientId: 'parts', documentPath: dir.path), 0);
+
+    tearDown(() async {
+      Binding.destroy();
+      await origin.close(force: true);
+      await dir.delete(recursive: true);
+    });
+
+    Future<void> boot({bool online = true, int ratio = 0, bool share = true}) async {
+      expect(await Binding.setNetworkPolicy(networkType: online ? 1 : 0, allowMobileData: false), 0);
+      expect(
+        await Binding.setConfig(
+          clientId: 'ffi',
+          documentPath: dir.path,
+          loopbackOnly: true,
+          maxRetries: 0,
+          seedRatioLimit: ratio,
+          seedingEnabled: share,
+        ),
+        0,
+      );
     }
 
-    TaskSnapshot read() => DownloadWrapperBinding.getTask(key).data!.snapshot;
-    try {
-      await start();
-      final live = Completer<TaskSnapshot>();
-      DownloadWrapperBinding.setProgressCallback((s) {
-        if (!live.isCompleted &&
-            s.httpParts.length == 3 &&
-            s.httpParts.every((part) => part.downloaded > 0) &&
-            s.downloadRateHistory.isNotEmpty) {
-          live.complete(s);
-        }
-      });
-      expect(DownloadWrapperBinding.addTask(savePath: '${dir.path}/download', url: url).isSuccess, isTrue);
-      final active = await live.future.timeout(const Duration(seconds: 8));
-      expect(active.downloadRateHistory, hasLength(100));
-      expect(active.uploadRateHistory, isEmpty);
-      expect(DownloadWrapperBinding.pauseTask(key).code, DwReason.none);
-      final paused = read();
-      expect(paused.status, TaskStatus.paused);
-      expect(paused.httpParts.map((p) => p.downloaded), [65536, 65536, 65536]);
-      DownloadWrapperBinding.destroy();
-      await start();
-      final restored = read();
-      expect(restored.status, TaskStatus.paused);
-      expect(
-        restored.httpParts.map((p) => (p.start, p.end, p.downloaded)),
-        paused.httpParts.map((p) => (p.start, p.end, p.downloaded)),
-      );
-      expect(restored.downloadRateHistory, paused.downloadRateHistory);
-      release.complete();
-      expect(DownloadWrapperBinding.resumeTask(key).code, DwReason.none);
-      for (var i = 0; i < 100 && read().status != TaskStatus.completed; i++) {
+    Future<void> add(String link) async {
+      final r = await Binding.addTask(url: link, savePath: dir.path);
+      expect(r.code, 0, reason: r.message);
+    }
+
+    Future<List<TaskSnapshot>> waitFor(TaskStatus expected) async {
+      var tasks = <TaskSnapshot>[];
+      for (var i = 0; i < 120; i++) {
+        tasks = await Binding.listTasks();
+        if (tasks.isNotEmpty && tasks.every((s) => s.status == expected)) return tasks;
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
-      final done = read();
-      expect(done.status, TaskStatus.completed);
-      expect(done.httpParts, hasLength(3));
-      expect(done.httpParts.every((p) => p.downloaded == p.end - p.start), isTrue);
-    } finally {
-      if (!release.isCompleted) release.complete();
-      DownloadWrapperBinding.destroy();
-      await server.close(force: true);
-      await dir.delete(recursive: true);
+      fail('等待 $expected 超时，当前为 ${tasks.map((s) => (s.status, s.lastError, s.totalDone))}');
     }
-  }, skip: Platform.environment['DW_LIB_PATH'] == null);
-  test('HTTP 重定向后连接失败，错误链同时写入回调和引擎日志', () async {
-    final dir = await Directory.systemTemp.createTemp('http-log-');
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final target = 'http://127.0.0.1:${closed.port}/file';
-    await closed.close();
-    server.listen((request) {
-      request.response.statusCode = 302;
-      request.response.headers.set('Location', target);
-      unawaited(request.response.close());
+
+    test('拒绝未支持的代理配置，不回退直连', () async {
+      expect(await Binding.setConfig(clientId: 'ffi', documentPath: dir.path, proxy: const {'type': 'http'}), 3);
+      expect((await Binding.addTask(url: '$base/a', savePath: dir.path)).isSuccess, isFalse);
+      expect(calls, 0);
     });
-    final url = 'http://127.0.0.1:${server.port}/redirect';
-    try {
-      DownloadWrapperBinding.initialize();
-      expect(await DownloadWrapperBinding.setConfig(clientId: 'diagnostics', documentPath: dir.path), 0);
-      final failure = Completer<TaskSnapshot>();
-      DownloadWrapperBinding.setProgressCallback((s) {
-        if (s.status == TaskStatus.error && !failure.isCompleted) failure.complete(s);
-      });
-      expect(DownloadWrapperBinding.addTask(savePath: '${dir.path}/download', url: url).isSuccess, isTrue);
-      final failed = await failure.future.timeout(const Duration(seconds: 8));
-      expect(failed.lastError, contains(' -> '));
-      DownloadWrapperBinding.destroy();
-      final logs = Directory('${dir.path}/application/logs')
-          .listSync()
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.jsonl'))
-          .expand((f) => f.readAsLinesSync())
-          .map(jsonDecode)
-          .cast<Map<String, dynamic>>()
-          .toList();
-      final error = logs.firstWhere((e) => e['operation'] == 'http_network');
-      // 重定向过程只记录 DEBUG。通过最终连接失败的端口确认已跟随 302。
-      expect(error['detail'], contains('127.0.0.1:${Uri.parse(target).port}'));
-      expect(error['stage'], 'send');
-      expect(error['is_connect'], true);
-      expect(error['url'], url);
-      expect(error['range'], 'bytes=0-0');
-      expect(error['root_cause'], isNotEmpty);
-      expect(failed.lastError, contains(error['root_cause']));
-      expect(error['elapsed_ms'], isA<int>());
-    } finally {
-      DownloadWrapperBinding.destroy();
-      await server.close(force: true);
-      await dir.delete(recursive: true);
-    }
+
+    test('离线及蜂窝限制，按地址区分同名文件，删除和清理语义不同', () async {
+      await boot(online: false);
+      await Future.wait([add('$base/a.bin?s=1'), add('$base/a.bin?s=2'), add('$base/a.bin?s=1')]);
+      final pending = await Binding.listTasks();
+      expect(pending, hasLength(2));
+      expect(pending.map((s) => s.name).toSet(), hasLength(2));
+      expect(pending.map((s) => s.key.kernelId).toSet(), hasLength(2));
+      expect(await Binding.setNetworkPolicy(networkType: 2, allowMobileData: false), 0);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(calls, 0);
+      expect(await Binding.setNetworkPolicy(networkType: 2, allowMobileData: true), 0);
+      final tasks = await waitFor(TaskStatus.completed);
+      final local = await Binding.getFiles(dir.path);
+      expect(local.code, 0, reason: local.message);
+      final outputs = local.data!.where((f) => !f.isDirectory);
+      expect(outputs.map((f) => f.taskKey), unorderedEquals(tasks.map((t) => t.key)));
+      expect(outputs.every((f) => f.totalDone == body.length), isTrue);
+      for (final t in tasks) {
+        expect(t.totalDone, body.length);
+        final d = await Binding.getTask(t.key);
+        expect(d.code, 0, reason: d.message);
+        expect(d.data!.snapshot.key, t.key);
+        expect(d.data!.snapshot.connections, isNotNull);
+        expect(d.data!.snapshot.shareLabel, isNull);
+        final file = File(d.data!.files.single.fullPath);
+        expect(await file.readAsBytes(), body);
+        final purge = t == tasks.first;
+        expect((await Binding.deleteTask(t.key, deleteFiles: purge)).code, DwReason.none);
+        expect(await file.exists(), !purge);
+      }
+      expect(await Binding.listTasks(), isEmpty);
+    });
+
+    test('暂停后重启，保持任务号与用户意图，恢复后实际下载', () async {
+      await boot(online: false);
+      await add('$base/resume.bin');
+      final key = (await Binding.listTasks()).single.key;
+      expect((await Binding.pauseTask(key)).code, DwReason.none);
+      Binding.destroy();
+      await boot();
+      final item = (await Binding.listTasks()).single;
+      expect(item.key, key);
+      expect(item.status, TaskStatus.paused);
+      expect(calls, 0);
+      expect((await Binding.resumeTask(key)).code, DwReason.none);
+      await waitFor(TaskStatus.completed);
+      expect(await File(p.join(dir.path, item.name)).readAsBytes(), body);
+    });
+
+    test('503 失败后手动继续，不新建实例', () async {
+      status = 503;
+      await boot();
+      await add('$base/fail.bin');
+      final key = (await waitFor(TaskStatus.error)).single.key;
+      status = 200;
+      expect((await Binding.resumeTask(key)).code, DwReason.none);
+      expect((await waitFor(TaskStatus.completed)).single.key, key);
+    });
+
+    test('上传与下载独立设置，共享限速版本跨重启保留', () async {
+      await boot();
+      for (final up in [true, false]) {
+        final r = await Binding.setLimit(upload: up, bytesPerSecond: 131072);
+        expect(r.code, 0, reason: r.message);
+      }
+      Binding.destroy();
+      await boot();
+      for (final up in [true, false]) {
+        expect((await Binding.getLimit(upload: up)).data, 131072);
+        final r = await Binding.setLimit(upload: up, bytesPerSecond: 0);
+        expect((await Binding.getLimit(upload: up)).data, 0);
+        expect(r.code, 0, reason: r.message);
+      }
+    });
+
+    test('无效种子保留 Rust 参数错误码，不创建任务', () async {
+      await boot(online: false);
+      final file = File(p.join(dir.path, 'invalid.torrent'));
+      await file.writeAsString('invalid');
+      expect((await Binding.parseTorrentFile(file.path)).code, 3);
+      expect(await Binding.listTasks(), isEmpty);
+    });
+
+    test('纯 v2 与混合种子预览和添加', () async {
+      await boot(online: false);
+      for (final hybrid in [false, true]) {
+        final name = hybrid ? 'h' : 'v';
+        final file = File(p.join(dir.path, '$name.torrent'));
+        await file.writeAsBytes([
+          ...ascii.encode('d4:infod9:file treed1:${name}d0:d6:lengthi1e11:pieces root32:'),
+          ...sha256.convert([120]).bytes,
+          ...ascii.encode('eee'),
+          if (hybrid) ...ascii.encode('6:lengthi1e'),
+          ...ascii.encode('12:meta versioni2e4:name1:${name}12:piece lengthi16384e'),
+          if (hybrid) ...[
+            ...ascii.encode('6:pieces20:'),
+            ...sha1.convert([120]).bytes,
+          ],
+          ...ascii.encode('e12:piece layersdee'),
+        ]);
+        final preview = await Binding.parseTorrentFile(file.path);
+        expect(preview.code, 0, reason: preview.message);
+        expect(preview.data!.files.single.name, name);
+        final r = await Binding.addTorrentTask(torrentFile: file.path, savePath: dir.path);
+        expect(r.code, 0, reason: r.message);
+      }
+      expect((await Binding.listTasks()).map((t) => t.name), unorderedEquals(['h', 'v']));
+    });
+
+    test('ED2K、磁链和种子恢复，切换分享策略，种子原件移除后仍可读取归档', () async {
+      await boot(online: false);
+      final info = [
+        ...ascii.encode('d6:lengthi1e4:name1:x12:piece lengthi16384e6:pieces20:'),
+        ...sha1.convert([120]).bytes,
+        101,
+      ];
+      final file = File(p.join(dir.path, 'sample.torrent'));
+      await file.writeAsBytes([...ascii.encode('d4:info'), ...info, 101]);
+      final preview = await Binding.parseTorrentFile(file.path);
+      expect(preview.code, 0, reason: preview.message);
+      expect(preview.data!.files.single.name, 'x');
+      final rejected = await Binding.addTorrentTask(torrentFile: file.path, savePath: dir.path, fileIndexes: []);
+      expect(rejected.code, 3);
+      final added = await Binding.addTorrentTask(
+        torrentFile: file.path,
+        infoHash: preview.data!.infoHash,
+        savePath: dir.path,
+      );
+      expect(added.code, 0, reason: added.message);
+      await file.delete();
+      await add('magnet:?xt=urn:btih:${sha1.convert(info)}');
+      await add('ed2k://|file|a|1|BDE52CB31DE33E46245E05FBDBD6FB24|/');
+      final first = await Binding.listTasks();
+      expect(first.map((s) => s.key.keyType), unorderedEquals([kKeyTypeBt, kKeyTypeBt, kKeyTypeEd2k]));
+      await boot(online: false, ratio: 3, share: false);
+      Binding.destroy();
+      await boot(online: false, ratio: 3, share: false);
+      final second = await Binding.listTasks();
+      expect(second.map((s) => s.key), unorderedEquals(first.map((s) => s.key)));
+      expect(second.every((s) => s.share == 'Stopped'), isTrue);
+      await boot(online: false);
+      for (final item in second) {
+        expect(item.status, isNot(TaskStatus.error), reason: item.lastError);
+        final d = await Binding.getTask(item.key);
+        expect(d.code, 0, reason: d.message);
+        expect(d.data!.snapshot.shareLabel, isNotNull);
+        expect(d.data!.snapshot.share, isNot('Stopped'));
+        if (item.name == 'x') {
+          expect(await File(d.data!.torrentPath).exists(), isTrue);
+          expect(d.data!.files.single.name, 'x');
+        }
+        expect((await Binding.deleteTask(item.key)).code, DwReason.none);
+      }
+    });
   }, skip: Platform.environment['DW_LIB_PATH'] == null);
 }

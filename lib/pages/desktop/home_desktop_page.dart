@@ -1,12 +1,14 @@
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassButton, GlassButtonStyle, LiquidRoundedRectangle;
 
 import '../../components/zodiac_avatar.dart';
 import '../../diagnostics/render_diagnostics.dart';
 import '../../download_compact_page.dart';
+import '../../file_compact_page.dart';
 import '../../settings_manager.dart';
 import '../../utils/nickname_util.dart';
 import '../../settings_page.dart';
@@ -59,7 +61,7 @@ class _HomeDesktopPageState extends State<HomeDesktopPage> {
                   ),
                   Expanded(
                     child: switch (index) {
-                      1 => const DesktopFileBrowser(),
+                      1 => kIsWeb ? const FileCompactPage() : const DesktopFileBrowser(),
                       2 => const SettingsBody(),
                       _ => const DownloadCompactPage(desktop: true),
                     },
@@ -120,7 +122,7 @@ class _Sidebar extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(height: compact && Platform.isMacOS ? 36 : 6),
+                SizedBox(height: compact && !kIsWeb && Platform.isMacOS ? 36 : 6),
                 Align(
                   alignment: compact ? Alignment.center : Alignment.centerRight,
                   child: SizedBox(width: compact ? 40 : 32, child: toggleButton),
@@ -176,7 +178,7 @@ class _GuestProfile extends StatelessWidget {
       listenable: settings,
       builder: (context, _) {
         final nickname = settings.nickname.trim();
-        final name = nickname.isEmpty ? '未登录' : zodiacDisplayName(nickname);
+        final name = nickname.isEmpty ? '未登录' : nickname;
         final avatar = ZodiacAvatar(
           key: const ValueKey('guest-avatar'),
           animal: Zodiac.forName(name),

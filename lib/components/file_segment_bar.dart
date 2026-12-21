@@ -30,7 +30,6 @@ class FileSegmentBar extends StatelessWidget {
           segments: file.segments,
           track: colors.mutedSurface,
           downloaded: color,
-          failed: colors.error,
         ),
       ),
     );
@@ -44,14 +43,12 @@ class _FileSegmentsPainter extends CustomPainter {
     required this.segments,
     required this.track,
     required this.downloaded,
-    required this.failed,
   });
 
   final int total;
   final List<FileSegment> segments;
   final Color track;
   final Color downloaded;
-  final Color failed;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -61,12 +58,11 @@ class _FileSegmentsPainter extends CustomPainter {
     canvas.clipRRect(RRect.fromRectAndRadius(bounds, const Radius.circular(2)));
     canvas.drawRect(bounds, paint);
     for (final segment in segments) {
-      if (segment.status == FileSegmentStatus.notDownloaded) continue;
-      // Wrapper 返回闭区间，先限制上界再转换为右开区间。
+      if (segment.status == FileSegmentStatus.pending) continue;
       final start = segment.start.clamp(0, total);
-      final end = segment.end.clamp(-1, total - 1) + 1;
+      final end = segment.end.clamp(0, total);
       if (end <= start) continue;
-      paint.color = segment.status == FileSegmentStatus.downloaded ? downloaded : failed;
+      paint.color = downloaded;
       canvas.drawRect(Rect.fromLTRB(size.width * start / total, 0, size.width * end / total, size.height), paint);
     }
     canvas.restore();
@@ -77,6 +73,5 @@ class _FileSegmentsPainter extends CustomPainter {
       total != oldDelegate.total ||
       track != oldDelegate.track ||
       downloaded != oldDelegate.downloaded ||
-      failed != oldDelegate.failed ||
       !listEquals(segments, oldDelegate.segments);
 }

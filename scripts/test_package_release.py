@@ -10,7 +10,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from package_release import (ANDROID, PROJECT, check_apk, check_bundle, package_apple,
+from fetch_native_libs import INSTALL_TARGETS, install_file
+from package_release import (ANDROID, PROJECT, check_apk, check_apple_engine, check_bundle, package_apple,
                              package_universal, package_windows, windows_version)
 
 
@@ -24,11 +25,43 @@ class PackageTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
+    def test_native_sync_rejects_incompatible_library_before_copy(self):
+        lib = self.root / 'download.dll'
+        destination = self.root / 'native' / lib.name
+        for data in (b'', b'init\0destroy\0', b'engine_start\0', b'_engine_stop\0'):
+            lib.write_bytes(data)
+            with self.assertRaises(ValueError):
+                install_file(lib, destination)
+            self.assertFalse(destination.exists())
+        lib.write_bytes(b'_engine_start\0_engine_stop\0')
+        install_file(lib, destination)
+        self.assertEqual(destination.read_bytes(), lib.read_bytes())
+
+    def test_desktop_sync_does_not_overwrite_tracked_runner_libraries(self):
+        for target in ('linux', 'windows'):
+            entries = INSTALL_TARGETS[target]
+            self.assertEqual({entry['asset'] for entry in entries}, {f'{target}-x64', f'{target}-arm64'})
+            for entry in entries:
+                self.assertEqual(entry['dest'], f"{target}/native/{entry['lib']}")
+
+    def test_ios_linker_preserves_only_lifecycle_entries(self):
+        flags = (PROJECT / 'ios/Flutter/native.xcconfig').read_text().split()
+        self.assertEqual({flag for flag in flags if flag.startswith('-Wl,-u,_')},
+                         {'-Wl,-u,_engine_start', '-Wl,-u,_engine_stop'})
+
+    @patch('package_release.subprocess.check_output')
+    def test_apple_exports_required_on_each_arch(self, nm):
+        nm.return_value = '_engine_start\n_engine_stop\n'
+        check_apple_engine('Runner', ['arm64'])
+        nm.side_effect = [nm.return_value, '_engine_start\n']
+        with self.assertRaisesRegex(ValueError, 'x86_64.*_engine_stop'):
+            check_apple_engine('engine.dylib', ['arm64', 'x86_64'])
+
     def apk(self, omit=None):
         path = self.root / 'app.apk'
         with zipfile.ZipFile(path, 'w') as apk:
             for abi, arch in ANDROID.items():
-                for lib in ['libapp.so', 'libflutter.so', f'download-android-{arch}.so']:
+                for lib in ['libapp.so', 'libflutter.so', 'libdownload_kernel.so']:
                     if lib != omit:
                         apk.writestr(f'lib/{abi}/{lib}', elf(arch))
         return path
@@ -43,7 +76,7 @@ class PackageTests(unittest.TestCase):
 
     def test_android_missing_engine(self):
         with self.assertRaises(KeyError):
-            check_apk(self.apk(omit='download-android-x64.so'))
+            check_apk(self.apk(omit='libdownload_kernel.so'))
 
     def test_windows_version(self):
         spec = self.root / 'pubspec.yaml'
@@ -77,9 +110,11 @@ class PackageTests(unittest.TestCase):
     def make_bundle(self, target, arch):
         root = self.root / target / arch
         windows = target == 'windows'
-        name = f"download-{target}-{arch}.{'dll' if windows else 'so'}"
-        with (PROJECT / target / 'runner' / name).open('rb') as source:
-            header = source.read(4096)
+        name = f"download-kernel-{target}-{arch}.{'dll' if windows else 'so'}"
+        header = elf(arch)
+        if windows:
+            machine = {'arm64': 0xAA64, 'x64': 0x8664}[arch]
+            header = b'MZ' + bytes(58) + (64).to_bytes(4, 'little') + b'PE\0\0' + machine.to_bytes(2, 'little')
         for filename in ('data/icudtl.dat', 'data/flutter_assets/AssetManifest.bin',
                          'download_app.exe' if windows else 'download_app',
                          'flutter_windows.dll' if windows else 'lib/libflutter_linux_gtk.so',

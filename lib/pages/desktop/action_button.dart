@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -14,7 +16,7 @@ class DesktopOpenAction {
   const DesktopOpenAction({required this.isDirectory, required this.resolvePath});
 
   final bool isDirectory;
-  final String Function() resolvePath;
+  final FutureOr<String> Function() resolvePath;
   static const icon = CupertinoIcons.folder;
   String get label => isDirectory ? '打开文件夹' : '打开文件';
 
@@ -27,23 +29,20 @@ class DesktopOpenAction {
 
   Future<bool> _open(String path) async {
     if (Platform.isLinux) return (await Process.run('xdg-open', [path])).exitCode == 0;
-    try {
-      return await const MethodChannel('leopard/storage')
-              .invokeMethod<bool>(isDirectory ? 'openFolder' : 'openFile', path) ==
-          true;
-    } on MissingPluginException {
-      // 热重载无法更新旧版 macOS Runner 的原生通道。只在缺少方法时回退，避免重复打开。
-      if (!Platform.isMacOS) rethrow;
-      final result = await Process.run('/usr/bin/open', [path]);
-      if (result.exitCode != 0) rethrow;
-      return true;
-    }
+    return await const MethodChannel('leopard/storage')
+            .invokeMethod<bool>(isDirectory ? 'openFolder' : 'openFile', path) ==
+        true;
   }
 
   Future<void> run(BuildContext context) async {
+    if (kIsWeb) {
+      GlassToast.show(context, message: '请在下载设备上打开文件');
+      return;
+    }
     var message = isDirectory ? '无法打开文件夹，请检查目录是否存在或有访问权限' : '无法打开文件，请检查文件和默认应用';
     try {
-      final path = resolvePath();
+      final path = await resolvePath();
+      if (!context.mounted) return;
       if (!p.isAbsolute(path)) {
         message = '路径无效，请刷新列表后重试';
       } else if (await _open(path)) {

@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
-import 'engine/download_wrapper_binding.dart';
+import 'engine/download_engine_binding.dart';
 import 'log_manager.dart';
 import 'settings_manager.dart';
 
@@ -40,7 +41,8 @@ class NetworkManager {
   NetworkType _currentType = NetworkType.wifi;
   NetworkType get currentType => _currentType;
 
-  ({int networkType, bool allowMobileData})? _syncedPolicy;
+  ({int networkType, bool allowMobileData})? _requestedPolicy;
+  int _policyVersion = 0;
 
   /// App 当前是否允许发起下载操作。
   bool _allowed = true;
@@ -48,7 +50,8 @@ class NetworkManager {
 
   /// 初始化：检测初始网络状态并启动监听
   Future<void> initialize() async {
-    // 桌面平台无蜂窝网络，跳过监听
+    // Web 控制的是远端服务，不应将浏览器网络状态作为下载策略。
+    if (kIsWeb) return;
     if (_isDesktop) {
       LogManager.instance.i('[NETWORK] 桌面平台，跳过网络监听');
       return;
@@ -57,7 +60,8 @@ class NetworkManager {
     // 检测初始网络状态
     final results = await _connectivity.checkConnectivity();
     if (!identical(_instance, this)) return;
-    _onConnectivityChanged(results);
+    await _onConnectivityChanged(results);
+    if (!identical(_instance, this)) return;
 
     // 监听后续变更
     _subscription = _connectivity.onConnectivityChanged.listen(_onConnectivityChanged);
@@ -73,12 +77,12 @@ class NetworkManager {
   }
 
   /// 网络类型变更处理
-  void _onConnectivityChanged(List<ConnectivityResult> results) {
+  Future<void> _onConnectivityChanged(List<ConnectivityResult> results) {
     _currentType = _classify(results);
-    _syncDownloadPolicy();
+    return _syncDownloadPolicy();
   }
 
-  void _syncDownloadPolicy() {
+  Future<void> _syncDownloadPolicy() async {
     _allowed = _shouldAllowDownload(_currentType);
     final nativeType = switch (_currentType) {
       NetworkType.wifi => 1,
@@ -87,15 +91,22 @@ class NetworkManager {
     };
     final allowMobileData = SettingsManager.instance.mobileNetworkEnabled ?? false;
     final policy = (networkType: nativeType, allowMobileData: allowMobileData);
-    if (_syncedPolicy == policy) return;
+    if (_requestedPolicy == policy) return;
 
-    final code = DownloadWrapperBinding.setNetworkPolicy(networkType: nativeType, allowMobileData: allowMobileData);
+    // 绑定层串行下发配置，先记录已请求值，避免 Wi-Fi → 蜂窝 → Wi-Fi 漏掉最后一次切换。
+    _requestedPolicy = policy;
+    final version = ++_policyVersion;
+    final code = await DownloadEngineBinding.setNetworkPolicy(
+      networkType: nativeType,
+      allowMobileData: allowMobileData,
+    );
+    if (!identical(_instance, this) || version != _policyVersion) return;
     final details = 'type=${_currentType.name} network_type=$nativeType allow_mobile_data=$allowMobileData';
     if (code != 0) {
+      _requestedPolicy = null;
       LogManager.instance.e('[NETWORK] 网络策略下发失败 $details code=$code');
       return;
     }
-    _syncedPolicy = policy;
     LogManager.instance.i('[NETWORK] 网络策略已更新 $details allowed=$_allowed');
   }
 
@@ -122,8 +133,8 @@ class NetworkManager {
 
   /// 用户偏好变更时重新评估（由 SettingsManager 调用）
   void reevaluate() {
-    if (_isDesktop) return;
-    _syncDownloadPolicy();
+    if (kIsWeb || _isDesktop) return;
+    unawaited(_syncDownloadPolicy());
   }
 
   bool get _isDesktop => Platform.isMacOS || Platform.isWindows || Platform.isLinux;

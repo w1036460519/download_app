@@ -231,7 +231,7 @@ Future<Set<String>> permanentDeletePaths(List<TaskFile> files) async {
         paths.add(file.fullPath);
       }
     } on Exception catch (error) {
-      LogManager.instance.w('检测回收站失败 ${file.fullPath} $error');
+      LogManager.instance.w('[文件] 检测回收站失败 directory=${file.isDirectory} type=${error.runtimeType}');
     }
   }
   return paths;

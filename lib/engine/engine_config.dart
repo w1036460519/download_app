@@ -1,14 +1,13 @@
-import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../playback_history.dart';
 import '../local_store.dart';
-
 import '../log_manager.dart';
 import '../settings_manager.dart';
-import 'download_wrapper_binding.dart';
+import 'download_engine_binding.dart';
 
 enum BtProxyType {
   none('关闭'),
@@ -17,253 +16,305 @@ enum BtProxyType {
 
   const BtProxyType(this.label);
   final String label;
-
-  bool get supportsCredentials => this == socks5 || this == http;
 }
 
-/// 引擎配置管理器
-///
-/// 继承 ChangeNotifier，持有所有引擎相关配置字段并自行持久化。
-/// setter 变更后经 400ms 防抖自动下发到 wrapper，设置页 UI 直接绑定本对象，
-/// 组件变更 → setter → 自动下发，无需定时轮询维护。
-///
-/// 与 [SettingsManager] 的职责边界：
-/// - EngineConfig：引擎运行参数（限速、并发、代理、做种），变更需下发 wrapper。
-/// - SettingsManager：应用级设置（主题、路径、排序、通知），不涉及引擎交互。
+/// 下载器共用一份代理配置。是否启用由代理类型决定。
+class ProxySettings {
+  const ProxySettings(this.type, this.host, this.port, this.username, this.password);
+
+  final BtProxyType type;
+  final String host;
+  final int port;
+  final String username;
+  final String password;
+
+  factory ProxySettings.read(LocalStore prefs) {
+    final saved = prefs.getBtProxyType();
+    final type = saved == null ? BtProxyType.none : BtProxyType.values.byName(saved);
+    if (type == BtProxyType.none) return const ProxySettings(BtProxyType.none, '', 0, '', '');
+    final auth = prefs.getProxyAuthEnabled() ?? false;
+    return ProxySettings(
+      type,
+      prefs.getProxyHost() ?? '',
+      prefs.getProxyPort() ?? 0,
+      auth ? prefs.getProxyUsername() ?? '' : '',
+      auth ? prefs.getProxyPassword() ?? '' : '',
+    );
+  }
+
+  String get address {
+    final value = host.trim();
+    if (value.startsWith('[') && value.endsWith(']') && value.contains(':')) {
+      return value.substring(1, value.length - 1);
+    }
+    return value;
+  }
+
+  static bool _validHost(String value) {
+    if (value.isEmpty) return false;
+    if (value.contains(':')) {
+      if (!RegExp(r'^[0-9a-fA-F:.]+$').hasMatch(value)) return false;
+      try {
+        Uri.parseIPv6Address(value);
+        return true;
+      } on FormatException {
+        return false;
+      }
+    }
+    if (RegExp(r'^[\d.]+$').hasMatch(value)) {
+      final parts = value.split('.');
+      return parts.length == 4 &&
+          parts.every((v) => v.length <= 3 && (int.tryParse(v) ?? 256) < 256 && (v == '0' || !v.startsWith('0')));
+    }
+    // URL 解析器会尝试把以十进制或十六进制标签结尾的主机解释成 IPv4。
+    final domain = value.endsWith('.') ? value.substring(0, value.length - 1) : value;
+    final parts = domain.split('.');
+    if (RegExp(r'^(?:[0-9]+|0[xX][0-9a-fA-F]*)$').hasMatch(parts.last)) return false;
+    final label = RegExp(r'^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$');
+    return domain.length <= 253 && parts.every(label.hasMatch);
+  }
+
+  String? get error {
+    if (type == BtProxyType.none) return null;
+    if (!_validHost(address)) return '请输入域名或 IP 地址，不要包含协议、端口或路径';
+    if (port < 1 || port > 65535) return '请输入 1–65535 之间的端口';
+    if (username.isEmpty != password.isEmpty) return '用户名和密码需要同时填写或同时留空';
+    final control = RegExp(r'[\x00-\x1f\x7f-\x9f]');
+    if (control.hasMatch(username) || control.hasMatch(password)) return '用户名和密码不能包含控制字符';
+    if (type == BtProxyType.http && username.contains(':')) return 'HTTP 代理用户名不能包含冒号';
+    if (type == BtProxyType.socks5 && (utf8.encode(username).length > 255 || utf8.encode(password).length > 255)) {
+      return 'SOCKS5 用户名和密码各不能超过 255 字节';
+    }
+    return null;
+  }
+
+  Map<String, Object?>? get request {
+    if (type == BtProxyType.none) return null;
+    final message = error;
+    if (message != null) throw FormatException(message);
+    return {
+      'type': type.name,
+      'host': address,
+      'port': port,
+      if (username.isNotEmpty) 'username': username,
+      if (password.isNotEmpty) 'password': password,
+    };
+  }
+}
+
+/// 设置页和启动恢复共用校验规则。
+bool isValidTracker(String value) {
+  if (RegExp(r'[\s\x00-\x1f\x7f-\x9f]').hasMatch(value)) return false;
+  final uri = Uri.tryParse(value);
+  return uri != null &&
+      const {'udp', 'http', 'https'}.contains(uri.scheme) &&
+      uri.host.isNotEmpty &&
+      (!uri.hasPort || (uri.port >= 1 && uri.port <= 65535));
+}
+
+/// 设置写入以管理服务的回执为准。
+/// 本地偏好保留完整选项，引擎实际接收的字段见 [apply]。
 class EngineConfig extends ChangeNotifier {
   EngineConfig._();
 
   static EngineConfig? _instance;
   static EngineConfig get instance => _instance ??= EngineConfig._();
 
-  // ========== 引擎内部常量（非用户配置） ==========
-
-  /// 单连接分片数
-
-  /// 单分片最大重试次数
+  /// HTTP 分片首次请求失败后，可以再试的次数。
   static const int _maxRetries = 10;
 
-  /// 设置变更合并窗口：滑动条连续拖动只在停手后下发一次
-  static const Duration _debounce = Duration(milliseconds: 400);
-
-  // ========== SharedPreferences 键名 ==========
-
-  // ========== 内部状态 ==========
-
   LocalStore? _prefs;
-  Timer? _pending;
 
-  /// 引擎工作目录（数据库、临时文件等）
+  /// 引擎在此目录下保存数据库、日志和种子。下载文件另存到任务指定的目录。
   String? _documentsDir;
 
-  // ========== 配置字段 ==========
-
-  /// 隐藏设置项后统一使用 20 个并发下载和不限下载速度。
+  /// 下载并发数固定为 20。
   static const int _maxConcurrentDownloads = 20;
-  static const int _downloadRateLimit = 0;
 
-  /// 全局上传限速（KB/s，仅 BT 做种生效）；0 = 不限速
-  int _uploadRateLimitKbps = 0;
-  int get uploadRateLimitKbps => _uploadRateLimitKbps;
-  set uploadRateLimitKbps(int value) {
-    final clamped = value < 0 ? 0 : value;
-    if (_uploadRateLimitKbps == clamped) return;
-    _uploadRateLimitKbps = clamped;
-    _prefs?.setUploadRateLimit(clamped);
-    _scheduleApply();
-  }
-
-  /// BT 做种分享倍率，默认 3 倍。
-  int _seedRatioLimit = 3;
+  /// BT 与 ED2K 共用分享策略，0 表示不限。
+  int _seedRatioLimit = 0;
   int get seedRatioLimit => _seedRatioLimit;
-  set seedRatioLimit(int value) {
-    final ratio = value.clamp(3, 10);
-    if (_seedRatioLimit == ratio) return;
-    _seedRatioLimit = ratio;
-    _prefs?.setSeedRatioLimit(ratio);
-    _scheduleApply();
-  }
-
-  /// 是否启用做种（分享）
   bool _seedingEnabled = true;
   bool get seedingEnabled => _seedingEnabled;
-  set seedingEnabled(bool value) {
-    if (_seedingEnabled == value) return;
-    _seedingEnabled = value;
-    _prefs?.setSeedingEnabled(value);
-    _scheduleApply();
+
+  Future<void> saveSharing({required int ratio, required bool enabled}) async {
+    if (ratio < 0 || ratio > 10 || proxyError != null) throw StateError('分享参数无效');
+    if (await _apply(_proxy, ratio: ratio, sharing: enabled) != 0) throw StateError('分享设置未完全生效');
+    _seedingEnabled = enabled;
+    _seedRatioLimit = ratio;
+    notifyListeners();
+    final prefs = _prefs!;
+    if (!await prefs.setSeedRatioLimit(ratio) || !await prefs.setSeedingEnabled(enabled)) {
+      throw StateError('无法保存分享设置');
+    }
   }
 
-  BtProxyType _btProxyType = BtProxyType.none;
-  BtProxyType get btProxyType => _btProxyType;
+  final _limits = <bool, int>{};
+  int? limit(bool upload) => _limits[upload];
 
-  void saveBtProxy(BtProxyType type, String host, int port, String username, String password) {
-    _btProxyType = type;
-    _prefs?.setBtProxyType(type.name);
-    proxyEnabled = type == BtProxyType.http;
-    proxyHost = host;
-    proxyPort = port;
-    proxyAuthEnabled = type.supportsCredentials && (username.isNotEmpty || password.isNotEmpty);
-    proxyUsername = username;
-    proxyPassword = password;
-    _scheduleApply();
+  Future<void> saveLimit(bool upload, int bytesPerSecond) async {
+    final result = await DownloadEngineBinding.setLimit(upload: upload, bytesPerSecond: bytesPerSecond);
+    if (!result.isSuccess) throw StateError(result.message);
+    _limits[upload] = bytesPerSecond;
+    notifyListeners();
   }
 
-  /// 代理开关
-  bool _proxyEnabled = false;
-  bool get proxyEnabled => _proxyEnabled;
-  set proxyEnabled(bool value) {
-    if (_proxyEnabled == value) return;
-    _proxyEnabled = value;
-    _prefs?.setProxyEnabled(value);
-    _scheduleApply();
+  ProxySettings _proxy = const ProxySettings(BtProxyType.none, '', 0, '', '');
+  String? _proxyReadError;
+  String? get proxyError =>
+      _proxyReadError ?? _proxy.error ?? (_proxy.type == BtProxyType.none ? null : '当前内核不支持下载代理。关闭代理后将直接连接下载来源。');
+  BtProxyType get btProxyType => _proxy.type;
+  String get proxyHost => _proxy.host;
+  int get proxyPort => _proxy.port;
+  String get proxyUsername => _proxy.username;
+  String get proxyPassword => _proxy.password;
+
+  /// 启动遇到无效的代理配置时，只能在用户明确同意后关闭。
+  Future<void> disableProxy() async {
+    final prefs = await LocalStore.instance;
+    if (!await prefs.setBtProxyType(BtProxyType.none.name)) {
+      throw StateError('无法关闭代理');
+    }
+    _proxyReadError = null;
+    _proxy = ProxySettings(BtProxyType.none, proxyHost, proxyPort, '', '');
+    notifyListeners();
   }
 
-  /// 代理服务器地址
-  String _proxyHost = '';
-  String get proxyHost => _proxyHost;
-  set proxyHost(String value) {
-    if (_proxyHost == value) return;
-    _proxyHost = value;
-    _prefs?.setProxyHost(value);
-    _scheduleApply();
+  DiscoveryNodes _activeNodes = DiscoveryNodes.parse({});
+  DiscoveryNodes? _pendingNodes;
+  DiscoveryNodes get nodes => _pendingNodes ?? _activeNodes;
+  bool get nodesPending => _pendingNodes != null;
+  bool _invalidNodes = false;
+  bool get invalidNodes => _invalidNodes;
+  ValueListenable<InboundStatus?> get inbound => DownloadEngineBinding.inbound;
+  bool get inboundUnavailable {
+    final status = inbound.value;
+    return status != null && [status.bt, status.utp, status.ed2k].contains(InboundState.unavailable);
   }
 
-  /// 代理端口（0 = 不使用）
-  int _proxyPort = 0;
-  int get proxyPort => _proxyPort;
-  set proxyPort(int value) {
-    if (_proxyPort == value) return;
-    _proxyPort = value;
-    _prefs?.setProxyPort(value);
-    _scheduleApply();
+  /// 缺少来源时允许先添加任务，提醒用户如何开始发现节点。
+  String? sourceHint(Iterable<String> links) {
+    if (kIsWeb) return null;
+    if (!_activeNodes.hasEd2k && links.any((link) => link.toLowerCase().startsWith('ed2k://'))) {
+      return nodes.hasEd2k ? '重启应用后启用已保存的 ED2K 来源' : 'ED2K 暂无来源，请在设置中配置 P2P 节点';
+    }
+    if (!_activeNodes.hasDht &&
+        trackers.isEmpty &&
+        links.any((link) {
+          if (!link.toLowerCase().startsWith('magnet:')) return false;
+          return !RegExp(r'(?:^|&)tr=[^&]+', caseSensitive: false).hasMatch(Uri.tryParse(link)?.query ?? '');
+        })) {
+      return nodes.hasDht ? '重启应用后启用已保存的 BT DHT 节点' : '磁链缺少来源，请在设置中添加 Tracker 或 BT DHT 节点';
+    }
+    return null;
   }
 
-  /// 代理认证开关
-  bool _proxyAuthEnabled = false;
-  bool get proxyAuthEnabled => _proxyAuthEnabled;
-  set proxyAuthEnabled(bool value) {
-    if (_proxyAuthEnabled == value) return;
-    _proxyAuthEnabled = value;
-    _prefs?.setProxyAuthEnabled(value);
-    _scheduleApply();
+  // 节点属于 Rust 启动参数。保存不会变更当前会话，也不会重启正在运行的任务。
+  Future<void> saveNodes(DiscoveryNodes value) async {
+    final encoded = jsonEncode(value);
+    final store = await LocalStore.instance;
+    if (!await store.setDiscoveryNodes(encoded)) throw StateError('无法保存节点设置');
+    _pendingNodes = encoded == jsonEncode(_activeNodes) ? null : value;
+    _invalidNodes = false;
+    notifyListeners();
   }
 
-  /// 代理认证用户名
-  String _proxyUsername = '';
-  String get proxyUsername => _proxyUsername;
-  set proxyUsername(String value) {
-    if (_proxyUsername == value) return;
-    _proxyUsername = value;
-    _prefs?.setProxyUsername(value);
-    _scheduleApply();
-  }
-
-  /// 代理认证密码
-  String _proxyPassword = '';
-  String get proxyPassword => _proxyPassword;
-  set proxyPassword(String value) {
-    if (_proxyPassword == value) return;
-    _proxyPassword = value;
-    _prefs?.setProxyPassword(value);
-    _scheduleApply();
+  void _loadNodes(LocalStore store) {
+    _pendingNodes = null;
+    _invalidNodes = false;
+    try {
+      final saved = store.getDiscoveryNodes();
+      _activeNodes = saved == null ? DiscoveryNodes.defaults() : DiscoveryNodes.decode(saved);
+      return;
+    } on FormatException {
+      _invalidNodes = true;
+    } on TypeError {
+      _invalidNodes = true;
+    }
+    _activeNodes = DiscoveryNodes.parse({});
+    LogManager.instance.w('[引擎] 节点配置无效，本次启动已停用引导节点及直连来源');
   }
 
   List<String> _trackers = const [];
   List<String> get trackers => _trackers;
 
   Future<void> saveTrackers(List<String> trackers) async {
-    final List<String> updated = List<String>.unmodifiable(trackers);
+    final updated = List<String>.unmodifiable(trackers.map((s) => s.trim()).where((s) => s.isNotEmpty).toSet());
+    if (!updated.every(isValidTracker)) throw const FormatException('Tracker 地址无效');
     if (listEquals(_trackers, updated)) return;
-    final LocalStore store = await LocalStore.instance;
+    // 保存按钮等待引擎确认，避免窗口已经关闭，后台才发现配置无法应用。
+    if (_documentsDir != null && await _apply(_proxy, trackers: updated) != 0) {
+      throw StateError('Tracker 设置未生效');
+    }
+    final store = await LocalStore.instance;
     if (!await store.setTrackers(updated)) throw StateError('无法保存 Tracker 设置');
     _trackers = updated;
-    _scheduleApply();
-  }
-
-  // ========== 计算属性 ==========
-
-  /// 代理地址：`host:port`，未启用或配置不完整时返回 null。
-  ///
-  /// libcurl 接受不带 scheme 的 `host:port` 形式，默认按 HTTP 代理处理。
-  String? get proxyUrl {
-    if (!_proxyEnabled) return null;
-    final host = _proxyHost.trim();
-    if (host.isEmpty || _proxyPort <= 0) return null;
-    return '$host:$_proxyPort';
-  }
-
-  /// 代理认证用户名：未启用认证时返回 null。
-  String? get effectiveProxyUsername =>
-      (_btProxyType.supportsCredentials && _proxyAuthEnabled && _proxyUsername.isNotEmpty) ? _proxyUsername : null;
-
-  /// 代理认证密码：未启用认证时返回 null。
-  String? get effectiveProxyPassword =>
-      (_btProxyType.supportsCredentials && _proxyAuthEnabled && _proxyPassword.isNotEmpty) ? _proxyPassword : null;
-
-  // ========== 初始化 ==========
-
-  /// 初始化：获取工作目录 + 加载持久化配置值
-  Future<void> initialize() async {
-    _prefs = await LocalStore.instance;
-
-    final documents = (await getApplicationDocumentsDirectory()).path;
-    _documentsDir = documents;
-    await PlaybackHistory.instance.initialize(documents);
-
-    // 从 SharedPreferences 加载配置
-    _trackers = List<String>.unmodifiable(_prefs?.getTrackers() ?? const <String>[]);
-    _seedRatioLimit = (_prefs?.getSeedRatioLimit() ?? 3).clamp(3, 10);
-    _uploadRateLimitKbps = _prefs?.getUploadRateLimit() ?? 0;
-    _seedingEnabled = _prefs?.getSeedingEnabled() ?? true;
-    _proxyEnabled = _prefs?.getProxyEnabled() ?? false;
-    final String? storedProxyType = _prefs?.getBtProxyType();
-    _btProxyType = BtProxyType.values.firstWhere(
-      (type) => type.name == storedProxyType,
-      orElse: () => _proxyEnabled ? BtProxyType.http : BtProxyType.none,
-    );
-    _proxyHost = _prefs?.getProxyHost() ?? '';
-    _proxyPort = _prefs?.getProxyPort() ?? 0;
-    _proxyAuthEnabled = _prefs?.getProxyAuthEnabled() ?? false;
-    _proxyUsername = _prefs?.getProxyUsername() ?? '';
-    _proxyPassword = _prefs?.getProxyPassword() ?? '';
-  }
-
-  // ========== 防抖下发 ==========
-
-  /// 防抖调度：取消前一次待执行的 apply，400ms 后统一批量下发
-  void _scheduleApply() {
-    _pending?.cancel();
-    _pending = Timer(_debounce, () async {
-      final int result = await apply();
-      if (result != 0) {
-        LogManager.instance.e('引擎配置热更新失败: code=$result');
-      } else {
-        LogManager.instance.i('[OK] 引擎配置已热更新');
-      }
-    });
     notifyListeners();
   }
 
-  /// 组装当前设置并下发到引擎
-  ///
-  /// @return 0=成功，非 0=库内返回的错误码。
+  /// 先恢复引擎偏好和播放记录。启动服务前还要等网络策略就绪。
+  Future<void> initialize() async {
+    final prefs = _prefs = await LocalStore.instance;
+
+    // 浏览器连接已运行的引擎，工作目录由服务端确定。
+    final documents = kIsWeb ? '/' : (await getApplicationDocumentsDirectory()).path;
+    // 应用支持目录与用户可见的下载目录分开，来源记录可能包含有时效的签名链接。
+    _documentsDir = kIsWeb ? '/' : (await getApplicationSupportDirectory()).path;
+    await PlaybackHistory.instance.initialize(documents);
+
+    _trackers = List.unmodifiable(
+      (prefs.getTrackers() ?? const <String>[]).map((s) => s.trim()).where(isValidTracker).toSet(),
+    );
+    _seedRatioLimit = (prefs.getSeedRatioLimit() ?? 0).clamp(0, 10);
+    _seedingEnabled = prefs.getSeedingEnabled() ?? true;
+    if (kIsWeb) return;
+    _loadNodes(prefs);
+    _proxyReadError = null;
+    try {
+      _proxy = ProxySettings.read(prefs);
+    } on ArgumentError {
+      _proxyReadError = '保存的代理类型无法识别';
+    } on TypeError {
+      _proxyReadError = '保存的代理配置无法读取';
+    }
+  }
+
+  /// 本机服务首次收到配置时启动，之后只更新设置。Web 沿用服务端配置。
   Future<int> apply() async {
+    if (proxyError != null) {
+      LogManager.instance.e('[引擎] 保存的代理配置无效，已阻止启动');
+      return 3;
+    }
+    final code = await _apply(_proxy);
+    if (code == 0 && !kIsWeb) {
+      _limits.clear();
+      for (final upload in [false, true]) {
+        final limit = await DownloadEngineBinding.getLimit(upload: upload);
+        if (limit.isSuccess) _limits[upload] = limit.data!;
+      }
+      notifyListeners();
+    }
+    return code;
+  }
+
+  Future<int> _apply(ProxySettings proxy, {List<String>? trackers, int? ratio, bool? sharing}) async {
     final settings = SettingsManager.instance;
     final documents = _documentsDir;
-    if (documents == null) return -1;
+    if (documents == null) {
+      LogManager.instance.e('[引擎] 配置未下发，工作目录尚未初始化');
+      return -1;
+    }
 
-    final int result = await DownloadWrapperBinding.setConfig(
+    return DownloadEngineBinding.setConfig(
       clientId: settings.clientId,
+      nodes: _activeNodes,
       maxRetries: _maxRetries,
       maxConcurrentDownloads: _maxConcurrentDownloads,
-      downloadRateLimit: _downloadRateLimit,
-      seedRatioLimit: _seedingEnabled ? _seedRatioLimit : 0,
+      trackers: trackers ?? _trackers,
+      proxy: proxy.request,
+      seedRatioLimit: ratio ?? _seedRatioLimit,
+      seedingEnabled: sharing ?? _seedingEnabled,
       documentPath: documents,
     );
-    if (result != 0) {
-      LogManager.instance.e('引擎配置下发失败: code=$result');
-    }
-    return result;
   }
 }

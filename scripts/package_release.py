@@ -39,7 +39,7 @@ def check_apk(apk, debug=False):
         if abis != set(ANDROID):
             raise ValueError(f"APK 架构不匹配：{sorted(abis)}，预期 {sorted(ANDROID)}")
         for abi, arch in ANDROID.items():
-            files = ['libflutter.so', f'download-android-{arch}.so']
+            files = ['libflutter.so', 'libdownload_kernel.so']
             if not debug:
                 files.append('libapp.so')
             for lib in files:
@@ -53,7 +53,7 @@ def check_apk(apk, debug=False):
 def check_bundle(bundle, target, arch):
     windows = target == "windows"
     libdir = bundle if windows else bundle / "lib"
-    engine = libdir / f"download-{target}-{arch}.{'dll' if windows else 'so'}"
+    engine = libdir / f"download-kernel-{target}-{arch}.{'dll' if windows else 'so'}"
     executable = bundle / ("download_app.exe" if windows else "download_app")
     flutter = libdir / ("flutter_windows.dll" if windows else "libflutter_linux_gtk.so")
     aot = bundle / "data/app.so" if windows else libdir / "libapp.so"
@@ -72,9 +72,18 @@ def check_bundle(bundle, target, arch):
         with path.open('rb') as stream:
             check_binary(stream, arch, windows)
     other = 'arm64' if arch == 'x64' else 'x64'
-    if (libdir / f"download-{target}-{other}.{'dll' if windows else 'so'}").exists():
+    if (libdir / f"download-kernel-{target}-{other}.{'dll' if windows else 'so'}").exists():
         raise ValueError(f"构建目录混入另一架构的下载库：{libdir}")
     return engine
+
+
+def check_apple_engine(engine, archs):
+    for arch in archs:
+        symbols = subprocess.check_output(
+            ['xcrun', 'nm', '-arch', arch, '-gUj', engine], text=True)
+        missing = {'_engine_start', '_engine_stop'} - set(symbols.split())
+        if missing:
+            raise ValueError(f"{engine} ({arch}) 缺少下载引擎导出符号：{sorted(missing)}")
 
 
 def check_apple_bundle(app, target):
@@ -84,7 +93,7 @@ def check_apple_bundle(app, target):
         executable = plistlib.load(stream)['CFBundleExecutable']
     binary = (contents if ios else contents / 'MacOS') / executable
     frameworks = contents / 'Frameworks'
-    engine = binary if ios else frameworks / 'download-macos-universal.dylib'
+    engine = binary if ios else frameworks / 'download-kernel-macos-universal.dylib'
     flutter = 'Flutter' if ios else 'FlutterMacOS'
     aot = frameworks / 'App.framework'
     resources = aot if ios else aot / 'Resources'
@@ -100,14 +109,8 @@ def check_apple_bundle(app, target):
         raise ValueError(f"缺少架构 {sorted(expected - set(archs))}：{binary}")
     for path in {engine, aot / 'App', frameworks / f'{flutter}.framework' / flutter}:
         subprocess.run(['xcrun', 'lipo', path, '-verify_arch', *archs], check=True)
-    if ios:
-        symbols = subprocess.check_output(['xcrun', 'nm', '-gU', binary], text=True)
-        flags = (PROJECT / 'ios/Flutter/native.xcconfig').read_text().split()
-        required = {flag.split(',')[-1] for flag in flags if flag.startswith('-Wl,-u,_')}
-        missing = (required | {'_download_abi_version'}) - set(symbols.split())
-        if missing:
-            raise ValueError(f"iOS 下载库缺少导出符号：{sorted(missing)}")
-    else:
+    check_apple_engine(engine, archs)
+    if not ios:
         subprocess.run(['codesign', '--verify', '--deep', '--strict', app], check=True)
 
 

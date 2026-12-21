@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import '../playback_history.dart';
-import '../engine/download_wrapper_binding.dart';
+import '../engine/download_engine_binding.dart';
 import '../local_store.dart';
 import '../log_manager.dart';
 import 'media_rotation_icon.dart';
@@ -207,8 +207,8 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
       }
       final taskKey = widget.taskKeys[index];
       final partial = (taskKey != null || file.taskId != null) && (file.totalDone ?? 0) < file.totalSize;
-      if (partial && (taskKey?.keyType != kKeyTypeBt || file.fileIndex < 0 || file.prioritize == 0)) {
-        _fail(file.prioritize == 0 ? '请先将文件加入下载' : '文件尚未下载完成');
+      if (partial && (taskKey?.keyType != kKeyTypeBt || file.fileIndex < 0 || file.selected == false)) {
+        _fail(file.selected == false ? '请先将文件加入下载' : '文件尚未下载完成');
         return;
       }
       if (file.fullPath.isEmpty || !await File(file.fullPath).exists()) {

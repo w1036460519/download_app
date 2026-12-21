@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:file_selector/file_selector.dart';
 
@@ -151,7 +152,7 @@ class SettingsManager extends ChangeNotifier {
     }
   }
 
-  bool get supportsFolderSelection => Platform.isMacOS || Platform.isLinux || Platform.isWindows;
+  bool get supportsFolderSelection => !kIsWeb && isDesktop;
 
   Future<bool> selectDownloadFolder() async => await _pickFolder(makeDefault: true) != null;
 
@@ -183,6 +184,7 @@ class SettingsManager extends ChangeNotifier {
   }
 
   Future<_DownloadLocation?> _chooseFolder() async {
+    if (!supportsFolderSelection) return null;
     final Map<String, String>? chosen;
     if (Platform.isMacOS || Platform.isWindows) {
       chosen = await _directoryChannel.invokeMapMethod<String, String>('selectFolder');
@@ -353,6 +355,7 @@ class SettingsManager extends ChangeNotifier {
   }
 
   Future<void> refreshBrowserRoots({String? select}) async {
+    if (kIsWeb) return;
     final count = _browserRoots.length;
     await _pruneBrowserRoots();
     final paths = browserPaths;
@@ -458,7 +461,7 @@ class SettingsManager extends ChangeNotifier {
     if (savedName.isEmpty || (isDesktop && isGeneratedNickname(savedName))) {
       // 初始化重试时复用同一昵称，下一次冷启动再更换生肖。
       _nickname = _startupNickname ??= generateAnimalNickname(
-        excluding: savedName.isEmpty ? null : Zodiac.forName(zodiacDisplayName(savedName)),
+        excluding: savedName.isEmpty ? null : Zodiac.forName(savedName),
       );
       if (savedName != _nickname) await _prefs?.setNickname(_nickname);
     }
@@ -505,6 +508,7 @@ class SettingsManager extends ChangeNotifier {
   }
 
   Future<Directory> resolveApplicationSupport() async {
+    if (kIsWeb) throw UnsupportedError('浏览器没有本地应用数据目录');
     try {
       final Directory support = await getApplicationSupportDirectory();
       if (!Platform.isWindows || await _ensureWritable(support.path)) return support;
@@ -521,6 +525,10 @@ class SettingsManager extends ChangeNotifier {
   /// 桌面端优先使用系统下载目录；不可访问时沿用 Documents/download。
   Future<String> resolveDownloadPath() async {
     if (_resolvedDownloadPath case final String path) return path;
+    // Web 传递服务端路径，存在性和写入权限由下载引擎检查。
+    if (kIsWeb) {
+      return _resolvedDownloadPath = const String.fromEnvironment('DOWNLOAD_PATH', defaultValue: '/downloads');
+    }
     if (isDesktop) {
       try {
         final downloads = await getDownloadsDirectory();
@@ -538,15 +546,17 @@ class SettingsManager extends ChangeNotifier {
 
   Future<(bool, String?)> checkAndResolveDownloadPath(BuildContext context) async {
     final path = effectiveDownloadPath;
-    return path.isNotEmpty && await _ensureWritable(path, create: _downloadPath.isEmpty) ? (true, path) : (false, null);
+    if (path.isEmpty) return (false, null);
+    if (kIsWeb || await _ensureWritable(path, create: _downloadPath.isEmpty)) return (true, path);
+    return (false, null);
   }
 
-  /// 是否为桌面平台
-  bool get isDesktop => Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+  /// Web 使用桌面布局。
+  bool get isDesktop => kIsWeb || Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 
   /// 是否为移动平台
-  bool get isMobile => Platform.isAndroid || Platform.isIOS;
+  bool get isMobile => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
   /// 是否为 iOS 平台
-  bool get isIOS => Platform.isIOS;
+  bool get isIOS => !kIsWeb && Platform.isIOS;
 }

@@ -15,9 +15,7 @@ void main() {
       expect(Zodiac.forName(next), isNot(animal));
     }
     expect(isGeneratedNickname('小明'), isFalse);
-    expect(isGeneratedNickname('灵动的狐狸'), isTrue);
-    final name = zodiacDisplayName('灵动的狐狸');
-    expect(name, '灵动的${Zodiac.forName(name).label}');
+    expect(isGeneratedNickname('灵动的狐狸'), isFalse);
   });
   testWidgets('切换页面时播放一轮，悬停和同页重建保持静止', (tester) async {
     await tester.runAsync(() async {

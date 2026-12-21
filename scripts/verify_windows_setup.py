@@ -22,7 +22,7 @@ def main():
             check_bundle(install, 'windows', 'x64')
             subprocess.run(command, check=True, timeout=180)
             engine = check_bundle(install, 'windows', 'x64')
-            if (install / 'download-windows-arm64.dll').exists():
+            if (install / 'download-kernel-windows-arm64.dll').exists():
                 raise RuntimeError("x64 系统不应安装 ARM64 库")
             for dll in ['msvcp140.dll', 'vcruntime140.dll']:
                 if not (install / dll).is_file():
@@ -30,12 +30,13 @@ def main():
             flutter = shutil.which('flutter')
             if not flutter:
                 raise FileNotFoundError('flutter')
-            subprocess.run([flutter, 'test', 'test/startup_ffi_test.dart'],
+            subprocess.run([flutter, 'test', '--concurrency=1', 'test/startup_ffi_test.dart',
+                            'test/rust_ffi_test.dart', 'test/p2p_ffi_test.dart'],
                            cwd=PROJECT, check=True, timeout=300,
                            env={**os.environ, 'DW_LIB_PATH': str(engine)})
         finally:
             subprocess.run([install / 'unins000.exe', *flags], check=True, timeout=120)
-        for name in ['download_app.exe', 'download-windows-x64.dll', 'flutter_windows.dll']:
+        for name in ['download_app.exe', 'download-kernel-windows-x64.dll', 'flutter_windows.dll']:
             if (install / name).exists():
                 raise RuntimeError(f'卸载后仍有残留文件：{name}')
 

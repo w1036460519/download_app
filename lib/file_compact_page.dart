@@ -2,34 +2,34 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/foundation.dart' show listEquals, setEquals;
+import 'package:flutter/foundation.dart' show kIsWeb, setEquals;
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
 
 import 'components/file_import_card.dart';
 import 'components/file_operations.dart';
-import 'components/file_segment_bar.dart';
 import 'components/list_selection_checkbox.dart';
 import 'components/local_image_viewer.dart';
 import 'components/sort_menu_item.dart';
 import 'components/local_video_player.dart';
 import 'components/middle_ellipsis_text.dart';
 
-import 'engine/download_wrapper_binding.dart';
+import 'engine/download_engine_binding.dart';
 import 'mobile/file_import.dart';
 import 'settings_manager.dart';
 import 'task_manager.dart';
+import 'task_status.dart';
 import 'utils/app_colors.dart';
 import 'utils/file_icon.dart';
 import 'utils/format_util.dart';
 
-/// 浏览当前下载目录，通过 Wrapper 读取每一层的直接子项。
+/// 读取目录的直接子项，按内核登记的输出路径关联任务。
 class FileCompactPage extends StatefulWidget {
   const FileCompactPage({
     super.key,
     this.directory,
-    this.readFiles = DownloadWrapperBinding.getFiles,
+    this.readFiles = DownloadEngineBinding.getFiles,
     this.title = '文件',
     this.showRootTitle = true,
     this.onSelectModeChanged,
@@ -38,7 +38,7 @@ class FileCompactPage extends StatefulWidget {
   });
 
   final String? directory;
-  final DwResult<List<TaskFile>> Function(String) readFiles;
+  final Future<DwResult<List<TaskFile>>> Function(String) readFiles;
   final String title;
   final bool showRootTitle;
   final ValueChanged<bool>? onSelectModeChanged;
@@ -58,21 +58,15 @@ enum _FileSort {
   final String label;
 }
 
-typedef _DirectoryInfo = ({int count, int bytes});
-typedef _FileRowData = ({TaskFile file, _DirectoryInfo? info});
-
 class _FileCompactPageState extends State<FileCompactPage> {
   static const double _trailingSize = 44;
 
   List<TaskFile> _files = const [];
   String? _error;
-  // 只有关联下载任务的文件和等待目录统计的文件夹需要独立更新。
-  final _liveRows = <String, ValueNotifier<_FileRowData>>{};
-  int _loadVersion = 0;
+  int _requestVersion = 0;
   final TaskManager _tasks = TaskManager.instance;
-  List<Listenable> _sources = const [];
-  Listenable? _observedTasks;
-  Timer? _refreshTimer;
+  late Set<(TaskKey?, String, String, bool)> _taskEntries;
+  bool _refreshScheduled = false;
   String? _loadedPath;
   String _query = '';
   bool _searching = false;
@@ -97,24 +91,29 @@ class _FileCompactPageState extends State<FileCompactPage> {
   void initState() {
     super.initState();
     FileImport.instance.busy.addListener(_importChanged);
+    _taskEntries = _currentTaskEntries();
     _tasks.addListener(_onTaskListChanged);
     if (widget.directory == null) SettingsManager.instance.addListener(_onDownloadDirectoryChanged);
     _load();
   }
 
   @override
+  void didUpdateWidget(covariant FileCompactPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.directory == widget.directory) return;
+    if (oldWidget.directory == null) SettingsManager.instance.removeListener(_onDownloadDirectoryChanged);
+    if (widget.directory == null) SettingsManager.instance.addListener(_onDownloadDirectoryChanged);
+    _onDownloadDirectoryChanged();
+  }
+
+  @override
   void dispose() {
-    for (final row in _liveRows.values) {
-      row.dispose();
-    }
     _scroll.dispose();
     _searchFocus.dispose();
     _searchController.dispose();
-    _refreshTimer?.cancel();
     FileImport.instance.busy.removeListener(_importChanged);
     _tasks.removeListener(_onTaskListChanged);
     if (widget.directory == null) SettingsManager.instance.removeListener(_onDownloadDirectoryChanged);
-    _observedTasks?.removeListener(_scheduleRefresh);
     super.dispose();
   }
 
@@ -133,43 +132,43 @@ class _FileCompactPageState extends State<FileCompactPage> {
     await FileImport.instance.start(SettingsManager.instance.effectiveDownloadPath, folder: folder);
   }
 
-  void _syncTaskListeners() {
-    final ids = _files.map((file) => file.taskId).whereType<String>().toSet();
-    final matching = _tasks.tasks.where((task) => ids.contains(task.key?.naturalKey)).toList();
-    if (listEquals(_sources, matching)) return;
-    _observedTasks?.removeListener(_scheduleRefresh);
-    _sources = matching;
-    _observedTasks = Listenable.merge(matching)..addListener(_scheduleRefresh);
-  }
-
   void _onDownloadDirectoryChanged() {
-    if (_loadedPath == SettingsManager.instance.effectiveDownloadPath) return;
+    if (_loadedPath == (widget.directory ?? SettingsManager.instance.effectiveDownloadPath)) return;
     _setSelecting(false);
     _selectedPaths.clear();
+    setState(() {
+      _files = const [];
+      _error = null;
+    });
     _load();
   }
 
-  void _onTaskListChanged() {
-    _syncTaskListeners();
-    _scheduleRefresh();
-  }
+  // 只关心增删、解析后确定的路径和完成状态。暂停、速率和字节变化不影响目录项。
+  Set<(TaskKey?, String, String, bool)> _currentTaskEntries() => {
+    for (final task in _tasks.tasks) (task.key, task.savePath, task.name, task.taskStatus == TaskStatus.completed),
+  };
 
-  void _scheduleRefresh() {
-    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
-    _refreshTimer ??= Timer(const Duration(milliseconds: 500), () {
-      _refreshTimer = null;
-      if (mounted && ModalRoute.of(context)?.isCurrent != false) {
-        _load(refreshDirectoryInfo: false);
-      }
+  void _onTaskListChanged() {
+    if (_refreshScheduled) return;
+    // 同一批增量里可能有多个任务完成，合并成一次目录读取。
+    _refreshScheduled = true;
+    scheduleMicrotask(() {
+      _refreshScheduled = false;
+      // 被子目录等全屏页面覆盖时，返回后会主动读取。确认弹窗后面的列表仍需更新。
+      if (!mounted || !TickerMode.valuesOf(context).enabled) return;
+      final entries = _currentTaskEntries();
+      if (setEquals(entries, _taskEntries)) return;
+      _taskEntries = entries;
+      _load();
     });
   }
 
-  void _load({bool refreshDirectoryInfo = true}) {
-    _refreshTimer?.cancel();
-    _refreshTimer = null;
-    final String path = widget.directory ?? SettingsManager.instance.effectiveDownloadPath;
+  Future<void> _load() async {
+    final path = widget.directory ?? SettingsManager.instance.effectiveDownloadPath;
     _loadedPath = path;
-    final result = path.isEmpty ? null : widget.readFiles(path);
+    final request = ++_requestVersion;
+    final result = path.isEmpty ? null : await widget.readFiles(path);
+    if (!mounted || request != _requestVersion) return;
     final files = result?.data;
     if (files == null) {
       setState(
@@ -186,110 +185,12 @@ class _FileCompactPageState extends State<FileCompactPage> {
           (file) => file.isDirectory || !file.name.startsWith('.leopard-import-') || !file.name.endsWith('.partial'),
         )
         .toList();
-    if (!refreshDirectoryInfo && _error == null && _sameListing(next)) {
-      _files = next;
-      for (final file in next) {
-        final row = _liveRows[file.fullPath];
-        if (row == null) continue;
-        final old = row.value.file;
-        if (file.totalDone != old.totalDone ||
-            file.totalSize != old.totalSize ||
-            file.prioritize != old.prioritize ||
-            file.playbackPositionMs != old.playbackPositionMs ||
-            file.playbackDurationMs != old.playbackDurationMs ||
-            !listEquals(file.segments, old.segments)) {
-          row.value = (file: file, info: row.value.info);
-        }
-      }
-      return;
-    }
-
-    final directories = {
-      for (final file in next)
-        if (file.isDirectory) file.fullPath,
-    };
-    final rescan =
-        refreshDirectoryInfo ||
-        !setEquals(directories, {
-          for (final file in _files)
-            if (file.isDirectory) file.fullPath,
-        });
     setState(() {
       _error = null;
       _files = next;
       _selectedPaths.retainAll(_files.map((file) => file.fullPath).toSet());
       if (_files.isEmpty) _category = null;
-      // 手动刷新时复用已完成的统计，避免信息闪烁。
-      final previous = Map.of(_liveRows);
-      _liveRows.clear();
-      for (final file in _files) {
-        if (!file.isDirectory && file.taskId == null) continue;
-        final old = previous[file.fullPath]?.value;
-        final info = file.isDirectory ? old?.info : null;
-        _liveRows[file.fullPath] = ValueNotifier<_FileRowData>((file: file, info: info));
-      }
-      for (final row in previous.values) {
-        row.dispose();
-      }
-      _syncTaskListeners();
     });
-    if (rescan) unawaited(_loadDirectoryInfo(++_loadVersion));
-  }
-
-  // 下载写入会改变修改时间。仅影响排序、分类和静态行的变化才需要重建页面。
-  bool _sameListing(List<TaskFile> next) {
-    if (next.length != _files.length) return false;
-    for (var i = 0; i < next.length; i++) {
-      final old = _files[i];
-      final file = next[i];
-      if (file.fullPath != old.fullPath ||
-          file.name != old.name ||
-          file.isDirectory != old.isDirectory ||
-          file.taskId != old.taskId ||
-          file.fileIndex != old.fileIndex ||
-          (_sort == _FileSort.created && file.createdAtMs != old.createdAtMs) ||
-          (_sort == _FileSort.size && file.totalSize != old.totalSize)) {
-        return false;
-      }
-      if (!_liveRows.containsKey(file.fullPath) &&
-          (file.totalSize != old.totalSize ||
-              file.playbackPositionMs != old.playbackPositionMs ||
-              file.playbackDurationMs != old.playbackDurationMs)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  Future<void> _loadDirectoryInfo(int version) async {
-    for (final TaskFile file in _files.where((file) => file.isDirectory)) {
-      if (!mounted || version != _loadVersion) return;
-      int count = 0;
-      int bytes = 0;
-      try {
-        // 项目数只算直接子项，大小累计子目录中的普通文件。
-        await for (final FileSystemEntity entry in Directory(file.fullPath).list(followLinks: false)) {
-          if (!mounted || version != _loadVersion) return;
-          count++;
-          if (entry is File) {
-            bytes += await entry.length();
-          } else if (entry is Directory) {
-            await for (final FileSystemEntity child in entry.list(recursive: true, followLinks: false)) {
-              if (!mounted || version != _loadVersion) return;
-              if (child is File) bytes += await child.length();
-            }
-          }
-        }
-      } on FileSystemException {
-        continue;
-      }
-      if (!mounted || version != _loadVersion) return;
-      final info = (count: count, bytes: bytes);
-      final row = _liveRows[file.fullPath];
-      if (row == null || row.value.info == info) continue;
-      row.value = (file: row.value.file, info: info);
-      if (_sort == _FileSort.size) setState(() {});
-    }
   }
 
   Future<void> _openDirectory(TaskFile file) async {
@@ -306,7 +207,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
       _deleteFiles(_files.where((file) => _selectedPaths.contains(file.fullPath)).toList());
 
   Future<void> _deleteFiles(List<TaskFile> selected) async {
-    if (selected.isEmpty || _deleting || FileImport.instance.busy.value) return;
+    if (kIsWeb || selected.isEmpty || _deleting || FileImport.instance.busy.value) return;
     final navigator = Navigator.of(context, rootNavigator: true);
     final bool? confirmed = await GlassDialog.show<bool>(
       context: context,
@@ -327,6 +228,17 @@ class _FileCompactPageState extends State<FileCompactPage> {
     final String directory = p.normalize(widget.directory ?? SettingsManager.instance.effectiveDownloadPath);
     for (final TaskFile file in selected) {
       final String path = p.normalize(file.fullPath);
+      if (file.taskKey != null ||
+          _tasks.tasks.any((t) {
+            if (t.key?.kernelId == null || t.savePath.isEmpty) return false;
+            final target = p.join(t.savePath, t.name);
+            return p.equals(path, target) ||
+                (file.isDirectory && p.isWithin(path, target)) ||
+                (t.isDirectory && p.isWithin(target, path));
+          })) {
+        failures.add('${file.name} 仍属于下载任务，请从任务列表删除');
+        continue;
+      }
       if (!p.isAbsolute(path) || !p.equals(p.dirname(path), directory)) {
         failures.add('${file.name}：位置已变更');
         continue;
@@ -470,19 +382,20 @@ class _FileCompactPageState extends State<FileCompactPage> {
             menuWidth: desktop ? 180 : 250,
             menuBorderRadius: desktop ? 10 : 32,
             items: [
-              GlassMenuItem(
-                height: desktop ? 34 : 44,
-                iconSize: desktop ? 16 : 20,
-                titleStyle: desktop ? const TextStyle(fontSize: 13) : null,
-                icon: const Icon(CupertinoIcons.checkmark_alt_circle),
-                title: '选择',
-                enabled: !_deleting && _files.isNotEmpty && _error == null,
-                onTap: () {
-                  HapticFeedback.mediumImpact();
-                  setState(() => _setSelecting(true));
-                },
-              ),
-              if (Platform.isAndroid || Platform.isIOS)
+              if (!kIsWeb)
+                GlassMenuItem(
+                  height: desktop ? 34 : 44,
+                  iconSize: desktop ? 16 : 20,
+                  titleStyle: desktop ? const TextStyle(fontSize: 13) : null,
+                  icon: const Icon(CupertinoIcons.checkmark_alt_circle),
+                  title: '选择',
+                  enabled: !_deleting && _files.isNotEmpty && _error == null,
+                  onTap: () {
+                    HapticFeedback.mediumImpact();
+                    setState(() => _setSelecting(true));
+                  },
+                ),
+              if (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
                 GlassMenuItem(
                   icon: const Icon(CupertinoIcons.square_arrow_down),
                   title: '导入',
@@ -566,16 +479,13 @@ class _FileCompactPageState extends State<FileCompactPage> {
   }
 
   int _compareFiles(TaskFile left, TaskFile right) {
-    final leftValue = _sort == _FileSort.created
-        ? left.createdAtMs
-        : left.isDirectory
-        ? _liveRows[left.fullPath]?.value.info?.bytes
-        : left.totalSize;
-    final rightValue = _sort == _FileSort.created
-        ? right.createdAtMs
-        : right.isDirectory
-        ? _liveRows[right.fullPath]?.value.info?.bytes
-        : right.totalSize;
+    int? value(TaskFile file) => switch (_sort) {
+      _FileSort.created => file.createdAtMs,
+      _FileSort.size => file.isDirectory ? null : file.totalSize,
+      _FileSort.name => null,
+    };
+    final leftValue = value(left);
+    final rightValue = value(right);
     final byName = left.name.toLowerCase().compareTo(right.name.toLowerCase());
     int order;
     if (_sort == _FileSort.name) {
@@ -606,15 +516,13 @@ class _FileCompactPageState extends State<FileCompactPage> {
   /// 刷新文件
   Future<void> _refreshFiles() async {
     if (!mounted || _deleting) return;
-    _load();
+    await _load();
   }
 
   Future<void> _viewImage(TaskFile file, List<TaskFile> visible) async {
     _searchFocus.unfocus();
-    // 保留当前筛选和排序，进度变化不会重建列表，点击时再取各行的最新状态。
-    final gallery = [for (final item in visible) _liveRows[item.fullPath]?.value.file ?? item];
-    await LocalImageViewer.open(context, file, gallery: gallery);
-    if (mounted) _load(refreshDirectoryInfo: false);
+    await LocalImageViewer.open(context, file, gallery: visible);
+    if (mounted) _load();
   }
 
   /// 播放文件
@@ -623,11 +531,11 @@ class _FileCompactPageState extends State<FileCompactPage> {
       context,
       file,
       playlist: _files.toList()..sort(_compareFiles),
-      taskKeyFor: (item) => item.taskId == null ? null : _tasks.byNaturalKey(item.taskId!)?.key,
+      taskKeyFor: (item) => item.taskKey ?? (item.taskId == null ? null : _tasks.byNaturalKey(item.taskId!)?.key),
     );
     if (!mounted) return;
     if (error == null) {
-      _load(refreshDirectoryInfo: false);
+      _load();
       return;
     }
     await showCupertinoDialog<void>(
@@ -649,21 +557,17 @@ class _FileCompactPageState extends State<FileCompactPage> {
         slivers: [
           SliverToBoxAdapter(child: SizedBox(height: topInset)),
           CupertinoSliverRefreshControl(onRefresh: _refreshFiles),
-          const SliverToBoxAdapter(child: FileImportCard()),
+          if (!kIsWeb) const SliverToBoxAdapter(child: FileImportCard()),
+          if (_error case final message?)
+            SliverToBoxAdapter(
+              child: CupertinoButton(onPressed: _refreshFiles, child: Text('$message，点按重试')),
+            ),
           if (visible.isNotEmpty) ...[
             SliverList.separated(
               separatorBuilder: (context, _) =>
                   GlassDivider(height: 0.5, indent: 52, endIndent: 8, color: AppColors(context).separator),
               itemCount: visible.length,
-              itemBuilder: (context, index) {
-                final file = visible[index];
-                final row = _liveRows[file.fullPath];
-                if (row == null) return _buildFileRow(context, file, visible);
-                return ValueListenableBuilder<_FileRowData>(
-                  valueListenable: row,
-                  builder: (context, data, _) => _buildFileRow(context, data.file, visible, data.info),
-                );
-              },
+              itemBuilder: (context, index) => _buildFileRow(context, visible[index], visible),
             ),
             SliverToBoxAdapter(child: SizedBox(height: bottomInset)),
           ],
@@ -673,7 +577,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
   }
 
   /// 文件列表项
-  Widget _buildFileRow(BuildContext context, TaskFile file, List<TaskFile> visible, [_DirectoryInfo? info]) {
+  Widget _buildFileRow(BuildContext context, TaskFile file, List<TaskFile> visible) {
     final bool checked = _selectedPaths.contains(file.fullPath);
     void toggle() {
       HapticFeedback.selectionClick();
@@ -685,17 +589,8 @@ class _FileCompactPageState extends State<FileCompactPage> {
     final colors = AppColors(context);
     final kind = FileIcon.kindOf(file.name);
     final iconKind = file.isDirectory ? 'folder' : (kind == 'folder' ? 'unknown' : kind);
-    final metadata = file.isDirectory
-        ? (info == null ? null : '${info.count} 项 · ${FormatUtil.size(info.bytes)}')
-        : FormatUtil.size(file.totalSize);
-    final downloaded = file.totalDone;
-    final showProgress =
-        !_selecting &&
-        file.taskId != null &&
-        downloaded != null &&
-        file.totalSize > 0 &&
-        downloaded < file.totalSize &&
-        file.prioritize != 0;
+    final metadata = file.isDirectory ? null : FormatUtil.size(file.totalSize);
+    final incomplete = file.taskId != null && (file.totalSize < 0 || (file.totalDone ?? 0) < file.totalSize);
     final duration = file.playbackDurationMs;
     final playback = duration > 0
         ? '已播 ${(100 * file.playbackPositionMs.clamp(0, duration) / duration).round()}%'
@@ -706,7 +601,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
       child: GlassListTile(
         semanticsChecked: _selecting ? checked : null,
         allowsFullSwipe: false,
-        trailingSwipeActions: _selecting || FileImport.instance.busy.value
+        trailingSwipeActions: kIsWeb || _selecting || FileImport.instance.busy.value
             ? null
             : [
                 GlassSwipeAction(
@@ -719,7 +614,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         leading: FileIcon.build(iconKind, colors, size: 36),
         title: MiddleEllipsisText(file.name, style: colors.itemNameStyle),
-        subtitle: metadata != null || playback != null || showProgress
+        subtitle: metadata != null || playback != null || incomplete
             ? Padding(
                 padding: const EdgeInsets.only(top: 3),
                 child: Row(
@@ -743,14 +638,7 @@ class _FileCompactPageState extends State<FileCompactPage> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                    if (showProgress) ...[
-                      Text(
-                        FormatUtil.fileProgress(downloaded, file.totalSize),
-                        style: colors.itemMetadataStyle,
-                        maxLines: 1,
-                      ),
-                      Expanded(child: FileSegmentBar(file: file)),
-                    ],
+                    if (incomplete) Text('未完成', style: colors.itemMetadataStyle, maxLines: 1),
                   ],
                 ),
               )
@@ -769,12 +657,14 @@ class _FileCompactPageState extends State<FileCompactPage> {
             ? toggle
             : file.isDirectory
             ? () => unawaited(_openDirectory(file))
+            : kIsWeb
+            ? null
             : LocalImageViewer.supportsFile(file)
             ? () => unawaited(_viewImage(file, visible))
             : LocalVideoPlayer.supportsFile(file)
             ? () => unawaited(_playFile(file))
             : null,
-        onLongPress: _selecting
+        onLongPress: kIsWeb || _selecting
             ? null
             : () {
                 HapticFeedback.mediumImpact();

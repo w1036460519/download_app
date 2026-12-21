@@ -10,10 +10,9 @@ import 'name_tooltip.dart';
 
 /// 桌面任务文件只展示已选内容。进度刷新时保留展开状态和滚动位置。
 class DesktopTaskFiles extends StatefulWidget {
-  const DesktopTaskFiles({super.key, required this.files, this.onPlay, this.fileAction});
+  const DesktopTaskFiles({super.key, required this.files, this.onPlay});
   final List<TaskFile> files;
   final ValueChanged<TaskFile>? onPlay;
-  final Widget? Function(TaskFile)? fileAction;
 
   @override
   State<DesktopTaskFiles> createState() => _DesktopTaskFilesState();
@@ -65,7 +64,6 @@ class _DesktopTaskFilesState extends State<DesktopTaskFiles> {
         final entry = rows[index];
         final file = entry.directory ? null : widget.files[entry.listIndex!];
         final openFile = file != null && LocalVideoPlayer.supportsFile(file) ? widget.onPlay : null;
-        final action = file == null ? null : widget.fileAction?.call(file);
         final indent = (entry.depth - root.depth - 1).clamp(0, 9) * 20.0;
         final content = Row(
           children: [
@@ -132,7 +130,6 @@ class _DesktopTaskFilesState extends State<DesktopTaskFiles> {
                         child: content,
                       ),
               ),
-              if (widget.fileAction != null) SizedBox(width: 30, child: action),
             ],
           ),
         );

@@ -41,12 +41,7 @@ class _TrackerSettingsState extends State<TrackerSettings> {
     for (final String line in text.split(RegExp(r'\r\n?|\n'))) {
       final String value = line.trim();
       if (value.isEmpty) continue;
-      final Uri? uri = Uri.tryParse(value);
-      if (uri == null ||
-          !const {'udp', 'http', 'https'}.contains(uri.scheme) ||
-          uri.host.isEmpty ||
-          RegExp(r'\s').hasMatch(value) ||
-          (uri.hasPort && (uri.port < 1 || uri.port > 65535))) {
+      if (!isValidTracker(value)) {
         invalid++;
         continue;
       }
@@ -106,7 +101,7 @@ class _TrackerSettingsState extends State<TrackerSettings> {
               ),
             ],
           ),
-          Text('每行输入一个地址，支持 UDP、HTTP 和 HTTPS，重复地址会自动合并。', style: colors.itemMetadataStyle),
+          Text('仅为新建公开磁链补充 Tracker。每行一个地址，支持 UDP、HTTP 和 HTTPS，重复地址会自动合并。', style: colors.itemMetadataStyle),
           Expanded(
             child: CupertinoTextField(
               controller: _controller,
@@ -193,7 +188,7 @@ class _TrackerSettingsState extends State<TrackerSettings> {
                     child: MultilineInput(
                       glass: true,
                       controller: _controller,
-                      placeholder: '每行输入一个 Tracker 地址，支持 UDP、HTTP 和 HTTPS',
+                      placeholder: '仅为新建公开磁链补充 Tracker。每行一个地址，支持 UDP、HTTP 和 HTTPS',
                       onChanged: _parse,
                       enabled: !_saving,
                       keyboardVisible: keyboardVisible,

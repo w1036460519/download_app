@@ -343,8 +343,9 @@ class _PreviewError implements Exception {
 }
 
 /// 与 SVG 编译一起在 flutter_svg 的工作 isolate 中校验，仅允许本地矢量内容。
-class _LocalSvgLoader extends SvgFileLoader {
-  const _LocalSvgLoader(super.file);
+class _LocalSvgLoader extends SvgLoader<void> {
+  const _LocalSvgLoader(this.file);
+  final File file;
   static const fileMiB = 4;
 
   @override

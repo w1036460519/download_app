@@ -30,6 +30,7 @@ void main() {
       uploadRate: 0,
       createdAtMs: 0,
       isDelete: false,
+      failureKind: 'dns',
       lastError: 'error sending request for url (https://example.com/download?token=SECRET) -> dns error -> 不知道这样的主机。 (os error 11001)',
     );
     String? copied;
@@ -51,7 +52,7 @@ void main() {
     await tester.pumpAndSettle();
     final row = find.ancestor(of: find.text('失败原因'), matching: find.byType(Row)).first;
     await tester.tap(find.descendant(of: row, matching: find.byIcon(CupertinoIcons.doc_on_doc)));
-    expect(copied, '域名解析失败（DNS 11001）');
+    expect(copied, '域名解析失败（DNS）');
     expect(find.textContaining('SECRET'), findsNothing);
   });
 

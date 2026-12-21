@@ -79,7 +79,7 @@ install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
 if(NOT FLUTTER_TARGET_PLATFORM MATCHES "^windows-(x64|arm64)$")
   message(FATAL_ERROR "Unsupported download engine target: ${FLUTTER_TARGET_PLATFORM}")
 endif()
-set(DOWNLOAD_ENGINE "${CMAKE_CURRENT_SOURCE_DIR}/runner/download-${FLUTTER_TARGET_PLATFORM}.dll")
+set(DOWNLOAD_ENGINE "${CMAKE_CURRENT_SOURCE_DIR}/native/download-kernel-${FLUTTER_TARGET_PLATFORM}.dll")
 if(NOT EXISTS "${DOWNLOAD_ENGINE}")
   message(FATAL_ERROR "Missing ${DOWNLOAD_ENGINE}. Run python scripts/fetch_native_libs.py --platform windows")
 endif()

@@ -39,9 +39,7 @@ void main() {
       expect(colors.progressColor(TaskStatus.completed), colors.success);
       expect(colors.taskStatusColor(TaskStatus.downloading, text: true), colors.actionLabel);
       expect(colors.progressColor(TaskStatus.paused), colors.disabled);
-      for (final status in [TaskStatus.fail, TaskStatus.error, TaskStatus.invalidated]) {
-        expect(colors.taskStatusColor(status), colors.error);
-      }
+      expect(colors.taskStatusColor(TaskStatus.error), colors.error);
       expect(colors.downloadData, colors.action);
       expect(colors.uploadData, isNot(colors.success));
       expect(FileCategory.image.color(colors), colors.fileIconColor('image'));

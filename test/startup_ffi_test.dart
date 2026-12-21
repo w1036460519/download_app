@@ -4,12 +4,37 @@ import 'dart:io';
 
 import 'package:download_app/download_task.dart';
 import 'package:download_app/engine/download_task_handler.dart';
-import 'package:download_app/engine/download_wrapper_binding.dart';
+import 'package:download_app/engine/download_engine_binding.dart';
 import 'package:download_app/task_manager.dart';
 import 'package:download_app/task_status.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  final enginePath = Platform.environment['DW_LIB_PATH'];
+  test('原生库仅保留引擎启停入口，旧任务、回调及内存管理入口已移除', () {
+    final engine = DynamicLibrary.open(enginePath!);
+    addTearDown(engine.close);
+    expect(engine.providesSymbol('engine_start'), isTrue);
+    expect(engine.providesSymbol('engine_stop'), isTrue);
+    for (final symbol in [
+      'download_abi_version',
+      'set_config',
+      'add_task',
+      'pause_task',
+      'resume_task',
+      'delete_task',
+      'get_task',
+      'list_tasks',
+      'parse_task',
+      'get_files',
+      'set_progress_callback',
+      'claim_task_event',
+      'release_task_result',
+    ]) {
+      expect(engine.providesSymbol(symbol), isFalse, reason: symbol);
+    }
+  }, skip: enginePath == null);
+
   test('启动任务按时间倒序去重，回放变化只通知列表一次', () async {
     final manager = TaskManager.instance;
     DownloadTask task(int id) => DownloadTask(
@@ -42,58 +67,72 @@ void main() {
     expect(updates, 2);
   });
 
-  test('异步初始化与快照恢复期间保留网络策略和主 isolate 的任务回调', () async {
+  test('启动保留网络策略，快照加载期间的变更和后续删除均同步至列表', () async {
     final dir = await Directory.systemTemp.createTemp('startup-ffi-');
     const client = 'startup-test';
-    const url = 'https://example.invalid/startup.zip';
-    const key = TaskKey(clientId: client, keyType: kKeyTypeHttp, naturalKey: url);
+    const url = 'http://127.0.0.1:54321/startup.zip';
     final handler = DownloadTaskHandler.instance;
     handler.initialize();
     try {
       if (Platform.isWindows) {
         // flutter test 使用 flutter_tester.exe，不要求它加载桌面端的 flutter_windows.dll。
         final arch = Abi.current() == Abi.windowsArm64 ? 'arm64' : 'x64';
-        final runtime = DownloadWrapperBinding.runtime;
+        final runtime = DownloadEngineBinding.runtime;
         expect(runtime, contains('exe=$arch '));
         expect(runtime, contains('rust=$arch'));
-        expect(runtime, contains('rustAbi=8 '));
+        expect(runtime, contains('rustApi=http-v1 '));
       }
-      expect(DownloadWrapperBinding.setNetworkPolicy(networkType: 0, allowMobileData: false), 0);
-      final startup = DownloadWrapperBinding.setConfig(clientId: client, documentPath: dir.path);
-      expect(DownloadWrapperBinding.setNetworkPolicy(networkType: 2, allowMobileData: false), 0);
+      expect(await DownloadEngineBinding.setNetworkPolicy(networkType: 0, allowMobileData: false), 0);
+      final startup = DownloadEngineBinding.setConfig(clientId: client, documentPath: dir.path, loopbackOnly: true);
+      expect(await DownloadEngineBinding.setNetworkPolicy(networkType: 2, allowMobileData: false), 0);
       expect(await startup, 0);
-      expect(DownloadWrapperBinding.addTask(savePath: dir.path, url: url).isSuccess, isTrue);
-      final snapshots = await DownloadWrapperBinding.loadInitialTasks();
-      expect(snapshots.single.key, key);
+      expect((await DownloadEngineBinding.addTask(savePath: dir.path, url: url)).isSuccess, isTrue);
+      final snapshots = await DownloadEngineBinding.loadInitialTasks();
+      final key = snapshots.single.key;
+      expect(key.naturalKey, url);
+      expect(key.kernelId, isNotNull);
       expect(snapshots.single.status, TaskStatus.queued);
 
-      Future<void> waitForStatus(TaskStatus status) async {
-        final task = TaskManager.instance[key]!;
-        if (task.taskStatus == status) return;
+      Future<void> waitForStatus(TaskStatus? status) async {
+        final manager = TaskManager.instance;
+        if (manager[key]?.taskStatus == status) return;
         final changed = Completer<void>();
         void check() {
-          if (!changed.isCompleted && task.taskStatus == status) changed.complete();
+          if (!changed.isCompleted && manager[key]?.taskStatus == status) changed.complete();
         }
 
-        task.addListener(check);
+        manager.addListener(check);
         try {
           await changed.future.timeout(const Duration(seconds: 5));
         } finally {
-          task.removeListener(check);
+          manager.removeListener(check);
         }
       }
 
       final loading = handler.loadTasks();
-      expect(DownloadWrapperBinding.pauseTask(key).code, DwReason.none);
+      expect((await DownloadEngineBinding.pauseTask(key)).code, DwReason.none);
       await loading;
       await waitForStatus(TaskStatus.paused);
-      expect(DownloadWrapperBinding.resumeTask(key).code, DwReason.none);
+      expect((await DownloadEngineBinding.resumeTask(key)).code, DwReason.none);
       await waitForStatus(TaskStatus.queued);
-      expect(await DownloadWrapperBinding.setConfig(clientId: client, documentPath: dir.path, maxRetries: 2), 0);
-      expect(DownloadWrapperBinding.listTasks().single.key, key);
+      expect(
+        await DownloadEngineBinding.setConfig(
+          clientId: client,
+          documentPath: dir.path,
+          loopbackOnly: true,
+          maxConcurrentDownloads: 2,
+        ),
+        0,
+      );
+      expect((await DownloadEngineBinding.listTasks()).single.key, key);
+      // 直接通过桥删除，列表必须靠下一次快照移除该任务。
+      expect((await DownloadEngineBinding.deleteTask(key)).code, DwReason.none);
+      await waitForStatus(null);
+      expect(TaskManager.instance.tasks, isEmpty);
+      expect((await DownloadEngineBinding.deleteTask(key)).code, DwReason.error);
     } finally {
       handler.destroy();
       await dir.delete(recursive: true);
     }
-  }, skip: Platform.environment['DW_LIB_PATH'] == null);
+  }, skip: enginePath == null);
 }

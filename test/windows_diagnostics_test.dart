@@ -41,9 +41,16 @@ void main() {
     expect(await graphicsAdapterInfo(), contains('software=unknown'));
   });
 
-  test('读取仓库内两种 Windows 引擎的真实 PE 头', () async {
-    for (final arch in ['arm64', 'x64']) {
-      final dll = File('windows/runner/download-windows-$arch.dll');
+  test('识别两个 Windows 架构，已同步的内核 DLL 同时校验真实 PE 头', () async {
+    for (final (arch, machine) in [('arm64', 0xaa64), ('x64', 0x8664)]) {
+      final bytes = ByteData(70)
+        ..setUint16(0, 0x5a4d, Endian.little)
+        ..setUint32(60, 64, Endian.little)
+        ..setUint32(64, 0x4550, Endian.little)
+        ..setUint16(68, machine, Endian.little);
+      expect(peArchitecture(bytes), arch);
+      final dll = File('windows/native/download-kernel-windows-$arch.dll');
+      if (!await dll.exists()) continue;
       final header = await dll.openRead(0, 4096).fold(BytesBuilder(), (b, data) => b..add(data));
       expect(peArchitecture(ByteData.sublistView(header.takeBytes())), arch);
     }

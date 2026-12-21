@@ -1,10 +1,14 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:download_app/components/discovery_settings.dart';
 import 'package:download_app/components/tracker_settings.dart';
+import 'package:download_app/engine/discovery_nodes.dart';
+import 'package:download_app/engine/engine_config.dart';
 import 'package:download_app/settings_manager.dart';
 import 'package:download_app/settings_page.dart';
 import 'package:download_app/utils/app_colors.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   Future<void> openSettings(WidgetTester tester, {Brightness brightness = Brightness.light, double scale = 1}) async {
@@ -68,61 +72,76 @@ void main() {
     }
   });
 
-  testWidgets('窄屏设置页可编辑代理，非法端口提示错误，取消后清除草稿', (tester) async {
+  testWidgets('窄屏展示共享限速和分享策略，代理不提供无效开关', (tester) async {
     await openSettings(tester);
     expect(find.byType(GlassGroupedSection), findsNWidgets(4));
     expect(find.text('允许使用移动网络'), findsOneWidget);
     expect(find.text('下载位置'), findsNothing);
-    final proxy = find.byWidgetPredicate((widget) => widget is GlassSwitch && widget.semanticLabel == '启用代理');
-    final fields = find.byType(GlassTextField);
-    await tester.tap(proxy);
-    await tester.pumpAndSettle();
-    expect(fields, findsNWidgets(4));
-    expect(tester.widget<GlassTextField>(fields.last).obscureText, isTrue);
-    for (final label in ['取消', '保存']) {
-      final button = find.widgetWithText(GlassButton, label);
-      expect(tester.widget<GlassButton>(button).surfaceStyle, GlassSurfaceStyle.solid);
-    }
-
-    await tester.enterText(fields.first, '127.0.0.1');
-    await tester.enterText(fields.at(1), '65536');
-    await tester.ensureVisible(find.text('保存'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('1–65535'), findsOneWidget);
-
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(fields, findsNothing);
-    expect(tester.widget<GlassSwitch>(proxy).value, isFalse);
-    await tester.tap(proxy);
-    await tester.pumpAndSettle();
-    expect(tester.widget<GlassTextField>(fields.first).controller!.text, isEmpty);
-    expect(tester.widget<GlassTextField>(fields.at(1)).controller!.text, isEmpty);
+    expect(find.text('启用代理'), findsNothing);
+    expect(find.textContaining('暂不支持代理'), findsOneWidget);
+    expect(find.text('分享倍率'), findsOneWidget);
+    expect(find.text('下载限速'), findsOneWidget);
+    expect(find.text('上传限速'), findsOneWidget);
+    expect(find.byType(GlassPullDownButton), findsNWidgets(3));
   });
 
-  testWidgets('大字号下可切换主题，键盘弹出时保留代理密码并避让输入框', (tester) async {
+  testWidgets('大字号下可切换主题，限速菜单不溢出', (tester) async {
     final original = SettingsManager.instance.themeMode;
     addTearDown(() => SettingsManager.instance.themeMode = original);
-    addTearDown(tester.view.resetViewInsets);
     SettingsManager.instance.themeMode = AppThemeMode.system;
     await openSettings(tester, scale: 1.5);
-    expect(find.byType(GlassPalettePicker<AppThemeMode>), findsOneWidget);
     await tester.tap(find.byIcon(CupertinoIcons.sun_max).hitTestable());
     await tester.pumpAndSettle();
     expect(SettingsManager.instance.themeMode, AppThemeMode.light);
-    final proxy = find.byWidgetPredicate((w) => w is GlassSwitch && w.semanticLabel == '启用代理');
-    await tester.ensureVisible(proxy);
-    await tester.tap(proxy);
+    final upload = find.byType(GlassPullDownButton).last;
+    await tester.ensureVisible(upload);
     await tester.pumpAndSettle();
-    final password = find.byType(GlassTextField).last;
-    await tester.ensureVisible(password);
-    await tester.enterText(password, 'example');
-    tester.view.viewInsets = FakeViewPadding(bottom: 280 * tester.view.devicePixelRatio);
+    expect(upload.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('手机节点设置校验地址，保存后显示重启生效并回填已去重的地址', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await openSettings(tester, scale: 1.5);
+    final engine = EngineConfig.instance;
+    final original = engine.nodes;
+    Future<void> openNodes() async {
+      final tile = find.text('P2P 节点');
+      await tester.ensureVisible(tile);
+      await tester.pumpAndSettle();
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(find.byType(DiscoverySettings), findsOneWidget);
+    }
+
+    await openNodes();
+    final bt = find.byKey(const ValueKey('bt_inbound'));
+    final ed = find.byKey(const ValueKey('ed2k_inbound'));
+    expect(tester.widget<GlassSwitch>(bt).value, isFalse);
+    expect(tester.widget<GlassSwitch>(ed).value, isFalse);
+    await tester.tap(ed);
     await tester.pumpAndSettle();
-    expect(tester.widget<GlassTextField>(password).controller!.text, 'example');
-    expect(tester.getBottomLeft(find.byType(EditableText).last).dy, lessThanOrEqualTo(420));
+    expect(tester.widget<GlassSwitch>(ed).value, isTrue);
+    expect(tester.widget<GlassSwitch>(bt).value, isFalse);
+    final field = find.byKey(const ValueKey(DiscoveryKind.servers));
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '127.0.0.1:4661');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('第 1 个地址无效'), findsOneWidget);
+    await tester.enterText(field, '1.1.1.1:4661\n1.1.1.1:4661');
+    await tester.pumpAndSettle();
+    expect(find.text('已识别 1 个节点'), findsOneWidget);
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('重启生效'), findsOneWidget);
+    await openNodes();
+    expect(tester.widget<GlassSwitch>(ed).value, isTrue);
+    expect(tester.widget<GlassSwitch>(bt).value, isFalse);
+    expect(tester.widget<CupertinoTextField>(field).controller!.text, '1.1.1.1:4661');
+    await engine.saveNodes(original);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('深色移动端可编辑 Tracker、校验地址并返回', (tester) async {
@@ -144,6 +163,6 @@ void main() {
     await tester.tap(find.byIcon(CupertinoIcons.back).hitTestable());
     await tester.pumpAndSettle();
     expect(find.byType(TrackerSettings), findsNothing);
-    expect(find.text('启用代理'), findsOneWidget);
+    expect(find.text('共享限速'), findsOneWidget);
   });
 }
