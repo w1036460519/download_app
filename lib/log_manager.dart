@@ -64,6 +64,7 @@ class LogManager {
 
   /// 当前日志文件的 IOSink（保持打开，高效写入）
   IOSink? _sink;
+  DateTime? _retryAfter;
 
   /// 日志保留天数
   static const int _maxRetentionDays = 30;
@@ -95,16 +96,16 @@ class LogManager {
     _logDir = join(documents.path, _logSubDir);
 
     // 确保目录存在
-    final dir = Directory(_logDir!);
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
+    try {
+      final dir = Directory(_logDir!);
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      await pruneLogs(dir, DateTime.now());
+      await _ensureLogFile();
+    } on FileSystemException catch (error) {
+      _logUnavailable(error);
     }
-
-    // 清理过期日志
-    await pruneLogs(Directory(_logDir!), DateTime.now());
-
-    // 打开当天的日志文件
-    await _ensureLogFile();
 
     _initialized = true;
 
@@ -126,7 +127,29 @@ class LogManager {
 
     // 以追加模式打开 IOSink
     final file = File(_currentLogFile!);
-    _sink = file.openWrite(mode: FileMode.append);
+    _sink = _open(file);
+  }
+
+  // 磁盘写满也可能影响日志文件。IOSink 的异步错误通过 done 返回。
+  IOSink _open(File file) {
+    final sink = file.openWrite(mode: FileMode.append);
+    _retryAfter = null;
+    unawaited(
+      sink.done.then<void>(
+        (_) {},
+        onError: (Object error) {
+          if (identical(_sink, sink)) _logUnavailable(error);
+        },
+      ),
+    );
+    return sink;
+  }
+
+  void _logUnavailable(Object error) {
+    _sink = null;
+    _retryAfter = DateTime.now().add(const Duration(seconds: 30));
+    final code = error is FileSystemException ? error.osError?.errorCode : null;
+    debugPrint('[日志] 写入暂不可用 type=${error.runtimeType} osCode=$code');
   }
 
   /// 按日期从新到旧保留日志。当天文件计入容量，但写入期间不截断。
@@ -192,7 +215,7 @@ class LogManager {
     final today = _dateString(now);
 
     // 检测跨天，异步切换日志文件（需确保 _logDir 已初始化）
-    if (_currentLogDate != today && _logDir != null) {
+    if ((_currentLogDate != today || _sink == null) && _logDir != null && !(_retryAfter?.isAfter(now) ?? false)) {
       _switchToNewDay(today);
     }
 
@@ -223,8 +246,9 @@ class LogManager {
     final file = File(join(_logDir!, '$_logFilePrefix$newDate$_logFileSuffix'));
     final IOSink next;
     try {
-      next = file.openWrite(mode: FileMode.append);
-    } catch (_) {
+      next = _open(file);
+    } catch (error) {
+      _logUnavailable(error);
       return;
     }
     final oldSink = _sink;
@@ -251,8 +275,8 @@ class LogManager {
 
     try {
       _sink!.writeln(line);
-    } catch (_) {
-      // 日志写入失败不应影响业务逻辑
+    } catch (error) {
+      _logUnavailable(error);
     }
   }
 
@@ -277,9 +301,13 @@ class LogManager {
   }
 
   /// 销毁
-  void destroy() async {
-    await _sink?.flush();
-    await _sink?.close();
+  Future<void> destroy() async {
+    final sink = _sink;
+    try {
+      await sink?.close();
+    } on FileSystemException catch (error) {
+      if (identical(_sink, sink)) _logUnavailable(error);
+    }
     _sink = null;
     _currentLogFile = null;
     _currentLogDate = null;

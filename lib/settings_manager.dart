@@ -119,6 +119,17 @@ class SettingsManager extends ChangeNotifier {
 
   // ========== 配置项 ==========
 
+  /// 用户禁网优先于系统联网通知，保留各任务自身的暂停状态。
+  bool _networkDisabled = false;
+  bool get networkDisabled => _networkDisabled;
+  set networkDisabled(bool value) {
+    if (value == _networkDisabled) return;
+    _networkDisabled = value;
+    _prefs?.setNetworkDisabled(value);
+    NetworkManager.instance.reevaluate();
+    notifyListeners();
+  }
+
   /// 移动网络策略（null = 未配置）
   bool? _mobileNetworkEnabled;
   bool? get mobileNetworkEnabled => _mobileNetworkEnabled;
@@ -450,6 +461,7 @@ class SettingsManager extends ChangeNotifier {
       notifyListeners();
     }
 
+    _networkDisabled = _prefs?.networkDisabled ?? false;
     _mobileNetworkEnabled = _prefs?.getMobileNetwork();
     if (supportsFolderSelection) await _restoreDownloadFolders();
     _notifyOnComplete = _prefs?.getNotifyOnComplete() ?? true;

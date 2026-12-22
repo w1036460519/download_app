@@ -5,6 +5,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'components/discovery_settings.dart';
 import 'components/middle_ellipsis_text.dart';
 import 'components/tracker_settings.dart';
+import 'engine/download_engine_binding.dart' show DownloadEngineBinding, NetworkPolicyState;
 import 'engine/engine_config.dart';
 import 'pages/desktop/feedback.dart';
 import 'pages/desktop/desktop_drawer.dart';
@@ -46,6 +47,23 @@ class _SettingsBodyState extends State<SettingsBody> {
   final EngineConfig _engine = EngineConfig.instance;
 
   int get _ratio => _engine.seedingEnabled ? _engine.seedRatioLimit : -1;
+  String? get _networkMessage {
+    if (kIsWeb) return null;
+    final disabled = _settings.networkDisabled;
+    return switch (DownloadEngineBinding.networkState.value) {
+      NetworkPolicyState.idle => null,
+      NetworkPolicyState.pending => disabled ? '正在确认禁网状态…' : '正在确认网络设置…',
+      NetworkPolicyState.confirmed => disabled ? '下载引擎已禁网' : null,
+      NetworkPolicyState.mismatch => disabled ? '禁网尚未生效，仍可能产生流量。正在重试。' : '网络设置尚未生效，正在重试。',
+      NetworkPolicyState.unknown => disabled ? '暂时无法确认禁网，仍可能产生流量。正在重试。' : '暂时无法确认网络设置，正在重试。',
+    };
+  }
+
+  bool get _networkError => switch (DownloadEngineBinding.networkState.value) {
+    NetworkPolicyState.mismatch || NetworkPolicyState.unknown => true,
+    _ => false,
+  };
+
   String get _nodeStatus {
     if (_engine.invalidNodes) return '配置无效';
     if (_engine.nodesPending) return '重启生效';
@@ -76,7 +94,7 @@ class _SettingsBodyState extends State<SettingsBody> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_engine, _engine.inbound, _settings]),
+    listenable: Listenable.merge([_engine, _engine.inbound, _settings, DownloadEngineBinding.networkState]),
     builder: (context, _) => !widget.mobile
         ? _desktopSettings(context)
         : ColoredBox(
@@ -119,14 +137,26 @@ class _SettingsBodyState extends State<SettingsBody> {
                       ),
                     ),
                   ]),
-                  _section('下载', [
-                    _toggle(
-                      '允许使用移动网络',
-                      _settings.mobileNetworkEnabled ?? false,
-                      (v) => _settings.mobileNetworkEnabled = v,
-                      badge: (CupertinoIcons.antenna_radiowaves_left_right, CupertinoColors.systemGreen),
-                    ),
-                  ]),
+                  _section(
+                    '下载',
+                    [
+                      if (!kIsWeb)
+                        _toggle(
+                          '禁止下载引擎联网',
+                          _settings.networkDisabled,
+                          (v) => _settings.networkDisabled = v,
+                          badge: (CupertinoIcons.wifi_slash, CupertinoColors.systemRed),
+                        ),
+                      _toggle(
+                        '允许使用移动网络',
+                        _settings.mobileNetworkEnabled ?? false,
+                        (v) => _settings.mobileNetworkEnabled = v,
+                        badge: (CupertinoIcons.antenna_radiowaves_left_right, CupertinoColors.systemGreen),
+                      ),
+                    ],
+                    footer: _networkMessage,
+                    error: _networkError,
+                  ),
                   _section('BT 和 ED2K', [
                     _tile(
                       'Tracker',

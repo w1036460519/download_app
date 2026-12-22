@@ -37,7 +37,7 @@ class PackageTests(unittest.TestCase):
         install_file(lib, destination)
         self.assertEqual(destination.read_bytes(), lib.read_bytes())
 
-    def test_desktop_sync_does_not_overwrite_tracked_runner_libraries(self):
+    def test_desktop_sync_uses_native_directory(self):
         for target in ('linux', 'windows'):
             entries = INSTALL_TARGETS[target]
             self.assertEqual({entry['asset'] for entry in entries}, {f'{target}-x64', f'{target}-arm64'})
@@ -77,6 +77,28 @@ class PackageTests(unittest.TestCase):
     def test_android_missing_engine(self):
         with self.assertRaises(KeyError):
             check_apk(self.apk(omit='libdownload_kernel.so'))
+
+    def test_reject_legacy_engines(self):
+        for name in ('download-android-arm64.so', 'download-kernel-android-arm64.so'):
+            apk = self.apk()
+            with zipfile.ZipFile(apk, 'a') as package:
+                package.writestr(f'lib/arm64-v8a/{name}', elf('arm64'))
+            with self.assertRaisesRegex(ValueError, '旧版下载库'):
+                check_apk(apk)
+
+        for target, ext in [('windows', 'dll'), ('linux', 'so')]:
+            root = self.make_bundle(target, 'x64')
+            engine = check_bundle(root, target, 'x64')
+            (engine.parent / f'download-{target}-x64.{ext}').write_bytes(b'old')
+            with self.assertRaisesRegex(ValueError, '旧版下载库'):
+                check_bundle(root, target, 'x64')
+
+        for target, name in [('macos', 'download-macos-universal.dylib'), ('ios', 'download-ios-arm64.a')]:
+            app = self.root / f'{target}.app'
+            app.mkdir()
+            (app / name).write_bytes(b'old')
+            with self.assertRaisesRegex(ValueError, '旧版下载库'):
+                package_apple(app, target, self.root)
 
     def test_windows_version(self):
         spec = self.root / 'pubspec.yaml'

@@ -3,6 +3,7 @@ import 'package:download_app/components/discovery_settings.dart';
 import 'package:download_app/components/tracker_settings.dart';
 import 'package:download_app/engine/discovery_nodes.dart';
 import 'package:download_app/engine/engine_config.dart';
+import 'package:download_app/engine/download_engine_binding.dart' show DownloadEngineBinding;
 import 'package:download_app/settings_manager.dart';
 import 'package:download_app/settings_page.dart';
 import 'package:download_app/utils/app_colors.dart';
@@ -26,6 +27,21 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('禁网意图在内核确认前保持待确认提示', (tester) async {
+    final settings = SettingsManager.instance;
+    final original = settings.networkDisabled;
+    addTearDown(() {
+      settings.networkDisabled = original;
+      DownloadEngineBinding.destroy();
+    });
+    await openSettings(tester, scale: 1.5);
+    settings.networkDisabled = true;
+    await tester.pumpAndSettle();
+    expect(find.text('正在确认禁网状态…'), findsOneWidget);
+    expect(find.text('下载引擎已禁网'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('设置与下载、文件页使用相同的系统底色、左对齐大标题和列表排版', (tester) async {
     for (final brightness in Brightness.values) {
@@ -75,6 +91,7 @@ void main() {
   testWidgets('窄屏展示共享限速和分享策略，代理不提供无效开关', (tester) async {
     await openSettings(tester);
     expect(find.byType(GlassGroupedSection), findsNWidgets(4));
+    expect(find.text('禁止下载引擎联网'), findsOneWidget);
     expect(find.text('允许使用移动网络'), findsOneWidget);
     expect(find.text('下载位置'), findsNothing);
     expect(find.text('启用代理'), findsNothing);

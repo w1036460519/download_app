@@ -168,7 +168,9 @@ class DownloadTask extends ChangeNotifier {
       };
     }
     return switch (kind) {
+      'recovery_blocked' => '无法复核下载文件，请检查存储设备和目录权限后重启应用',
       'source' => '本机来源记录或文件映射不可用，请检查目标目录',
+      'sharing' => '文件已下载完成，分享失败，请检查来源和网络后重试',
       'kernel' => '下载失败，请检查下载来源和网络后重试',
       'dns' => '域名解析失败（DNS）',
       'tls' => '安全证书验证失败',

@@ -61,6 +61,7 @@ class EngineHost {
       IOClient(client),
       token: token,
       onWarning: LogManager.instance.w,
+      onStorageError: LogManager.instance.e,
     );
   }
 

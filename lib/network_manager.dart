@@ -27,7 +27,7 @@ enum NetworkType {
 ///
 /// 原生网络类型为无网络或未识别 0、WiFi 或有线 1、蜂窝 2。
 ///
-/// 桌面平台（macOS/Windows/Linux）无蜂窝网络，直接放行不监听。
+/// 桌面平台不区分网络类型，仍然下发并复核用户禁网设置。
 class NetworkManager {
   NetworkManager._();
 
@@ -41,22 +41,24 @@ class NetworkManager {
   NetworkType _currentType = NetworkType.wifi;
   NetworkType get currentType => _currentType;
 
-  ({int networkType, bool allowMobileData})? _requestedPolicy;
-  int _policyVersion = 0;
+  ({int networkType, bool allowMobileData, bool disabled})? _requestedPolicy;
 
   /// App 当前是否允许发起下载操作。
   bool _allowed = true;
-  bool get allowed => _allowed;
+  bool get allowed => _allowed && (kIsWeb || DownloadEngineBinding.networkState.value == NetworkPolicyState.confirmed);
 
   /// 初始化：检测初始网络状态并启动监听
   Future<void> initialize() async {
     // Web 控制的是远端服务，不应将浏览器网络状态作为下载策略。
     if (kIsWeb) return;
     if (_isDesktop) {
+      await _syncDownloadPolicy();
       LogManager.instance.i('[NETWORK] 桌面平台，跳过网络监听');
       return;
     }
 
+    // 即使网络类型检测异常也不能遗失已保存的禁网偏好。
+    if (SettingsManager.instance.networkDisabled) await _syncDownloadPolicy();
     // 检测初始网络状态
     final results = await _connectivity.checkConnectivity();
     if (!identical(_instance, this)) return;
@@ -83,31 +85,24 @@ class NetworkManager {
   }
 
   Future<void> _syncDownloadPolicy() async {
-    _allowed = _shouldAllowDownload(_currentType);
+    final disabled = SettingsManager.instance.networkDisabled;
+    _allowed = !disabled && _shouldAllowDownload(_currentType);
     final nativeType = switch (_currentType) {
       NetworkType.wifi => 1,
       NetworkType.mobile => 2,
       NetworkType.none => 0,
     };
     final allowMobileData = SettingsManager.instance.mobileNetworkEnabled ?? false;
-    final policy = (networkType: nativeType, allowMobileData: allowMobileData);
+    final policy = (networkType: nativeType, allowMobileData: allowMobileData, disabled: disabled);
     if (_requestedPolicy == policy) return;
 
     // 绑定层串行下发配置，先记录已请求值，避免 Wi-Fi → 蜂窝 → Wi-Fi 漏掉最后一次切换。
     _requestedPolicy = policy;
-    final version = ++_policyVersion;
-    final code = await DownloadEngineBinding.setNetworkPolicy(
+    await DownloadEngineBinding.setNetworkPolicy(
       networkType: nativeType,
       allowMobileData: allowMobileData,
+      networkDisabled: disabled,
     );
-    if (!identical(_instance, this) || version != _policyVersion) return;
-    final details = 'type=${_currentType.name} network_type=$nativeType allow_mobile_data=$allowMobileData';
-    if (code != 0) {
-      _requestedPolicy = null;
-      LogManager.instance.e('[NETWORK] 网络策略下发失败 $details code=$code');
-      return;
-    }
-    LogManager.instance.i('[NETWORK] 网络策略已更新 $details allowed=$_allowed');
   }
 
   /// 将 connectivity_plus 结果分类为三态
@@ -133,7 +128,7 @@ class NetworkManager {
 
   /// 用户偏好变更时重新评估（由 SettingsManager 调用）
   void reevaluate() {
-    if (kIsWeb || _isDesktop) return;
+    if (kIsWeb) return;
     unawaited(_syncDownloadPolicy());
   }
 

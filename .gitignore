@@ -1,8 +1,13 @@
 # Miscellaneous
 *.class
 *.log
-*.pyc
+*.tmp
+*.temp
+*.bak
+*.backup
+*.orig
 *.swp
+*~
 .DS_Store
 .atom/
 .build/
@@ -11,6 +16,24 @@
 .svn/
 .swiftpm/
 migrate_working_dir/
+
+# Python 构建脚本
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# 本地环境和签名材料
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.jks
+*.keystore
+key.properties
 
 # IntelliJ related
 *.iml
@@ -32,6 +55,11 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+.widget_preview/
+*.apk
+*.aab
+*.ipa
+*.dSYM/
 
 # Symbolication related
 app.*.symbols
@@ -40,6 +68,9 @@ app.*.symbols
 app.*.map.json
 
 # Android Studio will place build artifacts here
+/android/build/
+/android/app/build/
+/android/.kotlin/
 /android/app/debug
 /android/app/profile
 /android/app/release
@@ -50,8 +81,14 @@ android/app/src/main/jniLibs/**/*.so
 ios/native/*.a
 linux/native/*.so
 windows/native/*.dll
+linux/runner/download-linux-*.so
+windows/runner/download-windows-*.dll
 
-# 本地测试数据库（引擎层验证脚本产物）
+# 根目录的本地数据库及其日志文件，保留测试目录中的数据样本
+/*.db
+/*.db-*
+/*.sqlite
+/*.sqlite-*
+/*.sqlite3
+/*.sqlite3-*
 leopard_tasks.db*
-# Widget Preview related
-.widget_preview/

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'models/dw_result.dart';
+import 'storage_diagnostics.dart';
 
 typedef JsonObject = Map<String, dynamic>;
 
@@ -15,12 +16,13 @@ class EngineRequestError extends StateError {
 
 /// 复用同一个 HTTP 客户端。超时后无法判断写操作是否生效，不能自动重发。
 class EngineHttp {
-  EngineHttp(this._base, this._client, {this.token, this.onWarning});
+  EngineHttp(this._base, this._client, {this.token, this.onWarning, this.onStorageError});
   final Uri _base;
   final http.Client _client;
   // 只有本机服务使用临时令牌。Web 由同源代理鉴权。
   final String? token;
   final void Function(String)? onWarning;
+  final void Function(String)? onStorageError;
   final _failures = <String, String>{};
 
   // 路径可能带查询参数。只记录已知操作名，错误原文和请求内容都不写入日志。
@@ -72,6 +74,9 @@ class EngineHttp {
       }
       // HTTP 200 只表示服务端已经响应，业务是否成功还要看 code。
       final result = jsonDecode(utf8.decode(response.bodyBytes)) as JsonObject;
+      if (token != null && _base.host == '127.0.0.1') {
+        logStorageEvents(result['storage_events'], onWarning, onStorageError);
+      }
       final code = result['code'] as int;
       final reply = DwResult<T>(
         code: code,

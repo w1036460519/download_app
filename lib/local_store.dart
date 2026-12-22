@@ -24,6 +24,12 @@ final class LocalStore {
 
   static const _mobileNetwork = 'mobile_network_enabled';
 
+  static const _networkDisabled = 'network_disabled';
+
+  bool get networkDisabled => _preferences.getBool(_networkDisabled) ?? false;
+
+  Future<bool> setNetworkDisabled(bool value) => _preferences.setBool(_networkDisabled, value);
+
   bool? getMobileNetwork() => _preferences.getBool(_mobileNetwork);
 
   Future<bool> setMobileNetwork(bool value) => _preferences.setBool(_mobileNetwork, value);

@@ -7,12 +7,16 @@ import 'package:path/path.dart' as p;
 import '../task_status.dart';
 import 'engine_http.dart';
 import 'kernel_files.dart';
+import 'kernel_sources.dart';
 import 'models/dw_result.dart';
 import 'models/task_file.dart';
 import 'models/task_snapshot.dart';
+import 'storage_diagnostics.dart';
 
 typedef TaskDetails = ({TaskSnapshot snapshot, List<TaskFile> files, String torrentPath});
 typedef TorrentPreview = ({String infoHash, String name, List<TaskFile> files});
+
+const _storageBlocked = '无法复核下载文件，请检查存储设备和目录权限后重启应用';
 
 class _Speed {
   int? at;
@@ -72,12 +76,31 @@ class KernelTasks {
           continue;
         }
         _records[id] = record;
+        if (row['view']['recovery_blocked'] == true) continue;
         final detail = await http.read('v1/tasks/detail', taskRef(id), _object);
-        if (detail['state'] == 'AwaitingSource') {
-          await http.read<void>('v1/tasks/restore', {...taskRef(id), 'source': record['source']}, (_) {});
+        await _recover(id, detail, record);
+      } catch (error) {
+        if (error is FileSystemException) {
+          http.onStorageError?.call(hostFileError('restore', error, task: id.$2));
         }
-      } catch (_) {
         _failed[id] = '恢复下载来源失败，请检查文件及目录';
+      }
+    }
+  }
+
+  // 启动只补未授权的来源。终止失败后必须由用户明确重试，避免轮询列表时无限重启。
+  Future<void> _recover(KernelId id, JsonObject detail, JsonObject record, {bool retry = false}) async {
+    if (record['source']['kind'] == 'public_magnet' && detail['view']['task']['selected_size'] != null) {
+      record = await bindMagnet(http, files!, id, record, committed: true);
+      _records[id] = record;
+    }
+    if (detail['state'] == 'AwaitingSource' || (retry && detail['state'] == 'Failed')) {
+      await restoreSource(http, id, record);
+      if (retry) {
+        final check = await http.read('v1/tasks/detail', taskRef(id), _object);
+        if (check['state'] == 'Failed' || check['state'] == 'AwaitingSource') {
+          throw EngineRequestError(5, '任务未能启动，请检查下载来源和文件权限');
+        }
       }
     }
   }
@@ -119,6 +142,7 @@ class KernelTasks {
     if (changed) {
       _configured = false;
       for (final row in await _list()) {
+        if (row['view']['recovery_blocked'] == true) continue;
         await _apply(kernelId(row['task_id']), row['view']['task'] as JsonObject);
       }
       _configured = true;
@@ -174,17 +198,8 @@ class KernelTasks {
       'kind': 'torrent',
       'torrent_path': File(path).absolute.path,
       'outputs': outputs,
-    }, _layout(root, outputs, meta.files, meta.infoHash));
+    }, torrentLayout(root, outputs, meta.files, meta.infoHash));
   }
-
-  JsonObject _layout(String root, List<String?> outputs, List<TaskFile> items, String key) => {
-    'path': root,
-    'name': p.split(p.relative(outputs.whereType<String>().first, from: root)).first,
-    'directory': items.length > 1,
-    'file_ids': items.map((f) => f.fileIndex).toList(),
-    'lengths': items.map((f) => f.totalSize).toList(),
-    'key': key,
-  };
 
   Future<DwResult<void>> _add(JsonObject source, JsonObject record) async {
     final result = await http.call('v1/tasks/add', {'source': source, 'paused': true}, _object);
@@ -225,17 +240,11 @@ class KernelTasks {
     final record = _records[id];
     if (files == null || record == null || record['source']['kind'] != 'public_magnet' || !_binding.add(id)) return;
     try {
-      final items = torrentFiles(await http.read('v1/bt/files', {...taskRef(id), 'uri': record['link']}, _object));
-      final selected = items.where((f) => f.selected != false).map((f) => f.fileIndex).toSet();
-      final root = record['path'] as String;
-      final outputs = await torrentOutputs(root, items, torrentTitle(items, 'BT-${id.$2}'), selected: selected);
-      final path = files!.archive(id);
-      final bound = <String, dynamic>{'torrent_path': path, 'outputs': outputs};
-      await http.read<void>('v1/bt/bind', {...taskRef(id), ...bound}, (_) {});
-      record.addAll(_layout(root, outputs, items, record['link'] as String));
-      record['source'] = {...record['source'] as JsonObject, 'kind': 'bound_magnet', ...bound};
-      await files!.write(id, record);
-    } catch (_) {
+      _records[id] = await bindMagnet(http, files!, id, record, committed: false);
+    } catch (error) {
+      if (error is FileSystemException) {
+        http.onStorageError?.call(hostFileError('bind', error, task: id.$2));
+      }
       _failed[id] = '无法绑定磁链文件，请检查目标目录';
     } finally {
       _binding.remove(id);
@@ -248,16 +257,23 @@ class KernelTasks {
     if (action == 'Resume') {
       final state = await http.call('v1/tasks/detail', taskRef(id), _object);
       if (!state.isSuccess) return DwResult(code: state.code, message: state.message);
-      if (state.data!['state'] == 'Failed' && key.keyType == kKeyTypeHttp) {
+      final detail = state.data!;
+      if (detail['view']['recovery_blocked'] == true) {
+        return const DwResult(code: 5, message: _storageBlocked);
+      }
+      if (detail['state'] == 'Failed' && detail['view']['task']['protocol'] == 'Http') {
         return http.call<void>('v1/tasks/retry-http', taskRef(id), (_) {});
       }
-      if (_failed.containsKey(id)) {
-        final source = _records[id]?['source'];
-        if (source == null) return DwResult(code: 5, message: _failed[id]!);
-        if (state.data!['state'] == 'AwaitingSource') {
-          await http.read<void>('v1/tasks/restore', {...taskRef(id), 'source': source}, (_) {});
+      if (_failed.containsKey(id) || detail['state'] == 'AwaitingSource' || detail['state'] == 'Failed') {
+        try {
+          final record = _records[id] ?? await files?.read(id);
+          if (record == null) return const DwResult(code: 5, message: '缺少本机来源记录，无法恢复下载');
+          _records[id] = record;
+          await _recover(id, detail, record, retry: true);
+          _failed.remove(id);
+        } on EngineRequestError catch (error) {
+          return DwResult(code: error.code, message: error.message);
         }
-        _failed.remove(id);
       }
     }
     final wireId = taskRef(id)['task_id'];
@@ -282,8 +298,10 @@ class KernelTasks {
       final id = kernelId(row['task_id']);
       live.add(id);
       final task = row['view']['task'];
-      // 失败和磁链待绑定只在驱动详情中提供。已暂停及已完成行直接用管理快照。
-      if (task['paused'] != true &&
+      // P2P 终止失败由列表批量提供。已完成的任务无需逐条查询连接详情。
+      if (row['state'] != 'Failed' &&
+          row['view']['recovery_blocked'] != true &&
+          task['paused'] != true &&
           task['deleting'] != true &&
           task['download'] != 'Completed' &&
           (task['download'] == 'Queued' || _records[id]?['source']['kind'] == 'public_magnet')) {
@@ -318,11 +336,25 @@ class KernelTasks {
       naturalKey: record?['key'] as String? ?? (link.isEmpty ? '${id.$1}-${id.$2}' : link),
     );
     final state = row['state'];
-    final failed = _failed[id] ?? (state == 'Failed' ? '下载失败' : null);
+    final blocked = view['recovery_blocked'] == true;
+    final failureKind = switch (state) {
+      _ when blocked => 'recovery_blocked',
+      _ when _failed.containsKey(id) => 'source',
+      'Failed' when task['download'] == 'Completed' && kind != kKeyTypeHttp => 'sharing',
+      'Failed' => 'kernel',
+      _ => null,
+    };
+    final failed = switch (failureKind) {
+      'recovery_blocked' => _storageBlocked,
+      'source' => _failed[id],
+      'sharing' => '文件已下载完成，分享失败，请检查来源和网络后重试',
+      'kernel' => '下载失败',
+      _ => null,
+    };
     final status = switch (task['download']) {
       _ when task['deleting'] == true => TaskStatus.deleting,
-      'Completed' => TaskStatus.completed,
       _ when failed != null => TaskStatus.error,
+      'Completed' => TaskStatus.completed,
       _ when task['paused'] == true || view['global_paused'] == true || view['protocol_paused'] == true =>
         TaskStatus.paused,
       _ when state == 'Resolving' || state == 'AwaitingLayout' => TaskStatus.resolving,
@@ -352,11 +384,7 @@ class KernelTasks {
       uploadedBytes: (task['uploaded'] as num).toInt(),
       connections: (row['connections'] as List?)?.length,
       share: task['share'] as String?,
-      failureKind: _failed.containsKey(id)
-          ? 'source'
-          : state == 'Failed'
-          ? 'kernel'
-          : null,
+      failureKind: failureKind,
       downloadRateHistory: detail ? List.unmodifiable(speed.down) : const [],
       uploadRateHistory: detail ? List.unmodifiable(speed.up) : const [],
       maxDownloadRate: speed.maxDown,
@@ -387,7 +415,7 @@ class KernelTasks {
           key: snapshot.key,
           index: snapshot.key.keyType == kKeyTypeBt ? (ids?[index] ?? index) : -1,
           size: size,
-          done: snapshot.status == TaskStatus.completed
+          done: row['view']['task']['download'] == 'Completed'
               ? size
               : paths.length == 1
               ? snapshot.totalDone
@@ -403,7 +431,8 @@ class KernelTasks {
     if (id == null || key.clientId != clientId) return const DwResult(code: 3, message: '任务标识无效');
     return http.call('v1/tasks/detail', taskRef(id), (data) {
       final record = _records[id];
-      final snapshot = _snapshot(_object(data), detail: true);
+      final row = _object(data);
+      final snapshot = _snapshot(row, detail: true);
       final source = record?['source'] as JsonObject?;
       final paths = (source?['outputs'] as List?)?.cast<String?>() ?? const [];
       final sizes = (record?['lengths'] as List?)?.cast<int>() ?? const [];
@@ -411,7 +440,7 @@ class KernelTasks {
       final ids = (record?['file_ids'] as List?)?.cast<int>();
       for (final (index, path) in paths.indexed) {
         if (path == null) continue;
-        final done = snapshot.status == TaskStatus.completed
+        final done = row['view']['task']['download'] == 'Completed'
             ? sizes[index]
             : paths.length == 1
             ? snapshot.totalDone

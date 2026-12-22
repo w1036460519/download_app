@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:download_app/pages/desktop/desktop_drawer.dart';
 import 'package:download_app/pages/desktop/home_desktop_page.dart';
+import 'package:download_app/engine/download_engine_binding.dart' show DownloadEngineBinding;
 import 'package:download_app/settings_manager.dart';
 import 'package:download_app/settings_page.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -27,8 +28,24 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('禁网意图在内核确认前保持待确认提示', (tester) async {
+    final settings = SettingsManager.instance;
+    final original = settings.networkDisabled;
+    addTearDown(() {
+      settings.networkDisabled = original;
+      DownloadEngineBinding.destroy();
+    });
+    await show(tester, size: const Size(680, 480));
+    settings.networkDisabled = true;
+    await tester.pumpAndSettle();
+    expect(find.text('正在确认禁网状态…'), findsOneWidget);
+    expect(find.text('下载引擎已禁网'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('桌面最小窗口可编辑 P2P 节点，关闭丢弃未保存的更改', (tester) async {
     await show(tester, size: const Size(680, 480));
+    expect(find.text('禁止下载引擎联网'), findsOneWidget);
     await tester.ensureVisible(find.text('配置'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('配置'));

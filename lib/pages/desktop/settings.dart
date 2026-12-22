@@ -83,6 +83,23 @@ extension _DesktopSettings on _SettingsBodyState {
                     ],
                   ),
                   group('下载', [
+                    if (!kIsWeb)
+                      setting(
+                        CupertinoIcons.wifi_slash,
+                        '禁止下载引擎联网',
+                        GlassSwitch(
+                          value: _settings.networkDisabled,
+                          activeColor: c.action,
+                          semanticLabel: '禁止下载引擎联网',
+                          onChanged: (value) => _settings.networkDisabled = value,
+                        ),
+                        subtitle: _networkMessage == null
+                            ? null
+                            : Semantics(
+                                liveRegion: _networkError,
+                                child: Text(_networkMessage!, style: c.editorCaption(error: _networkError)),
+                              ),
+                      ),
                     setting(
                       CupertinoIcons.folder,
                       '下载位置',

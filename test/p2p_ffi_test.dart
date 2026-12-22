@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:download_app/engine/download_engine_binding.dart';
+import 'package:download_app/engine/kernel_files.dart';
 import 'package:download_app/task_status.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -153,6 +154,29 @@ void main() {
       await start(btPort: port, ed2kPort: site.port);
       expect(Binding.inbound.value?.bt, InboundState.listening);
       expect(Binding.inbound.value?.ed2k, InboundState.unavailable);
+    });
+
+    test('主动禁网优先于网络切换并释放 TCP 与 UDP 端口', () async {
+      final port = await freePort();
+      nodes = nodes.withInbound(bt: true, ed2k: false);
+      addTearDown(() async {
+        await Binding.setNetworkPolicy(networkType: 1, allowMobileData: false, networkDisabled: false);
+      });
+      await Binding.setNetworkPolicy(networkType: 1, allowMobileData: false, networkDisabled: true);
+      expect(Binding.networkState.value, NetworkPolicyState.pending);
+      await start(btPort: port);
+      expect(Binding.networkState.value, NetworkPolicyState.confirmed);
+      for (final type in [2, 1]) {
+        expect(await Binding.setNetworkPolicy(networkType: type, allowMobileData: true), 0);
+        expect(Binding.inbound.value?.bt, InboundState.waiting);
+        expect(Binding.inbound.value?.utp, InboundState.waiting);
+        await (await ServerSocket.bind(InternetAddress.loopbackIPv4, port)).close();
+        (await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, port, reuseAddress: false)).close();
+      }
+      expect(await Binding.setNetworkPolicy(networkType: 1, allowMobileData: false, networkDisabled: false), 0);
+      expect(Binding.networkState.value, NetworkPolicyState.confirmed);
+      expect(Binding.inbound.value?.bt, InboundState.listening);
+      expect(Binding.inbound.value?.utp, InboundState.listening);
     });
 
     test('UDP 占用不影响 BT TCP，网络恢复后重新绑定同一端口', () async {
@@ -326,7 +350,7 @@ void main() {
       expect((done.totalDone, done.totalSize), (2, 2));
       final folder = Directory(p.join(dir.path, 'x'));
       final parts = await folder.list().where((e) => e.path.endsWith('.parts')).single;
-      expect(await File(parts.path).readAsString(), 'XYab');
+      expect(await File(parts.path).readAsBytes(), [..._int(0), ..._int(4), ...ascii.encode('XYab')]);
       expect(await File(p.join(folder.path, 'a')).exists(), false);
       expect(await File(p.join(folder.path, 'b')).readAsString(), 'ab');
       expect((await Binding.getFiles(folder.path)).data!.single.name, 'b');
@@ -379,7 +403,12 @@ void main() {
               ].join('&');
         final r = await Binding.addTask(url: link, savePath: dir.path);
         expect(r.code, 0, reason: r.message);
-        if (!inbound) expect((await Binding.listTasks()).single.name, '33');
+        final pendingTask = (await Binding.listTasks()).single;
+        if (!inbound) expect(pendingTask.name, '33');
+        final sources = KernelFiles(dir.path, 'local-transfer');
+        final id = pendingTask.key.kernelId!;
+        final original = (await sources.read(id))!;
+        expect(original['source']['kind'], 'public_magnet');
         final meta = await accept();
         await meta.handshake(hash.bytes, metadata: true);
         expect(await meta.readBt(), ascii.encode('\x14\x00d1:md11:ut_metadatai1eee'));
@@ -408,9 +437,15 @@ void main() {
         // 先离线，让同一 isolate 的 Tracker 有机会响应 stopped 通告。
         expect(await Binding.setNetworkPolicy(networkType: 0, allowMobileData: false), 0);
         Binding.destroy();
+        // 模拟原生绑定已提交，进程却在 Flutter 的来源文件替换前退出。
+        final boundRecord = (await sources.read(id))!;
+        if (!inbound) await sources.write(id, original);
         final listen = await freePort();
         nodes = nodes.withInbound(bt: inbound, ed2k: false);
         await start(ratio: 3, btPort: listen);
+        expect(await sources.read(id), boundRecord);
+        expect((await Binding.listTasks()).single.key, done.key);
+        expect(await File(p.join(dir.path, 'x (1)')).exists(), isFalse);
         expect(Binding.inbound.value?.bt, inbound ? InboundState.listening : InboundState.disabled);
         final _Peer seed;
         if (inbound) {

@@ -19,6 +19,16 @@ OUTPUT = PROJECT / "build" / "distribution"
 ANDROID = {"arm64-v8a": "arm64", "x86_64": "x64"}
 
 
+def reject_legacy_engines(paths):
+    # 增量构建可能保留旧文件，即使新引擎校验通过也不能一起发布。
+    for path in paths:
+        name = Path(path).name.lower()
+        if name.startswith(('download-android-', 'download-kernel-android-', 'download-ios-',
+                            'download-macos-', 'download-windows-', 'download-linux-')) and name.endswith(
+                ('.so', '.a', '.dylib', '.dll')):
+            raise ValueError(f"发布包混入旧版下载库：{path}")
+
+
 def check_binary(stream, arch, windows=False):
     header = stream.read(4096)
     if windows:
@@ -35,6 +45,7 @@ def check_binary(stream, arch, windows=False):
 
 def check_apk(apk, debug=False):
     with zipfile.ZipFile(apk) as package:
+        reject_legacy_engines(package.namelist())
         abis = {p.split('/')[1] for p in package.namelist() if p.startswith('lib/') and p.endswith('.so')}
         if abis != set(ANDROID):
             raise ValueError(f"APK 架构不匹配：{sorted(abis)}，预期 {sorted(ANDROID)}")
@@ -51,6 +62,7 @@ def check_apk(apk, debug=False):
 
 
 def check_bundle(bundle, target, arch):
+    reject_legacy_engines(bundle.rglob('*'))
     windows = target == "windows"
     libdir = bundle if windows else bundle / "lib"
     engine = libdir / f"download-kernel-{target}-{arch}.{'dll' if windows else 'so'}"
@@ -87,6 +99,7 @@ def check_apple_engine(engine, archs):
 
 
 def check_apple_bundle(app, target):
+    reject_legacy_engines(app.rglob('*'))
     ios = target == 'ios'
     contents = app if ios else app / 'Contents'
     with (contents / 'Info.plist').open('rb') as stream:

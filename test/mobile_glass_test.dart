@@ -119,6 +119,31 @@ void main() {
     }
   });
 
+  testWidgets('任务列表切换标签后恢复滚动位置，导航栏只绑定当前列表', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    for (var i = 0; i < 15; i++) {
+      final key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: 'https://example.com/$i');
+      TaskManager.instance.addTask(DownloadTask(key: key, savePath: '', rootName: '$i.zip'));
+      addTearDown(() => TaskManager.instance.removeTask(key));
+    }
+    await tester.pumpWidget(const CupertinoApp(home: HomeCompactPage()));
+    await tester.pumpAndSettle();
+    ScrollController controller() {
+      final list = tester.widget<CustomScrollView>(find.byKey(const PageStorageKey('download-tasks')));
+      expect(tester.widget<GlassAppBar>(find.byType(GlassAppBar)).scrollController, same(list.controller));
+      return list.controller!;
+    }
+
+    controller().jumpTo(100);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(CupertinoIcons.gear).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(CupertinoIcons.arrow_down_circle).hitTestable());
+    await tester.pumpAndSettle();
+    expect(controller().offset, closeTo(100, 0.1));
+  });
+
   testWidgets('窄屏任务栏在搜索和多选之间切换，退出后可继续使用更多菜单', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 700));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -132,8 +157,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final scroll = tester.widget<GlassAppBar>(find.byType(GlassAppBar)).scrollController;
+    expect(scroll, isNotNull);
     await tester.tap(find.byIcon(CupertinoIcons.search).hitTestable());
     await tester.pumpAndSettle();
+    expect(tester.widget<GlassAppBar>(find.byType(GlassAppBar)).scrollController, same(scroll));
     final search = find.byType(GlassSearchBar);
     await tester.enterText(search, 'demo');
     await tester.pumpAndSettle();
@@ -165,13 +193,20 @@ void main() {
     await tester.pumpAndSettle();
     final details = find.byType(CustomScrollView);
     expect(details, findsOneWidget);
+    final scroll = tester.widget<CustomScrollView>(details).controller!;
+    GlassAppBar bar() => tester.widget<GlassAppBar>(find.byType(GlassAppBar));
+    expect(bar().scrollController, same(scroll));
     expect(find.descendant(of: details, matching: find.byType(AdaptiveGlass)), findsWidgets);
     await tester.tap(find.text('文件').hitTestable().first);
     await tester.pumpAndSettle();
     expect(find.text('暂无文件'), findsOneWidget);
+    expect(bar().scrollController, isNull);
+    expect(scroll.hasClients, isFalse);
     await tester.tap(find.text('详情').hitTestable().first);
     await tester.pumpAndSettle();
     expect(find.text('保存路径'), findsOneWidget);
+    expect(bar().scrollController, same(scroll));
+    expect(scroll.hasClients, isTrue);
   });
 
   testWidgets('添加任务从底部展开，键盘出现时保留已输入的链接，关闭后回到原页', (tester) async {

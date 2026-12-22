@@ -77,6 +77,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   bool _isSelectMode = false;
   bool _isSearching = false;
   String _query = '';
+  final _scroll = ScrollController();
   final _searchController = TextEditingController();
   final _searchFocus = FocusNode();
 
@@ -155,6 +156,8 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
         backgroundColor: backgroundColor,
         resizeToAvoidBottomInset: true,
         body: CustomScrollView(
+          key: const PageStorageKey('download-tasks'),
+          controller: _scroll,
           slivers: [
             SliverToBoxAdapter(child: SizedBox(height: safeArea.top + appBar.preferredSize.height + 8)),
             _buildTaskSliver(context, tasks, bottomBarHeight),
@@ -170,6 +173,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     DownloadSpace.current.removeListener(_refreshTransferRates);
     _transferTimer?.cancel();
     _transfer.dispose();
+    _scroll.dispose();
     _searchFocus.dispose();
     _searchController.dispose();
     super.dispose();
@@ -364,6 +368,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     // 搜索框需要独占整行并保持焦点。退出多选时回到之前的搜索结果。
     if (_isSearching && !_isSelectMode) {
       return GlassAppBar(
+        scrollController: _scroll,
         padding: padding,
         bottom: bottom,
         actions: [
@@ -386,6 +391,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     }
 
     return GlassAppBar.pinned(
+      scrollController: _scroll,
       backButton: false,
       centerTitle: false,
       padding: padding,

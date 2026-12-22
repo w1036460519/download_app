@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show FileSystemException;
 
-import 'package:flutter/foundation.dart' show kIsWeb, ValueListenable, ValueNotifier;
+import 'package:flutter/foundation.dart' show kIsWeb, ValueListenable;
 
 import '../log_manager.dart';
 import '../task_status.dart';
@@ -13,12 +14,15 @@ import 'kernel_tasks.dart';
 import 'models/dw_result.dart';
 import 'models/task_file.dart';
 import 'models/task_snapshot.dart';
+import 'network_policy.dart';
+import 'storage_diagnostics.dart';
 
 export 'discovery_nodes.dart';
 export 'kernel_tasks.dart' show TaskDetails, TorrentPreview;
 export 'models/dw_result.dart';
 export 'models/task_file.dart';
 export 'models/task_snapshot.dart';
+export 'network_policy.dart' show NetworkPolicyState;
 
 typedef OperationResult = ({DwReason code, String message});
 
@@ -28,13 +32,12 @@ class DownloadEngineBinding {
   static String? get runtime => _host.runtime;
   static EngineHttp? _http;
   static KernelTasks? _tasks;
-  static final _inbound = ValueNotifier<InboundStatus?>(null);
-  static ValueListenable<InboundStatus?> get inbound => _inbound;
+  static final _network = NetworkPolicySync();
+  static ValueListenable<InboundStatus?> get inbound => _network.inbound;
+  static ValueListenable<NetworkPolicyState> get networkState => _network.state;
   static TaskPoller<TaskSnapshot>? _poller;
   static String? _startup;
-  static int _networkType = 1;
   static bool _ready = false;
-  static bool _allowMobileData = false;
   static int _generation = 0;
   static Future<void> _pending = Future.value();
 
@@ -86,7 +89,11 @@ class DownloadEngineBinding {
       return await _serial(() async {
         final starting = _http == null;
         if (starting) {
-          final client = await _host.start({...options, 'max_concurrent_downloads': maxConcurrentDownloads});
+          final client = await _host.start({
+            ...options,
+            if (!kIsWeb) 'start_offline': true,
+            'max_concurrent_downloads': maxConcurrentDownloads,
+          });
           if (generation != _generation) {
             client.close();
             _host.stop();
@@ -113,7 +120,7 @@ class DownloadEngineBinding {
           if (starting) {
             if (generation != _generation) return 1;
             _ready = true;
-            final code = await setNetworkPolicy(networkType: _networkType, allowMobileData: _allowMobileData);
+            final code = await _network.attach(_http!);
             if (code != 0 && generation == _generation) {
               _close();
               return code;
@@ -123,45 +130,21 @@ class DownloadEngineBinding {
         return generation == _generation ? 0 : 1;
       });
     } catch (error) {
-      LogManager.instance.e('[引擎] 启动或配置失败 type=${error.runtimeType}');
+      LogManager.instance.e(
+        error is FileSystemException ? hostFileError('initialize', error) : '[引擎] 启动或配置失败 type=${error.runtimeType}',
+      );
       if (generation == _generation && !_ready) _close();
       return 1;
     }
   }
 
-  static Future<void> _network(EngineHttp http, bool changed) async {
-    final online = _networkType == 1 || (_networkType == 2 && _allowMobileData);
-    if (changed && online) await http.read<void>('v1/network-changed', {}, (_) {});
-    await http.read<void>('v1/online', {'online': online}, (_) {});
-    // UDP 端口随网络重建。状态查询失败不能改变已生效的网络策略。
-    InboundStatus? status;
-    try {
-      status = await http.read('v1/session', null, readInboundStatus);
-    } catch (error) {
-      LogManager.instance.w('[引擎] 无法读取入站状态 type=${error.runtimeType}');
-    }
-    if (http == _http) _inbound.value = status;
-  }
-
-  // 网络监听先于首次配置启动。离线信号不能等待任务命令排空。
-  static Future<void> _networkPending = Future.value();
-  static Future<int> setNetworkPolicy({required int networkType, required bool allowMobileData}) async {
-    final changed = networkType != _networkType;
-    _networkType = networkType;
-    _allowMobileData = allowMobileData;
-    final http = _http;
-    if (kIsWeb || http == null || !_ready) return 0;
-    final pending = _networkPending.then((_) async {
-      if (http == _http) await _network(http, changed);
-    });
-    _networkPending = pending.catchError((Object _) {});
-    try {
-      await pending;
-      return 0;
-    } catch (_) {
-      return 1;
-    }
-  }
+  static Future<int> setNetworkPolicy({
+    required int networkType,
+    required bool allowMobileData,
+    bool? networkDisabled,
+  }) => kIsWeb
+      ? Future.value(0)
+      : _network.set(networkType: networkType, allowMobileData: allowMobileData, networkDisabled: networkDisabled);
 
   static Future<void> startPolling(
     void Function(TaskSnapshot) onChange,
@@ -188,7 +171,7 @@ class DownloadEngineBinding {
     _http = null;
     _ready = false;
     _tasks = null;
-    _inbound.value = null;
+    _network.detach();
     _startup = null;
     _host.stop();
   }
@@ -196,8 +179,6 @@ class DownloadEngineBinding {
   static void destroy() {
     _generation++;
     _close();
-    _networkType = 1;
-    _allowMobileData = false;
   }
 
   static KernelTasks get _session => _tasks ?? (throw StateError('下载服务尚未连接'));
@@ -211,6 +192,9 @@ class DownloadEngineBinding {
       return DwResult(code: error.code, message: error.message);
     } on FormatException catch (error) {
       return DwResult(code: 3, message: error.message);
+    } on FileSystemException catch (error) {
+      LogManager.instance.e(hostFileError('task_files', error));
+      return const DwResult(code: 1, message: '操作未完成，请检查目录及服务状态');
     } catch (error) {
       LogManager.instance.w('[下载服务] 请求失败 type=${error.runtimeType}');
       return DwResult(code: 1, message: _tasks == null ? '下载服务尚未连接' : '操作未完成，请检查目录及服务状态');

@@ -72,7 +72,7 @@ void main() {
           case '/v1/tasks/restore':
             restores.add(jsonDecode(request.body) as JsonObject);
             state = 'Running';
-            return ok(null);
+            return ok(taskRef(id));
           default:
             throw StateError('unexpected request');
         }

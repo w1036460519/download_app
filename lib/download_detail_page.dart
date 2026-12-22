@@ -48,6 +48,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   static const _controlRadius = 10.0;
   static const _controlShape = LiquidRoundedRectangle(borderRadius: _controlRadius);
 
+  final _detailScroll = ScrollController();
   final _detailState = ValueNotifier<TaskSnapshot?>(null);
   TaskSnapshot? get _detail => _detailState.value;
   late Listenable _live = Listenable.merge([widget.task, _detailState]);
@@ -157,6 +158,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   @override
   void dispose() {
     widget.task.removeListener(_onTaskChanged);
+    _detailScroll.dispose();
     _detailState.dispose();
     _fileState.dispose();
     _hideToast();
@@ -379,6 +381,9 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     final canResume = status.canResume;
     final safeArea = MediaQuery.paddingOf(context);
     final appBar = GlassAppBar(
+      // 文件页的任务头固定，下面的文件列表不会滚到导航栏下方。
+      scrollController: _showFiles ? null : _detailScroll,
+      surfaceStyle: _showFiles ? GlassAppBarSurfaceStyle.transparent : GlassAppBarSurfaceStyle.automatic,
       padding: const EdgeInsets.symmetric(horizontal: 20),
       title: const Text('任务详情'),
       leading: GlassIconButton(
@@ -454,6 +459,8 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
                 ],
               )
             : CustomScrollView(
+                key: const PageStorageKey('task-detail'),
+                controller: _detailScroll,
                 slivers: [
                   SliverToBoxAdapter(child: header),
                   SliverPadding(

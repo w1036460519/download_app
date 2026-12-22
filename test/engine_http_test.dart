@@ -45,6 +45,81 @@ class PollFixture {
 }
 
 void main() {
+  test('本机轮询区分稀疏降级和真实存储故障，忽略敏感字段与格式错误', () async {
+    final warnings = <String>[];
+    final errors = <String>[];
+    final data = jsonEncode({
+      'code': 0,
+      'msg': '',
+      'data': 42,
+      'storage_events': [
+        null,
+        {'op': 'set_sparse', 'kind': 'Unsupported', 'code': 50, 'fallback': true},
+        {
+          'op': 'write',
+          'kind': 'StorageFull',
+          'code': 28,
+          'task': 3,
+          'file': 'deadbeef12345678',
+          'offset': 8192,
+          'bytes': 256,
+          'path': '/private/secret',
+        },
+        {'op': 'open_read', 'kind': 'PermissionDenied', 'code': 13, 'file': '/private/secret'},
+        {'op': 'sqlite', 'kind': 'DiskFull', 'code': 13, 'task': 'secret'},
+        {'op': 'https://secret', 'kind': 'Unsupported'},
+      ],
+    });
+    final engine = EngineHttp(
+      Uri.parse('http://127.0.0.1:1234/'),
+      MockClient((_) async => http.Response(data, 200)),
+      token: 'test-token',
+      onWarning: warnings.add,
+      onStorageError: errors.add,
+    );
+    addTearDown(engine.close);
+    expect(await engine.read('v1/tasks', null, (v) => v), 42);
+    expect(warnings.single, contains('已回退到普通写入'));
+    expect(errors, hasLength(3));
+    expect(
+      errors.first,
+      contains('磁盘空间不足 op=write kind=StorageFull osCode=28 file=deadbeef12345678 task=3 offset=8192 bytes=256'),
+    );
+    expect(errors[1], contains('访问权限不足'));
+    expect(errors.last, contains('sqliteCode=13'));
+    expect([...warnings, ...errors].join(), isNot(contains('secret')));
+  });
+
+  test('存储日志写入失败不改写业务结果，远程响应不进入本地存储日志', () async {
+    var logged = 0;
+    for (final host in ['127.0.0.1', 'example.invalid']) {
+      final engine = EngineHttp(
+        Uri.http(host, '/'),
+        MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'code': 5,
+              'msg': 'failed',
+              'data': null,
+              'storage_events': [
+                {'op': 'create', 'kind': 'PermissionDenied'},
+              ],
+            }),
+            200,
+          ),
+        ),
+        token: 'test-token',
+        onStorageError: (_) {
+          logged++;
+          throw StateError('log failed');
+        },
+      );
+      addTearDown(engine.close);
+      expect((await engine.call<void>('v1/tasks/add', {}, (_) {})).code, 5);
+    }
+    expect(logged, 1);
+  });
+
   testWidgets('读取快照，断线保留列表，重连后按任务号通知删除', (tester) async {
     final f = PollFixture([
       ok(['a', 'b']),
