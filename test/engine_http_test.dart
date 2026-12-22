@@ -7,16 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-const interval = Duration(milliseconds: 600);
-
 http.Response ok(Object data) =>
     http.Response.bytes(utf8.encode(jsonEncode({'code': 0, 'msg': '', 'data': data})), 200);
 
 /// 按请求顺序返回响应，可用 Completer 暂停任意一步，全程不监听端口。
-class PollFixture {
+class HttpFixture {
   final List<http.Request> requests = [];
-  final List<List<String>> snapshots = [];
-  final List<String> updates = [];
   final List<String> warnings = [];
   final List<FutureOr<http.Response>> replies;
 
@@ -29,23 +25,25 @@ class PollFixture {
     token: 'test-token',
     onWarning: warnings.add,
   );
-  late final poller = TaskPoller<String>(
-    () => engine.read('v1/tasks', null, (data) => List<String>.from(data as List)),
-    (s) => s,
-    (s) => 'deleted-$s',
-    updates.add,
-    snapshots.add,
-    warnings.add,
-  );
-
-  PollFixture(this.replies);
+  HttpFixture(this.replies);
 
   List<String> get trace =>
       requests.map((r) => '${r.method} ${r.url.toString().replaceFirst(r.url.origin, '')}').toList();
 }
 
 void main() {
-  test('本机轮询区分稀疏降级和真实存储故障，忽略敏感字段与格式错误', () async {
+  test('超过回环请求上限时不发包，服务明确拒绝时也不按回执丢失处理', () async {
+    final fixture = HttpFixture([http.Response('', 413)]);
+    addTearDown(fixture.engine.close);
+    final oversized = await fixture.engine.call<void>('v1/tasks/add', {'source': '测' * 1400000}, (_) {});
+    expect(oversized.code, 3);
+    expect(fixture.requests, isEmpty);
+    final rejected = await fixture.engine.call<void>('v1/tasks/inspect', {}, (_) {});
+    expect(rejected.code, 3);
+    expect(fixture.requests, hasLength(1));
+  });
+
+  test('本机响应区分稀疏降级和真实存储故障，忽略敏感字段与格式错误', () async {
     final warnings = <String>[];
     final errors = <String>[];
     final data = jsonEncode({
@@ -78,7 +76,7 @@ void main() {
       onStorageError: errors.add,
     );
     addTearDown(engine.close);
-    expect(await engine.read('v1/tasks', null, (v) => v), 42);
+    expect(await engine.read('v1/tasks/list', {}, (v) => v), 42);
     expect(warnings.single, contains('已回退到普通写入'));
     expect(errors, hasLength(3));
     expect(
@@ -120,118 +118,66 @@ void main() {
     expect(logged, 1);
   });
 
-  testWidgets('读取快照，断线保留列表，重连后按任务号通知删除', (tester) async {
-    final f = PollFixture([
-      ok(['a', 'b']),
-      http.Response('offline', 503),
-      ok(['b', 'c']),
-    ]);
-    await f.poller.start();
-    expect(f.snapshots, [
-      ['a', 'b'],
-    ]);
-    expect(f.requests.single.headers['Authorization'], 'Bearer test-token');
-    await tester.pump(interval);
-    expect(f.updates, isEmpty);
-    await tester.pump(interval);
-    expect(f.updates, ['deleted-a', 'b', 'c']);
-    expect(f.trace, List.filled(3, 'GET /api/v1/tasks'));
-    f.poller.stop();
-  });
-
-  testWidgets('不重叠轮询，支持在初始或后续读取时停止并丢弃迟到的响应', (tester) async {
-    for (final initial in [true, false]) {
-      final late = Completer<http.Response>();
-      final f = PollFixture([
-        if (!initial) ok(['a']),
-        late.future,
-      ]);
-      final startup = f.poller.start();
-      await tester.pump();
-      if (!initial) await tester.pump(interval);
-      await tester.pump(const Duration(seconds: 5));
-      expect(f.requests, hasLength(initial ? 1 : 2));
-      f.poller.stop();
-      late.complete(ok(['b']));
-      await tester.pump();
-      await startup;
-      await tester.pump(const Duration(seconds: 5));
-      expect(f.snapshots, hasLength(initial ? 0 : 1));
-      expect(f.updates, isEmpty);
-      expect(f.requests, hasLength(initial ? 1 : 2));
-    }
-  });
-
-  test('命令通过原操作号等待最终结果，排空期间只查询回执', () async {
-    const id = [12, 34];
-    final f = PollFixture([
-      for (final phase in [
-        'Accepted',
-        'Draining',
-        {
+  test('命令以一次 POST 获取最终结果，携带鉴权且禁止跳转', () async {
+    final f = HttpFixture([
+      ok({
+        'operation_id': [12, 34],
+        'phase': {
           'Finished': {'Ok': 'Applied'},
         },
-      ])
-        ok({'operation_id': id, 'phase': phase}),
+      }),
     ]);
+    addTearDown(f.engine.close);
     final result = await f.engine.command({
       'Remove': [1, 2],
     });
     expect(result.isSuccess, isTrue);
-    expect(f.trace, ['POST /api/v1/commands', 'POST /api/v1/operations', 'POST /api/v1/operations']);
-    expect(jsonDecode(f.requests.last.body), {'operation_id': id});
-    expect(jsonDecode(f.requests.first.body), {
+    expect(f.trace, ['POST /api/v1/commands']);
+    expect(f.requests.single.headers['Authorization'], 'Bearer test-token');
+    expect(f.requests.single.followRedirects, isFalse);
+    expect(jsonDecode(f.requests.single.body), {
       'command': {
         'Remove': [1, 2],
       },
     });
   });
 
-  test('回执失败、超时、编号不一致或未确认时不重发写入', () async {
-    for (final phase in [
-      'Unconfirmed',
-      'Accepted',
-      {
-        'Finished': {'Err': 'Storage'},
-      },
-    ]) {
-      final f = PollFixture([
+  test('失败、缺失操作编号或未完成的回执均不触发重发和查询', () async {
+    for (final response in [
+      for (final phase in [
+        'Unconfirmed',
+        'Accepted',
+        'Draining',
+        {
+          'Finished': {'Err': 'Storage'},
+        },
+      ])
         ok({
           'operation_id': [4, 5],
           'phase': phase,
         }),
-      ]);
-      expect(
-        (await f.engine.command({
-          'Remove': [1, 2],
-        }, timeout: Duration.zero)).isSuccess,
-        isFalse,
-      );
-      expect(f.requests, hasLength(1));
-    }
-    final f = PollFixture([
       ok({
-        'operation_id': [4, 5],
-        'phase': 'Draining',
-      }),
-      ok({
-        'operation_id': [4, 6],
         'phase': {
           'Finished': {'Ok': 'Applied'},
         },
       }),
-    ]);
-    expect(
-      (await f.engine.command({
-        'Remove': [1, 2],
-      })).isSuccess,
-      isFalse,
-    );
-    expect(f.requests, hasLength(2));
+      http.Response(jsonEncode({'code': 5, 'msg': 'failed', 'data': null}), 200),
+      http.Response('', 503),
+    ]) {
+      final f = HttpFixture([response]);
+      addTearDown(f.engine.close);
+      expect(
+        (await f.engine.command({
+          'Remove': [1, 2],
+        })).isSuccess,
+        isFalse,
+      );
+      expect(f.trace, ['POST /api/v1/commands']);
+    }
   });
 
   test('同一接口连续失败只记录一次，恢复后再次失败重新记录', () async {
-    final f = PollFixture([
+    final f = HttpFixture([
       http.Response('offline', 503),
       http.Response('offline', 503),
       ok({}),
@@ -249,7 +195,7 @@ void main() {
   test('日志只记录操作和业务码，服务端原文仍交给调用方', () async {
     const message = '拒绝删除 /private/secret.txt';
     const url = 'https://example.invalid/file?signature=secret';
-    final f = PollFixture([
+    final f = HttpFixture([
       http.Response.bytes(utf8.encode(jsonEncode({'code': 5, 'msg': message, 'data': null})), 200),
     ]);
     final result = await f.engine.call<void>('v1/commands?secret=value', {'task_id': url}, (_) {});
@@ -261,7 +207,7 @@ void main() {
   });
 
   test('删除失败原样返回业务错误，认证失败不重发写请求', () async {
-    final f = PollFixture([
+    final f = HttpFixture([
       http.Response.bytes(utf8.encode(jsonEncode({'code': 5, 'msg': '文件正在使用', 'data': null})), 200),
       http.Response('unauthorized', 401),
     ]);

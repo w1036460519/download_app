@@ -79,8 +79,15 @@ class _TrackerSettingsState extends State<TrackerSettings> {
   @override
   Widget build(BuildContext context) {
     final AppColors colors = AppColors(context);
-    final status = _error ?? (_invalid > 0 ? '有 $_invalid 行地址无效' : '已识别 ${_trackers.length} 个 Tracker');
-    final invalid = _invalid > 0 || _error != null;
+    final excess = _trackers.length > maxTrackers;
+    final status =
+        _error ??
+        (excess
+            ? '最多可设置 $maxTrackers 个 Tracker'
+            : _invalid > 0
+            ? '有 $_invalid 行地址无效'
+            : '已识别 ${_trackers.length} 个 Tracker');
+    final invalid = excess || _invalid > 0 || _error != null;
     if (!widget.mobile) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -101,7 +108,7 @@ class _TrackerSettingsState extends State<TrackerSettings> {
               ),
             ],
           ),
-          Text('仅为新建公开磁链补充 Tracker。每行一个地址，支持 UDP、HTTP 和 HTTPS，重复地址会自动合并。', style: colors.itemMetadataStyle),
+          Text('添加公开磁链时补充 Tracker，重复添加也会合并新站点。每行一个地址，支持 UDP（须指定端口）、HTTP 和 HTTPS，重复地址会自动合并。', style: colors.itemMetadataStyle),
           Expanded(
             child: CupertinoTextField(
               controller: _controller,
@@ -142,7 +149,7 @@ class _TrackerSettingsState extends State<TrackerSettings> {
                 width: 80,
                 shape: const LiquidRoundedRectangle(borderRadius: 8),
                 style: GlassButtonStyle.prominent,
-                enabled: !_saving && _invalid == 0,
+                enabled: !_saving && !excess && _invalid == 0,
                 onTap: _save,
                 child: _saving
                     ? const CupertinoActivityIndicator()
@@ -170,7 +177,7 @@ class _TrackerSettingsState extends State<TrackerSettings> {
           GlassIconButton(
             icon: _saving ? const CupertinoActivityIndicator() : const Icon(CupertinoIcons.check_mark),
             semanticLabel: '保存',
-            onPressed: _saving || _invalid > 0 ? null : _save,
+            onPressed: _saving || excess || _invalid > 0 ? null : _save,
           ),
         ],
       ),
@@ -188,7 +195,7 @@ class _TrackerSettingsState extends State<TrackerSettings> {
                     child: MultilineInput(
                       glass: true,
                       controller: _controller,
-                      placeholder: '仅为新建公开磁链补充 Tracker。每行一个地址，支持 UDP、HTTP 和 HTTPS',
+                      placeholder: '添加公开磁链时补充 Tracker，重复添加也会合并新站点。每行一个地址，支持 UDP（须指定端口）、HTTP 和 HTTPS',
                       onChanged: _parse,
                       enabled: !_saving,
                       keyboardVisible: keyboardVisible,

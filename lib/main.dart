@@ -12,6 +12,7 @@ import 'diagnostics/render_diagnostics.dart';
 import 'download_space.dart';
 import 'engine/download_task_handler.dart';
 import 'engine/engine_config.dart';
+import 'engine/kernel_compatibility.dart';
 import 'log_manager.dart';
 import 'network_manager.dart';
 import 'pages/home_page.dart';
@@ -75,6 +76,9 @@ class _MyAppState extends State<MyApp> {
       unawaited(_prewarmGlass());
     });
     _lifecycleListener = AppLifecycleListener(
+      onResume: () {
+        if (!_exiting) NetworkManager.instance.refresh();
+      },
       onExitRequested: () async {
         if (!_exiting) {
           _exiting = true;
@@ -136,12 +140,8 @@ class _MyAppState extends State<MyApp> {
     await Future.wait([SettingsManager.instance.initialize(), EngineConfig.instance.initialize()]);
     if (!mounted || _exiting) return;
 
-    // 在启动原生调度器前取得网络策略，避免恢复任务时抢先使用蜂窝网络。
-    try {
-      await NetworkManager.instance.initialize();
-    } catch (e) {
-      LogManager.instance.e('[NETWORK] 网络管理器初始化失败，降级为默认放行 type=${e.runtimeType}');
-    }
+    // 移动端在网络类型确认前保持离线，检测重试由网络管理器负责。
+    await NetworkManager.instance.initialize();
     if (!mounted || _exiting) return;
 
     // 开屏只控制首页何时出现。网络策略就绪后立即启动引擎，原生启动在后台 isolate 运行。
@@ -214,7 +214,12 @@ class _MyAppState extends State<MyApp> {
                   ready: done,
                   page: done && snapshot.hasError
                       ? StartupFailure(
-                          proxyError: EngineConfig.instance.proxyError,
+                          kernelError: snapshot.error is KernelCompatibilityError
+                              ? (snapshot.error as KernelCompatibilityError).message
+                              : null,
+                          proxyError: snapshot.error is KernelCompatibilityError
+                              ? null
+                              : EngineConfig.instance.proxyError,
                           onRetry: ({required bool disableProxy}) {
                             // 快速连点时只有第一次点击能启动新的引擎。
                             if (_exiting || attempt != _ready) return;

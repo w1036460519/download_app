@@ -3,7 +3,7 @@ name: Universal desktop package
 on:
   workflow_call:
     secrets:
-      ENGINE_TOKEN:
+      COMMAND:
         required: false
     inputs:
       target:
@@ -35,7 +35,7 @@ jobs:
           desktop-arm: 'true'
       - name: Fetch ARM64 download engine
         env:
-          GITHUB_TOKEN: ${{ secrets.ENGINE_TOKEN || github.token }}
+          COMMAND: ${{ secrets.COMMAND }}
           ENGINE_REPO: ${{ vars.ENGINE_REPO }}
           ENGINE_TAG: ${{ vars.ENGINE_TAG }}
         run: ${{ inputs.target == 'linux' && 'python3' || 'python' }} scripts/fetch_native_libs.py --platform ${{ inputs.target }} --arch arm64
@@ -44,7 +44,7 @@ jobs:
       - name: Test ARM64 download engine
         env:
           DW_LIB_PATH: ${{ github.workspace }}/build/${{ inputs.target }}/arm64/${{ inputs.target == 'windows' && 'runner/Release/download-kernel-windows-arm64.dll' || 'release/bundle/lib/download-kernel-linux-arm64.so' }}
-        run: flutter test --concurrency=1 test/startup_ffi_test.dart test/rust_ffi_test.dart test/p2p_ffi_test.dart
+        run: flutter test --concurrency=1 test/kernel_preflight_test.dart test/kernel_journal_ffi_test.dart test/startup_ffi_test.dart test/rust_ffi_test.dart test/p2p_ffi_test.dart
       - name: Preserve file modes and symbolic links
         run: tar -czf ${{ env.BUNDLE_NAME }} -C build/${{ inputs.target }}/arm64 ${{ inputs.target == 'windows' && 'runner/Release' || 'release/bundle' }}
       - id: transfer
@@ -72,7 +72,7 @@ jobs:
       - run: python -m unittest discover -s scripts
       - name: Fetch x64 download engine
         env:
-          GITHUB_TOKEN: ${{ secrets.ENGINE_TOKEN || github.token }}
+          COMMAND: ${{ secrets.COMMAND }}
           ENGINE_REPO: ${{ vars.ENGINE_REPO }}
           ENGINE_TAG: ${{ vars.ENGINE_TAG }}
         run: python scripts/fetch_native_libs.py --platform ${{ inputs.target }} --arch x64
@@ -98,7 +98,7 @@ jobs:
           test -x bundle/download_app
           test -x bundle/x64/download_app
           test -x bundle/arm64/download_app
-          flutter test --concurrency=1 test/startup_ffi_test.dart test/rust_ffi_test.dart test/p2p_ffi_test.dart
+          flutter test --concurrency=1 test/kernel_preflight_test.dart test/kernel_journal_ffi_test.dart test/startup_ffi_test.dart test/rust_ffi_test.dart test/p2p_ffi_test.dart
       - uses: actions/upload-artifact@v7.0.2
         if: inputs.upload_artifacts
         with:

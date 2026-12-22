@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
 
+import '../../components/browser_file_deletion.dart';
 import '../../engine/models/task_file.dart';
 import '../../settings_manager.dart';
 import '../../utils/app_colors.dart';

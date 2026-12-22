@@ -8,6 +8,8 @@ import 'storage_diagnostics.dart';
 
 typedef JsonObject = Map<String, dynamic>;
 
+enum TaskSignal { ready, changed }
+
 /// 在跨多个步骤的业务操作中保留原始业务码。消息只供调用方展示。
 class EngineRequestError extends StateError {
   EngineRequestError(this.code, super.message);
@@ -28,15 +30,17 @@ class EngineHttp {
   // 路径可能带查询参数。只记录已知操作名，错误原文和请求内容都不写入日志。
   static String _operation(String path) => switch (path.split('?').first) {
     'v1/session' => '会话状态',
-    'v1/tasks' => '任务列表',
-    'v1/tasks/detail' => '任务详情',
+    'v1/tasks/list' => '任务列表',
+    'v1/tasks/changes' => '任务变更',
+    'v1/tasks/inspect' => '任务详情',
     'v1/tasks/add' => '添加任务',
-    'v1/tasks/restore' => '恢复任务',
-    'v1/tasks/retry-http' => '重试下载',
-    'v1/bt/files' => '读取种子',
-    'v1/bt/bind' => '绑定种子',
+    'v1/tasks/owned' => '核对文件归属',
+    'v1/bt/selection' => '读取文件选择',
+    'v1/bt/selection/update' => '修改文件选择',
+    'v1/bt/preview' => '预览种子',
+    'v1/bt/trackers' => '读取 Tracker',
+    'v1/bt/trackers/update' => '更新 Tracker',
     'v1/commands' => '提交命令',
-    'v1/operations' => '查询回执',
     'v1/online' => '网络策略',
     'v1/network-changed' => '网络变更',
     'v1/limits' => '限速配置',
@@ -46,7 +50,7 @@ class EngineHttp {
 
   void _warn(String path, String reason) {
     final operation = _operation(path);
-    // 断线时每半秒都会重试，同一接口连续报相同错误时只记第一条。
+    // 同一接口连续报相同错误时只记第一条。
     if (_failures[operation] == reason) return;
     _failures[operation] = reason;
     onWarning?.call('[引擎 HTTP] $operation失败，$reason');
@@ -61,6 +65,10 @@ class EngineHttp {
     if (body != null) {
       request.headers['Content-Type'] = 'application/json; charset=utf-8';
       request.bodyBytes = utf8.encode(jsonEncode(body));
+      // loopback::MAX_BODY 在读取前拒绝超限请求。不可将明确拒绝误作回执丢失。
+      if (request.bodyBytes.length > 4 * 1024 * 1024) {
+        return const DwResult(code: 3, message: '管理请求超过 4 MiB，请减少文件数量或缩短保存路径');
+      }
     }
     try {
       final response = await _client
@@ -69,6 +77,7 @@ class EngineHttp {
           .timeout(Duration(seconds: path == 'v1/session' ? 5 : 30));
       if (response.statusCode != 200) {
         _warn(path, 'HTTP ${response.statusCode}');
+        if (response.statusCode == 413) return const DwResult(code: 3, message: '管理请求过大');
         final auth = response.statusCode == 401 || response.statusCode == 403;
         return DwResult(code: auth ? 4 : 2, message: '下载服务返回 HTTP ${response.statusCode}');
       }
@@ -78,6 +87,8 @@ class EngineHttp {
         logStorageEvents(result['storage_events'], onWarning, onStorageError);
       }
       final code = result['code'] as int;
+      // 只有显式的 data:null 才能用作任务已移除的确认。
+      if (code == 0 && !result.containsKey('data')) throw const FormatException('响应缺少 data 字段');
       final reply = DwResult<T>(
         code: code,
         message: result['msg'] as String,
@@ -110,89 +121,38 @@ class EngineHttp {
     return result.data as T;
   }
 
-  Future<DwResult<void>> command(JsonObject command, {Duration timeout = const Duration(seconds: 30)}) async {
-    final timer = Stopwatch()..start();
-    var response = await call('v1/commands', {'command': command}, (v) => v as JsonObject);
-    Object? operation;
-    while (response.isSuccess) {
-      final body = response.data!;
-      final id = body['operation_id'];
-      if (id is! List ||
-          id.length != 2 ||
-          !id.every((n) => n is int) ||
-          (operation != null && jsonEncode(id) != jsonEncode(operation))) {
-        return const DwResult(code: 1, message: '命令回执编号异常');
-      }
-      operation = id;
-      final phase = body['phase'];
-      if (phase case {'Finished': {'Ok': _}}) return const DwResult(code: 0);
-      if (phase case {'Finished': {'Err': final reason}}) {
-        return DwResult(code: 5, message: '操作失败 $reason');
-      }
-      if (phase != 'Accepted' && phase != 'Draining') {
-        return const DwResult(code: 5, message: '操作结果未确认，请刷新任务状态');
-      }
-      if (timer.elapsed >= timeout) return const DwResult(code: 2, message: '等待操作回执超时，请刷新任务状态');
-      await Future<void>.delayed(const Duration(milliseconds: 60));
-      response = await call('v1/operations', {'operation_id': id}, (v) => v as JsonObject);
+  /// 写入只发一次，Rust 等待命令执行完毕后返回最终回执。
+  Future<DwResult<void>> command(JsonObject command) => call<void>('v1/commands', {'command': command}, (body) {
+    if (body case {'operation_id': [int _, int _], 'phase': {'Finished': {'Ok': _}}}) return;
+    throw const FormatException('命令回执未确认');
+  });
+
+  /// 与普通管理请求复用同一客户端和令牌。连接建立后没有空闲超时，
+  /// 取消时既要释放正在读取的流，也要中止尚未收到响应头的请求。
+  Stream<TaskSignal> taskEvents(Future<void> abort) async* {
+    final request = http.AbortableRequest('GET', _base.resolve('v1/tasks/events'), abortTrigger: abort)
+      ..followRedirects = false
+      ..headers['Accept'] = 'text/event-stream';
+    if (token != null) request.headers['Authorization'] = 'Bearer $token';
+    final response = await _client.send(request);
+    final type = response.headers['content-type']?.split(';').first.trim().toLowerCase();
+    if (response.statusCode != 200 || type != 'text/event-stream') {
+      await response.stream.listen(null, onError: (Object _) {}).cancel();
+      throw EngineRequestError(response.statusCode, '无法订阅任务变更');
     }
-    return DwResult(code: response.code, message: response.message);
-  }
-}
-
-/// v1 返回当前任务快照。一次只允许一个读取请求，失败时保留已显示的任务。
-class TaskPoller<T> {
-  TaskPoller(this.load, this.key, this.deleted, this.onChange, this.onReload, this.onWarning, {this.changed});
-  final bool Function(T, T)? changed;
-  final Future<List<T>> Function() load;
-  final Object Function(T) key;
-  final T Function(T) deleted;
-  final void Function(T) onChange;
-  final void Function(List<T>) onReload;
-  final void Function(String)? onWarning;
-  Timer? _timer;
-  Map<Object, T> _previous = {};
-  bool _stopped = false;
-  bool _failed = false;
-
-  Future<void> start() async {
-    final items = await load();
-    if (_stopped) return;
-    _previous = {for (final item in items) key(item): item};
-    onReload(items);
-    _schedule();
-  }
-
-  void _schedule() {
-    if (!_stopped) _timer = Timer(Duration(milliseconds: _previous.isEmpty ? 1000 : 600), _tick);
-  }
-
-  Future<void> _tick() async {
-    try {
-      final items = await load();
-      if (_stopped) return;
-      final next = {for (final item in items) key(item): item};
-      for (final old in _previous.entries) {
-        if (_stopped) return;
-        if (!next.containsKey(old.key)) onChange(deleted(old.value));
+    TaskSignal? message;
+    // LineSplitter 负责跨 TCP 分段及 CRLF。SSE 以空行提交，忽略注释和未完成的尾帧。
+    await for (final line in response.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+      if (line.isEmpty) {
+        if (message != null) yield message;
+        message = null;
+      } else if (line.startsWith('data:')) {
+        message = switch (line.substring(5).trim()) {
+          'ready' => TaskSignal.ready,
+          'changed' => TaskSignal.changed,
+          _ => throw const FormatException('未知任务事件'),
+        };
       }
-      for (final item in items) {
-        if (_stopped) return;
-        final old = _previous[key(item)];
-        if (old == null || changed == null || changed!(item, old)) onChange(item);
-      }
-      _previous = next;
-      _failed = false;
-    } catch (e) {
-      if (!_stopped && !_failed) onWarning?.call('[任务同步] 同步失败 type=${e.runtimeType}');
-      _failed = true;
-    } finally {
-      _schedule();
     }
-  }
-
-  void stop() {
-    _stopped = true;
-    _timer?.cancel();
   }
 }

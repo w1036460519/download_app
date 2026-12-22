@@ -5,7 +5,6 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:download_app/engine/download_engine_binding.dart';
-import 'package:download_app/engine/kernel_files.dart';
 import 'package:download_app/task_status.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -405,10 +404,8 @@ void main() {
         expect(r.code, 0, reason: r.message);
         final pendingTask = (await Binding.listTasks()).single;
         if (!inbound) expect(pendingTask.name, '33');
-        final sources = KernelFiles(dir.path, 'local-transfer');
-        final id = pendingTask.key.kernelId!;
-        final original = (await sources.read(id))!;
-        expect(original['source']['kind'], 'public_magnet');
+        final normalized = inbound ? Uri.decodeComponent(link) : link.replaceAll(r'\:', ':');
+        expect(pendingTask.magnetLink, normalized);
         final meta = await accept();
         await meta.handshake(hash.bytes, metadata: true);
         expect(await meta.readBt(), ascii.encode('\x14\x00d1:md11:ut_metadatai1eee'));
@@ -430,22 +427,19 @@ void main() {
         expect(await remote.readBt(), [3]);
         final done = await _until((t) => t.status == TaskStatus.completed && events.contains('completed'));
         expect(done.key, bound.key);
-        expect(done.magnetLink, link);
-        expect(await File(p.join(dir.path, done.name)).readAsBytes(), data);
-        final path = (await Binding.getTask(done.key)).data!.torrentPath;
-        expect(await File(path).exists(), isTrue);
+        expect(done.magnetLink, normalized);
+        final path = (await Binding.getTask(done.key)).data!.files.single.fullPath;
+        expect(p.basename(path), done.name);
+        expect(await File(path).readAsBytes(), data);
+        expect(await dir.list(recursive: true).any((item) => item.path.endsWith('.torrent')), isFalse);
         // 先离线，让同一 isolate 的 Tracker 有机会响应 stopped 通告。
         expect(await Binding.setNetworkPolicy(networkType: 0, allowMobileData: false), 0);
         Binding.destroy();
-        // 模拟原生绑定已提交，进程却在 Flutter 的来源文件替换前退出。
-        final boundRecord = (await sources.read(id))!;
-        if (!inbound) await sources.write(id, original);
         final listen = await freePort();
         nodes = nodes.withInbound(bt: inbound, ed2k: false);
         await start(ratio: 3, btPort: listen);
-        expect(await sources.read(id), boundRecord);
         expect((await Binding.listTasks()).single.key, done.key);
-        expect(await File(p.join(dir.path, 'x (1)')).exists(), isFalse);
+        expect(await File(p.join(dir.path, 'x（1）')).exists(), isFalse);
         expect(Binding.inbound.value?.bt, inbound ? InboundState.listening : InboundState.disabled);
         final _Peer seed;
         if (inbound) {

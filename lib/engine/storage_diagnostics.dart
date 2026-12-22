@@ -22,7 +22,7 @@ String _reason(String kind) => switch (kind) {
   _ => '存储操作失败',
 };
 
-/// 宿主在创建下载目录、读写恢复记录时也会直接操作文件。异常原文可能含绝对路径。
+/// 宿主在选择和浏览下载目录时会直接操作文件。异常原文可能含绝对路径。
 String hostFileError(String operation, FileSystemException error, {int? task}) {
   final code = error.osError?.errorCode;
   final kind = switch ((Platform.isWindows, code)) {
@@ -41,7 +41,7 @@ String hostFileError(String operation, FileSystemException error, {int? task}) {
   ].join(' ');
 }
 
-/// 仅接收本机引擎的结构化字段。后台任务的错误也可能随成功的轮询返回。
+/// 仅接收本机引擎的结构化字段。后台任务的错误也可能随成功的管理请求返回。
 void logStorageEvents(Object? events, void Function(String)? warning, void Function(String)? error) {
   if (events is! List) return;
   for (final event in events.take(32)) {

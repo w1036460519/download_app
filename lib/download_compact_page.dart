@@ -89,7 +89,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     remaining: 0,
     space: DownloadSpace.current.value,
   ));
-  Timer? _transferTimer;
+  bool _summaryQueued = false;
 
   final Set<DownloadTask> _pendingActions = {};
 
@@ -171,7 +171,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   void dispose() {
     TaskManager.instance.removeListener(_onTasksChanged);
     DownloadSpace.current.removeListener(_refreshTransferRates);
-    _transferTimer?.cancel();
+    TaskManager.instance.transferRevision.removeListener(_queueSummary);
     _transfer.dispose();
     _scroll.dispose();
     _searchFocus.dispose();
@@ -185,8 +185,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     TaskManager.instance.addListener(_onTasksChanged);
     DownloadSpace.current.addListener(_refreshTransferRates);
     _refreshTransferRates();
-    // 每秒只汇总传输速度，不访问磁盘。
-    _transferTimer = Timer.periodic(const Duration(seconds: 1), (_) => _refreshTransferRates());
+    TaskManager.instance.transferRevision.addListener(_queueSummary);
   }
 
   Future<void> _addDownload(GlassMorphAnchor? anchor) async {
@@ -216,6 +215,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   PreferredSizeWidget _buildBottomOperationBar(BuildContext context) {
     final tabBar = widget.bottomBar;
     final pause = _selectedTasks.any((task) => _canOperateTask(task, _TaskOperation.pause));
+    final enabled = pause || _selectedTasks.any((task) => _canOperateTask(task, _TaskOperation.resume));
     final colors = AppColors(context);
     TextStyle operationTS = TextStyle(fontSize: 14, fontWeight: FontWeight.bold);
     final height = tabBar?.barHeight ?? 64.0;
@@ -233,15 +233,20 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
             children: [
               CupertinoButton(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
-                onPressed: () {
-                  HapticFeedback.mediumImpact();
-                  _operateTasks(
-                    _selectedTasks.toSet(),
-                    pause ? _TaskOperation.pause : _TaskOperation.resume,
-                    exitSelection: true,
-                  );
-                },
-                child: Text(pause ? '暂停所选' : '继续所选', style: operationTS.copyWith(color: colors.actionLabel)),
+                onPressed: !enabled
+                    ? null
+                    : () {
+                        HapticFeedback.mediumImpact();
+                        _operateTasks(
+                          _selectedTasks.toSet(),
+                          pause ? _TaskOperation.pause : _TaskOperation.resume,
+                          exitSelection: true,
+                        );
+                      },
+                child: Text(
+                  pause ? '暂停所选' : '继续所选',
+                  style: operationTS.copyWith(color: enabled ? colors.actionLabel : colors.disabled),
+                ),
               ),
               CupertinoButton(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -256,6 +261,16 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
         ),
       ),
     );
+  }
+
+  // 同一批事件只汇总一次。没有任务变化时不扫描列表。
+  void _queueSummary() {
+    if (_summaryQueued) return;
+    _summaryQueued = true;
+    scheduleMicrotask(() {
+      _summaryQueued = false;
+      if (mounted) _refreshTransferRates();
+    });
   }
 
   void _refreshTransferRates() {
@@ -619,15 +634,22 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
   }
 
   Widget _taskStatus(BuildContext context) {
-    final (status, size, rate, percent) = context.select(
+    final (status, size, rate, percent, hint) = context.select(
       (DownloadTask task) => (
         task.taskStatus,
         task.totalSize,
         task.isDownloading ? task.downloadRate : null,
-        task.taskStatus.canResume ? task.progressPercent : '',
+        task.canResume ? task.progressPercent : '',
+        task.statusDescription(task.taskStatus, null),
       ),
     );
-    return TaskStatusRow(status: status, size: FormatUtil.size(size), downloadRate: rate, percent: percent);
+    return TaskStatusRow(
+      status: status,
+      statusHint: hint,
+      size: FormatUtil.size(size),
+      downloadRate: rate,
+      percent: percent,
+    );
   }
 
   /// 任务列表项-尾部操作
@@ -688,13 +710,12 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       return;
     }
     final eligible = tasks.where(_canDeleteTask).toSet();
-    if (eligible.isEmpty) return;
+    if (eligible.isEmpty || !mounted) return;
     final deleteFiles = widget.desktop
         ? await confirmDesktopTaskDeletion(context, eligible.length)
         : await confirmTaskDeletion(context, eligible.length);
-    if (deleteFiles != null && mounted) {
-      await _operateTasks(eligible, _TaskOperation.delete, deleteFiles: deleteFiles, exitSelection: true);
-    }
+    if (deleteFiles == null || !mounted) return;
+    await _operateTasks(eligible, _TaskOperation.delete, deleteFiles: deleteFiles, exitSelection: true);
   }
 
   /// 进入选择模式
@@ -741,7 +762,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
         TaskStatus.downloading || TaskStatus.queued || TaskStatus.resolving => true,
         _ => false,
       },
-      _TaskOperation.resume => task.taskStatus.canResume,
+      _TaskOperation.resume => task.canResume,
       _TaskOperation.delete => task.taskStatus != TaskStatus.deleting,
     };
   }

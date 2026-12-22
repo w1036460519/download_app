@@ -24,8 +24,8 @@ class _Handler extends Fake implements DownloadTaskHandler {
   final List<TaskFile> files;
 
   @override
-  Future<({String infoHash, String name, List<TaskFile> files})?> prepareTorrentFile(String path) async =>
-      (infoHash: 'sample', name: '风光合集', files: files);
+  Future<({String fileFingerprint, String name, List<TaskFile> files})?> prepareTorrentFile(String path) async =>
+      (fileFingerprint: 'sample', name: '风光合集', files: files);
 }
 
 void main() {
@@ -81,6 +81,9 @@ void main() {
     await tester.enterText(field, 'magnet:?xt=urn:btih:0123456789012345678901234567890123456789');
     await tester.pump();
     expect(find.textContaining('磁链缺少来源'), findsOneWidget);
+    await tester.enterText(field, Uri.encodeComponent('magnet:?xt=urn:btih:test'));
+    await tester.pump();
+    expect(find.text('添加 1 个任务'), findsOneWidget);
     await tester.enterText(field, 'https://example.test/x');
     await tester.pump();
     expect(find.textContaining('磁链缺少来源'), findsNothing);

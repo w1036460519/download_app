@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,9 +17,13 @@ void main() {
     late String base;
     late int calls;
     late int status;
+    late StreamController<List<TaskSnapshot>> updates;
+    final visible = <TaskKey, TaskSnapshot>{};
     final body = utf8.encode('native download sample\n' * 1500);
 
     setUp(() async {
+      visible.clear();
+      updates = StreamController<List<TaskSnapshot>>.broadcast();
       dir = await Directory.systemTemp.createTemp('kernel-ffi-');
       calls = 0;
       status = 200;
@@ -35,11 +40,12 @@ void main() {
 
     tearDown(() async {
       Binding.destroy();
+      await updates.close();
       await origin.close(force: true);
       await dir.delete(recursive: true);
     });
 
-    Future<void> boot({bool online = true, int ratio = 0, bool share = true}) async {
+    Future<void> boot({bool online = true, int ratio = 0, bool share = true, List<String> trackers = const []}) async {
       expect(await Binding.setNetworkPolicy(networkType: online ? 1 : 0, allowMobileData: false), 0);
       expect(
         await Binding.setConfig(
@@ -47,10 +53,27 @@ void main() {
           documentPath: dir.path,
           loopbackOnly: true,
           maxRetries: 0,
+          trackers: trackers,
           seedRatioLimit: ratio,
           seedingEnabled: share,
         ),
         0,
+      );
+      await Binding.subscribeTasks(
+        (item) {
+          if (item.isDelete) {
+            visible.remove(item.key);
+          } else {
+            visible[item.key] = item;
+          }
+          updates.add(visible.values.toList());
+        },
+        (items) {
+          visible
+            ..clear()
+            ..addEntries(items.map((item) => MapEntry(item.key, item)));
+          updates.add(items);
+        },
       );
     }
 
@@ -60,14 +83,93 @@ void main() {
     }
 
     Future<List<TaskSnapshot>> waitFor(TaskStatus expected) async {
-      var tasks = <TaskSnapshot>[];
-      for (var i = 0; i < 120; i++) {
-        tasks = await Binding.listTasks();
-        if (tasks.isNotEmpty && tasks.every((s) => s.status == expected)) return tasks;
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
-      fail('等待 $expected 超时，当前为 ${tasks.map((s) => (s.status, s.lastError, s.totalDone))}');
+      bool matches(List<TaskSnapshot> tasks) => tasks.isNotEmpty && tasks.every((item) => item.status == expected);
+      final current = visible.values.toList();
+      if (matches(current)) return current;
+      return updates.stream
+          .firstWhere(matches)
+          .timeout(
+            const Duration(seconds: 6),
+            onTimeout: () {
+              fail('等待 $expected 事件超时，当前为 ${visible.values.map((s) => (s.status, s.lastError, s.totalDone))}');
+            },
+          );
     }
+
+    test('默认 Tracker 与规范化磁链分离，重启与重复提交不合并不同地址', () async {
+      final tracker = '$base/announce';
+      const a = 'magnet:?xt=urn:btih:387ac91166be0de3f6ab61abc032c9f12e3531c1';
+      final b = '$a&tr=${Uri.encodeQueryComponent(tracker)}';
+      final normalized = '$a&tr=$tracker';
+      await boot(online: false, trackers: [tracker]);
+      await add(a);
+      await add(b);
+      await add(normalized);
+      await add(a);
+      final before = await Binding.listTasks();
+      expect(before.map((t) => t.magnetLink), unorderedEquals([a, normalized]));
+      expect(before.map((t) => t.key.kernelId).toSet(), hasLength(2));
+      final paused = before.firstWhere((t) => t.magnetLink == a);
+      expect((await Binding.pauseTask(paused.key)).code, DwReason.none);
+      Binding.destroy();
+      await boot(online: false);
+      await add(a);
+      await add(b);
+      final after = await Binding.listTasks();
+      expect(after.map((t) => t.key), unorderedEquals(before.map((t) => t.key)));
+      expect(after.firstWhere((t) => t.key == paused.key).status, TaskStatus.paused);
+      expect(calls, 0);
+    });
+
+    test('离线提交整串编码、粘贴转义、长 Tracker 列表时只创建一个规范化实例', () async {
+      await boot(online: false);
+      const hash = '387ac91166be0de3f6ab61abc032c9f12e3531c1';
+      final address = [
+        'magnet:?xt=urn:btih:$hash&dn=33',
+        'tr=udp://missing.invalid/announce',
+        for (var i = 1; i < 512; i++) 'tr=udp://t$i.invalid:6969/announce',
+        'tr=$base/announce',
+      ].join('&');
+      await add(address.replaceAll('://', r'\://'));
+      await add(Uri.encodeComponent(address));
+      await add(address);
+      final only = (await Binding.listTasks()).single;
+      expect(only.magnetLink, address);
+      expect(only.name, '33');
+      expect(calls, 0);
+    });
+
+    test('只去掉整行两端空白，协议参数内的空格和签名按原样保留并可重启', () async {
+      await boot(online: false);
+      final urls = [
+        '$base/HTTP  任务?a=  x  &a= y &sig=%2F+%2B%3D%26#part',
+        'magnet:?xt=urn:btih:387ac91166be0de3f6ab61abc032c9f12e3531c1&dn= 字  幕 &extra= y%20',
+        'ed2k://|file|  示例 +  文件 |1|BDE52CB31DE33E46245E05FBDBD6FB24|/',
+      ];
+      for (final link in urls) {
+        await add(' \t$link \r\n');
+        await add(Uri.encodeComponent(link));
+      }
+      final items = await Binding.listTasks();
+      expect(items.map((task) => task.key.naturalKey), unorderedEquals(urls));
+      Binding.destroy();
+      await boot(online: false);
+      final restored = await Binding.listTasks();
+      expect(restored.map((item) => item.key), unorderedEquals(items.map((item) => item.key)));
+      expect(calls, 0);
+    });
+
+    test('无效默认站点不阻止磁链入库，ED2K 复制使用规范化地址', () async {
+      await boot(online: false, trackers: ['$base/announce#fragment']);
+      const magnet = 'magnet:?xt=urn:btih:387ac91166be0de3f6ab61abc032c9f12e3531c1';
+      const ed = 'ED2K://|FILE|A|1|BDE52CB31DE33E46245E05FBDBD6FB24|/';
+      await add(magnet);
+      await add(ed);
+      const normalized = 'ed2k://|file|A|1|BDE52CB31DE33E46245E05FBDBD6FB24|/';
+      await add(normalized);
+      expect((await Binding.listTasks()).map((t) => t.key.naturalKey), unorderedEquals([magnet, normalized]));
+      expect(calls, 0);
+    });
 
     test('拒绝未支持的代理配置，不回退直连', () async {
       expect(await Binding.setConfig(clientId: 'ffi', documentPath: dir.path, proxy: const {'type': 'http'}), 3);
@@ -99,6 +201,11 @@ void main() {
         expect(d.data!.snapshot.key, t.key);
         expect(d.data!.snapshot.connections, isNotNull);
         expect(d.data!.snapshot.shareLabel, isNull);
+        expect(t.sessionDownload, isNull);
+        expect(t.recoverableBytes, body.length);
+        expect(t.verifiedBytes, body.length);
+        expect(d.data!.snapshot.sessionDownload, body.length);
+        expect(d.data!.snapshot.sessionUpload, isNull);
         final file = File(d.data!.files.single.fullPath);
         expect(await file.readAsBytes(), body);
         final purge = t == tasks.first;
@@ -128,10 +235,69 @@ void main() {
       status = 503;
       await boot();
       await add('$base/fail.bin');
-      final key = (await waitFor(TaskStatus.error)).single.key;
+      final failed = (await waitFor(TaskStatus.error)).single;
+      final key = failed.key;
+      expect(failed.failureKind, 'http_status');
+      expect(failed.httpStatus, 503);
+      final detail = (await Binding.getTask(key)).data!.snapshot;
+      expect(detail.failureKind, failed.failureKind);
+      expect(detail.httpStatus, 503);
+      final before = calls;
+      await add('$base/fail.bin');
+      final existing = (await Binding.listTasks()).single;
+      expect(existing.key, key);
+      expect(existing.status, TaskStatus.error);
+      expect(calls, before);
       status = 200;
       expect((await Binding.resumeTask(key)).code, DwReason.none);
       expect((await waitFor(TaskStatus.completed)).single.key, key);
+    });
+
+    test('全局开关不覆盖单任务停止，倍率调整和重启后仍然有效', () async {
+      const magnet = 'magnet:?xt=urn:btih:387ac91166be0de3f6ab61abc032c9f12e3531c1';
+      const ed = 'ed2k://|file|ed|1|BDE52CB31DE33E46245E05FBDBD6FB24|/';
+      await boot(online: false);
+      await add(magnet);
+      await add(ed);
+      await add('$base/http');
+      final rows = await Binding.listTasks();
+      final bt = rows.singleWhere((t) => t.key.keyType == kKeyTypeBt).key;
+      final ed2k = rows.singleWhere((t) => t.key.keyType == kKeyTypeEd2k).key;
+      final http = rows.singleWhere((t) => t.key.keyType == kKeyTypeHttp).key;
+      Future<TaskSnapshot> detail(TaskKey key) async => (await Binding.getTask(key)).data!.snapshot;
+      expect((await Binding.setSharingStopped(http, true)).code, 3);
+      expect((await Binding.setSharingStopped(bt, true)).isSuccess, isTrue);
+      expect((await Binding.pauseTask(bt)).code, DwReason.none);
+      await boot(online: false, share: false, ratio: 3);
+      expect((await detail(bt)).sharingStoppedByUser, isTrue);
+      expect((await detail(ed2k)).sharingStoppedByUser, isFalse);
+      expect((await detail(ed2k)).share, 'Stopped');
+      Binding.destroy();
+      await boot(online: false, ratio: 3);
+      final stopped = await detail(bt);
+      expect(stopped.status, TaskStatus.paused);
+      expect(stopped.sessionDownload, 0);
+      expect(stopped.sessionUpload, 0);
+      expect(stopped.sharingStoppedByUser, isTrue);
+      expect(stopped.share, 'Stopped');
+      expect((await detail(ed2k)).share, isNot('Stopped'));
+      expect((await Binding.setSharingStopped(ed2k, true)).isSuccess, isTrue);
+      await boot(online: false, share: false);
+      expect((await Binding.setSharingStopped(bt, false)).isSuccess, isTrue);
+      expect((await detail(bt)).sharingStoppedByUser, isFalse);
+      expect((await detail(bt)).share, 'Stopped');
+      await boot(online: false);
+      expect((await detail(bt)).status, TaskStatus.paused);
+      expect((await detail(bt)).share, 'Paused');
+      expect((await detail(ed2k)).sharingStoppedByUser, isTrue);
+      expect((await Binding.deleteTask(ed2k)).code, DwReason.none);
+      await add(ed);
+      final replacement = (await Binding.listTasks()).singleWhere((t) => t.key.keyType == kKeyTypeEd2k);
+      expect(replacement.key, isNot(ed2k));
+      expect(replacement.sharingStoppedByUser, isFalse);
+      expect((await Binding.setSharingStopped(ed2k, true)).isSuccess, isFalse);
+      expect((await detail(replacement.key)).sharingStoppedByUser, isFalse);
+      expect(calls, 0);
     });
 
     test('上传与下载独立设置，共享限速版本跨重启保留', () async {
@@ -184,7 +350,7 @@ void main() {
       expect((await Binding.listTasks()).map((t) => t.name), unorderedEquals(['h', 'v']));
     });
 
-    test('ED2K、磁链和种子恢复，切换分享策略，种子原件移除后仍可读取归档', () async {
+    test('ED2K、磁链和种子恢复，切换分享策略，种子原件移除后仍能恢复文件清单', () async {
       await boot(online: false);
       final info = [
         ...ascii.encode('d6:lengthi1e4:name1:x12:piece lengthi16384e6:pieces20:'),
@@ -198,11 +364,7 @@ void main() {
       expect(preview.data!.files.single.name, 'x');
       final rejected = await Binding.addTorrentTask(torrentFile: file.path, savePath: dir.path, fileIndexes: []);
       expect(rejected.code, 3);
-      final added = await Binding.addTorrentTask(
-        torrentFile: file.path,
-        infoHash: preview.data!.infoHash,
-        savePath: dir.path,
-      );
+      final added = await Binding.addTorrentTask(torrentFile: file.path, preview: preview.data!, savePath: dir.path);
       expect(added.code, 0, reason: added.message);
       await file.delete();
       await add('magnet:?xt=urn:btih:${sha1.convert(info)}');
@@ -223,7 +385,7 @@ void main() {
         expect(d.data!.snapshot.shareLabel, isNotNull);
         expect(d.data!.snapshot.share, isNot('Stopped'));
         if (item.name == 'x') {
-          expect(await File(d.data!.torrentPath).exists(), isTrue);
+          expect(await file.exists(), isFalse);
           expect(d.data!.files.single.name, 'x');
         }
         expect((await Binding.deleteTask(item.key)).code, DwReason.none);

@@ -95,7 +95,12 @@ void main() {
     }
     await tester.tap(find.text('添加任务'));
     await tester.pumpAndSettle();
-    expect(tester.widgetList<GlassPopover>(find.byType(GlassPopover)).every((menu) => !menu.showArrow && menu.arrowEdge == null), isTrue);
+    expect(
+      tester
+          .widgetList<GlassPopover>(find.byType(GlassPopover))
+          .every((menu) => !menu.showArrow && menu.arrowEdge == null),
+      isTrue,
+    );
     await tester.tapAt(const Offset(20, 380));
     await tester.pumpAndSettle();
     expect(find.text('添加链接'), findsNothing);
@@ -122,7 +127,7 @@ void main() {
       if (status == TaskStatus.completed) {
         await tester.tap(find.text('删除任务'));
         await tester.pumpAndSettle();
-        expect(find.text('同时删除文件'), findsNothing);
+        expect(find.text('同时删除文件'), findsOneWidget);
         await tester.tap(find.text('取消'));
       } else {
         await tester.tapAt(const Offset(20, 380));
@@ -133,7 +138,7 @@ void main() {
     }
   });
 
-  testWidgets('桌面删除任务保留文件，支持 Esc 取消', (tester) async {
+  testWidgets('桌面删除任务默认保留文件，支持 Esc 取消', (tester) async {
     await tester.pumpWidget(const CupertinoApp(home: Text('demo')));
     final context = tester.element(find.text('demo'));
     for (final cancel in [true, false]) {

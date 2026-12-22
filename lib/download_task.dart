@@ -42,6 +42,7 @@ class DownloadTask extends ChangeNotifier {
 
   /// 摘要只保留诊断文本，文件、分片和速率历史由详情页按需获取。
   String lastError;
+  String? statusHint;
   String? failureKind;
   int? httpStatus;
 
@@ -55,6 +56,7 @@ class DownloadTask extends ChangeNotifier {
     this.magnetLink = '',
     this.lastError = '',
     this.failureKind,
+    this.statusHint,
     this.httpStatus,
     this.modifiedAtMs = 0,
     required this.savePath,
@@ -138,6 +140,20 @@ class DownloadTask extends ChangeNotifier {
     if (!_suppressNotify) notifyListeners();
   }
 
+  /// 本地速率失效只刷新显示，详情页不应把这次通知当成新的 Rust 事件。
+  bool _ratesExpired = false;
+  bool get ratesExpired => _ratesExpired;
+  void expireRates() {
+    if (_downloadRate <= 0 && _uploadRate <= 0) return;
+    _downloadRate = _uploadRate = 0;
+    _ratesExpired = true;
+    try {
+      notifyListeners();
+    } finally {
+      _ratesExpired = false;
+    }
+  }
+
   /// 批量更新（仅在所有字段赋值完成后触发一次 notifyListeners）
   ///
   /// 适用于合并任务摘要等一次更新多个字段的场景，
@@ -154,6 +170,13 @@ class DownloadTask extends ChangeNotifier {
 
   // ========== 计算属性 ==========
 
+  bool get canResume => taskStatus.canResume;
+
+  String? statusDescription(TaskStatus status, TaskSnapshot? detail) => switch (status) {
+    TaskStatus.queued || TaskStatus.resolving => detail?.statusHint ?? statusHint,
+    _ => null,
+  };
+
   /// 列表和详情共用错误提示。只展示引擎分类，不透传含路径或签名链接的诊断文本。
   String failureReason(TaskSnapshot? detail) {
     final kind = detail?.failureKind ?? failureKind;
@@ -168,8 +191,7 @@ class DownloadTask extends ChangeNotifier {
       };
     }
     return switch (kind) {
-      'recovery_blocked' => '无法复核下载文件，请检查存储设备和目录权限后重启应用',
-      'source' => '本机来源记录或文件映射不可用，请检查目标目录',
+      'recovery_blocked' => TaskSnapshot.storageBlockedMessage,
       'sharing' => '文件已下载完成，分享失败，请检查来源和网络后重试',
       'kernel' => '下载失败，请检查下载来源和网络后重试',
       'dns' => '域名解析失败（DNS）',
@@ -193,7 +215,7 @@ class DownloadTask extends ChangeNotifier {
   String? downloadLink([TaskSnapshot? detail]) {
     switch (key?.keyType) {
       case kKeyTypeEd2k:
-        return key!.naturalKey.startsWith('ed2k://') ? key!.naturalKey : null;
+        return key!.naturalKey.toLowerCase().startsWith('ed2k://') ? key!.naturalKey : null;
       case kKeyTypeHttp:
         return _httpLink;
       case kKeyTypeBt:

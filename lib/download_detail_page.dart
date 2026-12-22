@@ -5,12 +5,15 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData, HapticFeedback;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import 'components/bt_task_controls.dart';
 import 'components/chart/download_speed_chart.dart';
 import 'components/delete_tasks_dialog.dart';
 import 'components/http_parts_card.dart';
 import 'components/local_image_viewer.dart';
 import 'components/local_video_player.dart';
 import 'components/mobile_download_confirmation.dart';
+import 'components/task_priority_control.dart';
+import 'components/task_sharing_control.dart';
 import 'components/task_status_row.dart';
 import 'download_task.dart';
 import 'engine/download_task_handler.dart';
@@ -33,8 +36,10 @@ class DownloadDetailPage extends StatefulWidget {
     this.onCollapse,
     this.openFiles = false,
     this.readTask = DownloadEngineBinding.getTask,
+    this.setSharingStopped,
   });
   final Future<DwResult<TaskDetails>> Function(TaskKey) readTask;
+  final Future<String?> Function(DownloadTask, bool)? setSharingStopped;
   final VoidCallback? onCollapse;
   final bool openFiles;
   final DownloadTask task;
@@ -53,6 +58,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   TaskSnapshot? get _detail => _detailState.value;
   late Listenable _live = Listenable.merge([widget.task, _detailState]);
   late TaskStatus _loadedStatus;
+  TaskStatus get _actionState => _currentStatus(widget.task);
   int _requestVersion = 0;
   bool _reading = false;
   bool _pending = false;
@@ -70,7 +76,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   @override
   void initState() {
     super.initState();
-    _loadedStatus = widget.task.taskStatus;
+    _loadedStatus = _actionState;
     widget.task.addListener(_onTaskChanged);
     unawaited(_loadDetail());
   }
@@ -84,8 +90,8 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     _requestVersion++;
     _reading = _pending = false;
     _live = Listenable.merge([widget.task, _detailState]);
-    _loadedStatus = widget.task.taskStatus;
     _detailState.value = null;
+    _loadedStatus = _actionState;
     _fileState.value = (files: const [], error: null);
     unawaited(_loadDetail());
   }
@@ -102,8 +108,15 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   }
 
   void _onTaskChanged() {
-    if (_loadedStatus != widget.task.taskStatus) {
-      setState(() => _loadedStatus = widget.task.taskStatus);
+    if (widget.task.ratesExpired) {
+      final detail = _detail;
+      if (detail != null) {
+        _detailState.value = detail.withRates(0, 0, detail.maxDownloadRate, detail.maxUploadRate);
+      }
+      return;
+    }
+    if (_loadedStatus != _actionState) {
+      setState(() => _loadedStatus = _actionState);
     }
     // 摘要不再携带速率历史、分片和文件，只有当前详情页需要跟随变更查询。
     unawaited(_loadDetail());
@@ -118,6 +131,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       return;
     }
 
+    _pending = false;
     _reading = true;
     final version = ++_requestVersion;
     try {
@@ -133,15 +147,15 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
         return;
       }
       if (data.snapshot.key != key || data.snapshot.modifiedAtMs < (_detail?.modifiedAtMs ?? 0)) return;
-      final before = (_currentStatus(task), _files.length, _firstVideo != null);
+      final before = (_actionState, _files.length, _firstVideo != null);
       _detailState.value = data.snapshot;
       // 文件树、首个可播放文件和播放列表共用同一份选择结果，保留种子原始索引。
       final files = key.keyType == kKeyTypeBt
           ? data.files.where((file) => file.selected == true).toList(growable: false)
           : data.files;
       _fileState.value = (files: files, error: null);
-      if (before != (_currentStatus(task), files.length, _firstVideo != null)) {
-        setState(() => _loadedStatus = _currentStatus(task));
+      if (before != (_actionState, files.length, _firstVideo != null)) {
+        setState(() => _loadedStatus = _actionState);
       }
     } finally {
       // 旧任务的请求不能结束新任务的读取。慢请求期间多个变更仅补查一次。
@@ -188,6 +202,24 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
     }
   }
 
+  Future<void> _setSharingStopped(bool stopped) async {
+    final task = widget.task;
+    bool active() => mounted && identical(widget.task, task) && _currentStatus(task) != TaskStatus.deleting;
+    if (_busy || !active()) return;
+    setState(() => _busy = true);
+    try {
+      final apply = widget.setSharingStopped ?? DownloadTaskHandler.instance.setSharingStopped;
+      final error = await apply(task, stopped);
+      if (!active()) return;
+      // 成功时由 Rust 变更通知刷新详情，失败时保持最后一次已确认的状态。
+      if (error != null) await _showError(error);
+    } catch (_) {
+      if (active()) await _showError('未能确认分享设置，请刷新任务状态');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _showError(String message) async {
     if (widget.onCollapse != null) {
       desktopError(context, message);
@@ -204,11 +236,17 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
   }
 
   Future<void> _deleteTask() async {
+    final task = widget.task;
     final deleteFiles = await confirmTaskDeletion(context, 1);
-    if (deleteFiles == null || !mounted) return;
+    if (deleteFiles == null ||
+        !mounted ||
+        !identical(task, widget.task) ||
+        _currentStatus(task) == TaskStatus.deleting) {
+      return;
+    }
     setState(() => _busy = true);
     try {
-      final String? error = await DownloadTaskHandler.instance.deleteTask(widget.task, deleteFiles: deleteFiles);
+      final String? error = await DownloadTaskHandler.instance.deleteTask(task, deleteFiles: deleteFiles);
       if (!mounted) return;
       if (error != null) {
         await _showError(error);
@@ -502,6 +540,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
       tab: _selectedTab,
       onTab: _selectTab,
       onCopy: _copyValue,
+      onSharingChanged: _busy ? null : _setSharingStopped,
       onClose: widget.onCollapse!,
     );
   }
@@ -557,6 +596,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
         const SizedBox(height: 8),
         TaskStatusRow(
           status: status,
+          statusHint: task.statusDescription(status, detail),
           size: completed
               ? FormatUtil.size(totalSize)
               : '${FormatUtil.size(totalDone)} / ${FormatUtil.size(totalSize)}',
@@ -597,12 +637,23 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
         _row(context, '保存路径', path, copyable: true),
         if (link != null) _row(context, '下载链接', link, copyable: true),
         _row(context, '任务大小', FormatUtil.size(totalSize)),
-        if (!completed) _row(context, '已下载', FormatUtil.size(totalDone)),
-        _row(context, downloading ? '下载速度' : '最大下载速度', FormatUtil.speed(downloadRate)),
+        if (!completed) _row(context, '已写入', FormatUtil.size(totalDone)),
+        if (detail != null)
+          for (final (label, bytes) in detail.transferMetrics) _row(context, label, FormatUtil.size(bytes)),
+        _row(context, downloading ? '写入速度' : '峰值写入速度', FormatUtil.speed(downloadRate)),
         if (detail?.connections case final int count) _row(context, '连接数', count.toString()),
+        if (detail != null && status != TaskStatus.deleting) ...[
+          TaskPriorityControl(task: task, priority: detail.priority),
+          BtTaskControls(detail: detail),
+        ],
+        if (detail?.trackerUpdate case final summary?) _row(context, 'Tracker 更新', summary),
         if (detail?.shareLabel case final label?) ...[
           _row(context, '分享状态', label),
           _row(context, '已上传', FormatUtil.size(detail!.uploadedBytes)),
+          TaskSharingControl(
+            detail: detail,
+            onChanged: _busy || status == TaskStatus.deleting ? null : _setSharingStopped,
+          ),
         ],
         if (task.canShare) _row(context, downloading ? '上传速度' : '最大上传速度', FormatUtil.speed(uploadRate)),
         if (downloading)
@@ -615,7 +666,7 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
           ),
         if (completed && completedAtMs > 0)
           _row(context, '完成时间', DateTime.fromMillisecondsSinceEpoch(completedAtMs).toString().split('.').first),
-        _row(context, '任务状态', status.description),
+        _row(context, '任务状态', task.statusDescription(status, detail) ?? status.description),
         if (status == TaskStatus.error) _row(context, '失败原因', task.failureReason(detail)),
       ],
     );

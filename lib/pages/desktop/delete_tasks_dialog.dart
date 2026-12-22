@@ -2,16 +2,31 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../../components/delete_tasks_dialog.dart';
 import '../../utils/app_colors.dart';
 
 /// 任务操作约定 null 表示取消，false 表示只删除任务、保留文件。
-Future<bool?> confirmDesktopTaskDeletion(BuildContext context, int count) async =>
-    await _confirmDeletion(context, count, '删除任务') == true ? false : null;
+Future<bool?> confirmDesktopTaskDeletion(BuildContext context, int count) async {
+  var deleteFiles = false;
+  final confirmed = await _confirmDeletion(
+    context,
+    count,
+    '删除任务',
+    options: TaskDeletionOptions(onChanged: (value) => deleteFiles = value),
+  );
+  return confirmed == true ? deleteFiles : null;
+}
 
 Future<bool?> confirmDesktopFileDeletion(BuildContext context, int count, {required bool permanent}) =>
     _confirmDeletion(context, count, '删除文件', permanent: permanent);
 
-Future<bool?> _confirmDeletion(BuildContext context, int count, String title, {bool permanent = false}) {
+Future<bool?> _confirmDeletion(
+  BuildContext context,
+  int count,
+  String title, {
+  bool permanent = false,
+  Widget? options,
+}) {
   return showCupertinoDialog<bool>(
     context: context,
     builder: (context) {
@@ -68,6 +83,7 @@ Future<bool?> _confirmDeletion(BuildContext context, int count, String title, {b
                         title,
                         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.label),
                       ),
+                      ?options,
                       if (permanent) ...[
                         const SizedBox(height: 7),
                         Text(

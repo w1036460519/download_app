@@ -396,7 +396,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
     final active = task.taskStatus == TaskStatus.downloading;
     final done = task.taskStatus == TaskStatus.completed;
     final secondary = c.itemMetadataStyle.copyWith(fontSize: 13);
-    final showProgress = active || task.taskStatus.canResume || task.taskStatus == TaskStatus.queued;
+    final showProgress = active || task.canResume || task.taskStatus == TaskStatus.queued;
     final statusLabel = switch (task.taskStatus) {
       TaskStatus.completed => '已完成',
       TaskStatus.paused => '已暂停',
@@ -420,6 +420,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
     final open = done && !kIsWeb
         ? DesktopOpenAction(isDirectory: task.isDirectory, resolvePath: () => _taskPath(task))
         : null;
+    const removeLabel = '删除任务';
     final VoidCallback? remove = _canDeleteTask(task) ? () => _deleteTasks({task}) : null;
     final highlighted = selected || task == _inspected;
     // 悬停只更新行底色，复用任务进度、操作按钮和监听器。
@@ -485,7 +486,10 @@ extension _DesktopTasks on _DownloadCompactPageState {
                   Flexible(
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: Text(statusLabel, style: secondary.copyWith(color: c.label)),
+                      child: live(
+                        (task) => task.statusHint,
+                        (hint) => Text(hint ?? statusLabel, style: secondary.copyWith(color: c.label)),
+                      ),
                     ),
                   ),
                 ],
@@ -523,7 +527,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
             const SizedBox(width: 6),
             DesktopActionButton(
               icon: CupertinoIcons.trash,
-              label: '删除任务',
+              label: removeLabel,
               hoverColor: c.destructive,
               onPressed: remove,
             ),
@@ -562,7 +566,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
             else
               item(CupertinoIcons.folder, '查看任务文件', openFiles),
             if (link != null) item(CupertinoIcons.link, '复制下载链接', () => _copyLink(link)),
-            if (remove != null) item(CupertinoIcons.trash, '删除任务', remove, destructive: true),
+            if (remove != null) item(CupertinoIcons.trash, removeLabel, remove, destructive: true),
           ],
         );
       },

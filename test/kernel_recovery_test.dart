@@ -11,230 +11,282 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
-  const id = (301, 8);
-  const clientId = 'retry';
-  late Directory temp;
-  late KernelFiles files;
+  const id = (1, 1);
+  const other = (1, 2);
+  final root = Directory.systemTemp.absolute.path;
   late KernelTasks tasks;
   late JsonObject row;
-  late String state;
-  late JsonObject source;
-  late EngineHttp client;
-  late List<String> calls;
-  late List<JsonObject> commands;
-  late List<JsonObject> restores;
-  late JsonObject restoreReply;
-  late int restoreCode;
-  late String stateAfterRestore;
-  late bool bindingLost;
+  late Map<KernelId, JsonObject> rows;
+  late List<KernelId> changed;
+  late List<(String, JsonObject)> calls;
+  late bool reset;
+  late String cursor;
+  KernelId? fail;
+  KernelId? missingData;
 
-  setUp(() async {
-    temp = await Directory.systemTemp.createTemp('kernel-retry-');
-    await Directory(p.join(temp.path, 'kernel-trial')).create();
-    files = KernelFiles(temp.path, clientId);
-    await files.initialize();
-    calls = [];
-    commands = [];
-    restores = [];
-    restoreReply = taskRef(id);
-    restoreCode = 0;
-    stateAfterRestore = 'Paused';
-    state = 'Failed';
-    bindingLost = false;
-    row = {
-      ...taskRef(id),
-      'view': {
-        'global_paused': true,
-        'protocol_paused': true,
-        'task': {'protocol': 'Bt', 'paused': false, 'download': 'Queued', 'size': 4, 'written': 0, 'uploaded': 0},
+  JsonObject record(KernelId key) => {
+    ...taskRef(key),
+    'display': {'name': 'sample', 'directory': true, 'path': root, 'created': 1, 'link': 'magnet:?xt=test'},
+    'state': 'Running',
+    'view': <String, dynamic>{
+      'task': {
+        'protocol': 'Bt',
+        'download': 'Active',
+        'size': 4,
+        'written': 0,
+        'uploaded': 0,
+        'share': 'Available',
+        'policy': 'Unlimited',
       },
-    };
-    source = {
-      'kind': 'torrent',
-      'torrent_path': files.archive(id),
-      'outputs': [null, p.join(temp.path, 'b')],
-    };
-    client = EngineHttp(
+    },
+  };
+  setUp(() {
+    fail = missingData = null;
+    row = record(id);
+    rows = {id: row};
+    changed = [];
+    calls = [];
+    reset = false;
+    cursor = 'initial';
+    final transport = EngineHttp(
       Uri.parse('http://127.0.0.1/'),
       MockClient((request) async {
-        final path = request.url.path;
-        calls.add(path);
         final body = request.body.isEmpty ? <String, dynamic>{} : jsonDecode(request.body) as JsonObject;
-        http.Response reply(Object? data, {int code = 0}) =>
-            http.Response.bytes(utf8.encode(jsonEncode({'code': code, 'msg': 'test', 'data': data})), 200);
-        switch (path) {
-          case '/v1/tasks':
-            return reply([row]);
-          case '/v1/tasks/detail':
-            return reply({...row, 'state': state});
-          case '/v1/tasks/restore':
-            restores.add(body);
-            if (restoreCode == 0) state = stateAfterRestore;
-            return reply(restoreReply, code: restoreCode);
-          case '/v1/tasks/retry-http':
-            return reply(null);
+        calls.add((request.url.path, body));
+        http.Response ok(Object? data) =>
+            http.Response.bytes(utf8.encode(jsonEncode({'code': 0, 'msg': '', 'data': data})), 200);
+        switch (request.url.path) {
+          case '/v1/session':
+            return ok({
+              'slots': {'downloads': 2, 'uploads': 2},
+              'sharing_enabled': true,
+            });
+          case '/v1/tasks/changes':
+            return ok({
+              'cursor': cursor,
+              'reset': reset || body.isEmpty,
+              'task_ids': [for (final id in changed) taskRef(id)['task_id']],
+            });
+          case '/v1/tasks/list':
+            return ok(rows.values.toList());
+          case '/v1/tasks/inspect':
+            final key = kernelId(body['task_id']);
+            if (fail == key) return http.Response('', 503);
+            if (missingData == key) return http.Response('{"code":0,"msg":""}', 200);
+            return ok(rows[key]);
           case '/v1/commands':
-            commands.add(body['command']);
-            return reply({
-              'operation_id': [1, 2],
+            return ok({
+              'operation_id': [1, 1],
               'phase': {
-                'Finished': {'Ok': null},
+                'Finished': {'Ok': 'Applied'},
               },
             });
-          case '/v1/bt/files':
-            expect(body['uri'], source['uri']);
-            if (bindingLost) {
-              expect(body['directory'], temp.path);
-              expect(body['torrent_path'], files.archive(id));
-            }
-            return reply({
-              if (bindingLost) 'outputs': [null, p.join(temp.path, 'x (3)', 'b')],
-              'files': [
-                {
-                  'file_id': 0,
-                  'path': ['x', 'a'],
-                  'length': 2,
-                  'selected': false,
-                },
-                {
-                  'file_id': 2,
-                  'path': ['x', 'b'],
-                  'length': 2,
-                  'selected': true,
-                },
-              ],
-            });
-          case '/v1/bt/bind':
-            // 请求已提交但宿主没有收到成功响应。
-            bindingLost = true;
-            state = 'Downloading';
-            row['view']['task']['selected_size'] = 2;
-            throw http.ClientException('response lost');
           default:
-            throw StateError('unexpected $path');
+            throw StateError('unexpected request');
         }
       }),
     );
-    tasks = KernelTasks(client, clientId, files);
-  });
-  tearDown(() async {
-    client.close();
-    await temp.delete(recursive: true);
+    addTearDown(transport.close);
+    tasks = KernelTasks(transport, 'test');
   });
 
-  Future<void> initialize() async {
-    await files.write(id, {'source': source, 'path': temp.path, 'link': 'original', 'name': 'x'});
-    await tasks.initialize();
-  }
+  test('初次设置共用列表，仅对 P2P 任务应用策略，后续刷新只读变更游标', () async {
+    rows[other] = record(other);
+    rows[other]!['view']['task']['protocol'] = 'Http';
+    await tasks.configure(shareRatio: 3, enabled: true, trackerUrls: [], slots: 2);
+    expect(calls.map((c) => c.$1), ['/v1/session', '/v1/tasks/changes', '/v1/tasks/list', '/v1/commands']);
+    expect(calls.last.$2, {
+      'command': {
+        'Policy': [
+          [1, 1],
+          {'Ratio': 3},
+        ],
+      },
+    });
+    calls.clear();
+    expect(await tasks.list(), hasLength(2));
+    expect(calls.single.$1, '/v1/tasks/changes');
+    expect(calls.single.$2, {'cursor': 'initial'});
+  });
 
-  for (final protocol in ['Bt', 'Ed2k']) {
-    test('$protocol 仅在手动重试时恢复完整来源，保留上层暂停', () async {
+  test('变更只读取涉及实例，去重后应用新增和删除，过期游标重新取全量', () async {
+    expect((await tasks.list()).single.key.kernelId, id);
+    expect(calls.first.$2, isEmpty);
+    calls.clear();
+    rows = {other: record(other)};
+    changed = [id, id, other];
+    cursor = 'next';
+    expect((await tasks.list()).single.key.kernelId, other);
+    expect(calls.map((c) => c.$1), ['/v1/tasks/changes', '/v1/tasks/inspect', '/v1/tasks/inspect']);
+    expect(calls.last.$2, taskRef(other));
+    calls.clear();
+    reset = true;
+    rows.clear();
+    expect(await tasks.list(), isEmpty);
+    expect(calls.first.$2, {'cursor': 'next'});
+    expect(calls.map((c) => c.$1), ['/v1/tasks/changes', '/v1/tasks/list']);
+  });
+
+  test('一项已移除而另一项读取失败，不提交部分变更或推进游标', () async {
+    rows[other] = record(other);
+    await tasks.list();
+    rows.remove(id);
+    changed = [id, other];
+    cursor = 'next';
+    fail = other;
+    await expectLater(tasks.list(), throwsA(isA<EngineRequestError>()));
+    fail = null;
+    calls.clear();
+    changed = [];
+    expect(await tasks.list(), hasLength(2));
+    expect(calls.first.$2, {'cursor': 'initial'});
+    changed = [id, other];
+    expect((await tasks.list()).single.key.kernelId, other);
+  });
+
+  test('缺失 data 和实例不匹配都不等同于明确的空详情', () async {
+    final key = (await tasks.list()).single.key;
+    changed = [id];
+    missingData = id;
+    await expectLater(tasks.list(), throwsA(isA<EngineRequestError>()));
+    missingData = null;
+    rows[id] = record(other);
+    await expectLater(tasks.list(), throwsA(isA<EngineRequestError>()));
+    expect((await tasks.detail(key)).isSuccess, isFalse);
+    rows.clear();
+    expect((await tasks.detail(key)).message, '任务已移除');
+    expect(await tasks.list(), isEmpty);
+  });
+
+  for (final protocol in ['Http', 'Bt', 'Ed2k']) {
+    test('$protocol 失败恢复只提交 Resume，保留上层暂停', () async {
+      row['state'] = 'Failed';
       row['view']['task']['protocol'] = protocol;
-      if (protocol == 'Ed2k') {
-        source = {'kind': 'ed2k', 'link': 'ed2k://|file|b|4|hash|/', 'output': p.join(temp.path, 'b')};
-      }
-      await initialize();
       final task = (await tasks.list()).single;
       expect(task.status, TaskStatus.error);
-      expect(restores, isEmpty);
+      calls.clear();
       expect((await tasks.control('Resume', task.key)).isSuccess, isTrue);
-      expect(restores.single, {...taskRef(id), 'source': source});
-      expect(commands.single, {
-        'Resume': {'Task': taskRef(id)['task_id']},
+      expect(calls.single.$2, {
+        'command': {
+          'Resume': {
+            'Task': [1, 1],
+          },
+        },
       });
-      final paused = (await tasks.list()).single;
-      expect(paused.status, TaskStatus.paused);
-      expect((await tasks.control('Resume', paused.key)).isSuccess, isTrue);
-      expect(restores, hasLength(1));
+      changed = [id];
+      row['state'] = 'Running';
+      row['view']['protocol_paused'] = true;
+      expect((await tasks.list()).single.status, TaskStatus.paused);
     });
   }
 
-  test('做种失败时列表保留继续入口和已完成文件进度，无需逐条查询详情', () async {
-    row['state'] = 'Failed';
-    row['view']['task'].addAll({'download': 'Completed', 'written': 4, 'share': 'Available'});
-    source['outputs'] = [p.join(temp.path, 'a'), p.join(temp.path, 'b')];
-    await files.write(id, {
-      'source': source,
-      'path': temp.path,
-      'name': 'x',
-      'lengths': [1, 3],
-      'file_ids': [0, 1],
-    });
-    await tasks.initialize();
-    calls.clear();
-    final task = (await tasks.list()).single;
-    expect(calls, ['/v1/tasks']);
-    expect(task.status.canResume, isTrue);
-    expect(task.failureKind, 'sharing');
-    expect(task.progress, 1);
-    final detail = (await tasks.detail(task.key)).data!;
-    expect(detail.snapshot.failureKind, task.failureKind);
-    expect(detail.files.map((file) => file.totalDone), [1, 3]);
-    stateAfterRestore = 'Seeding';
-    expect((await tasks.control('Resume', task.key)).isSuccess, isTrue);
-    row.remove('state');
-    expect((await tasks.list()).single.status, TaskStatus.completed);
-    expect(restores, hasLength(1));
-  });
-
-  test('来源拒绝、任务号不符、驱动重启即失败都不解除暂停', () async {
-    await initialize();
-    final key = (await tasks.list()).single.key;
-    restoreCode = 7;
-    expect((await tasks.control('Resume', key)).code, 7);
-    restoreCode = 0;
-    restoreReply = taskRef((id.$1, 9));
-    expect((await tasks.control('Resume', key)).isSuccess, isFalse);
-    state = stateAfterRestore = 'Failed';
-    restoreReply = taskRef(id);
-    expect((await tasks.control('Resume', key)).isSuccess, isFalse);
-    expect(commands, isEmpty);
-    expect(restores, hasLength(3));
-  });
-
-  test('未复核任务只读展示，禁止恢复，仍可单独移除', () async {
+  test('存储未复核的任务保留移除能力，不在启动时覆盖其策略', () async {
     row['view']['recovery_blocked'] = true;
-    state = 'AwaitingSource';
-    await initialize();
+    await tasks.configure(shareRatio: 3, enabled: true, trackerUrls: [], slots: 2);
     final task = (await tasks.list()).single;
     expect(task.status, TaskStatus.error);
     expect(task.failureKind, 'recovery_blocked');
+    expect(task.lastError, contains('继续'));
     expect(task.lastError, contains('重启'));
-    expect(calls, ['/v1/tasks', '/v1/tasks']);
-    expect((await tasks.control('Resume', task.key)).isSuccess, isFalse);
-    expect(restores, isEmpty);
-    expect(commands, isEmpty);
+    expect(calls.map((c) => c.$1), isNot(contains('/v1/commands')));
     expect((await tasks.control('Remove', task.key)).isSuccess, isTrue);
-    expect(commands.single, {'Remove': taskRef(id)['task_id']});
+    expect(calls.last.$2, {
+      'command': {
+        'Remove': [1, 1],
+      },
+    });
   });
 
-  test('HTTP 仍使用专用重试入口', () async {
-    row['view']['task']['protocol'] = 'Http';
-    source = {'kind': 'http', 'url': 'https://example.invalid'};
-    await initialize();
-    final key = (await tasks.list()).single.key;
-    expect((await tasks.control('Resume', key)).isSuccess, isTrue);
-    expect(calls.last, '/v1/tasks/retry-http');
-    expect(restores, isEmpty);
-    expect(commands, isEmpty);
-  });
-
-  test('绑定响应丢失时只复查一次，沿用真实选项、路径及不连续文件编号', () async {
-    row['view']['global_paused'] = false;
-    row['view']['protocol_paused'] = false;
-    state = 'AwaitingLayout';
-    source = {'kind': 'public_magnet', 'uri': 'original&tr=extra', 'directory': temp.path};
-    await initialize();
+  test('做种失败后保留进度，单条详情使用绝对路径、原始编号和选中状态', () async {
+    row['state'] = 'Failed';
+    row['view']['task'].addAll({'download': 'Completed', 'written': 4});
+    row['display'].addAll({
+      'outputs': [p.join(root, 'sample', 'a'), null, p.join(root, 'sample', 'b')],
+      'lengths': [1, 8, 3],
+      'file_ids': [0, 2, 4],
+    });
     final task = (await tasks.list()).single;
-    final record = (await files.read(id))!;
-    expect(record['name'], 'x (3)');
-    expect(record['source']['kind'], 'bound_magnet');
-    expect(record['source']['outputs'], [null, p.join(temp.path, 'x (3)', 'b')]);
-    expect(record['file_ids'], [0, 2]);
+    expect(task.failureKind, 'sharing');
+    expect(task.progress, 1);
+    calls.clear();
     final detail = (await tasks.detail(task.key)).data!;
-    expect(detail.files.single.fileIndex, 2);
-    expect(calls.where((v) => v == '/v1/bt/bind'), hasLength(1));
-    expect(calls.where((v) => v == '/v1/bt/files'), hasLength(2));
-    expect(restores, isEmpty);
+    expect(calls.single.$1, '/v1/tasks/inspect');
+    expect(detail.files.map((file) => file.fileIndex), [0, 4]);
+    expect(detail.files.map((file) => file.totalDone), [1, 3]);
+    row['display']['file_ids'] = [1, 1, 1];
+    expect((await tasks.detail(task.key)).isSuccess, isFalse);
+  });
+
+  test('等待重试和离线不误作失败，HTTP 终止失败保留状态码', () async {
+    row['view']['task']['protocol'] = 'Http';
+    row.addAll({'failure_kind': 'http_status', 'http_status': 503});
+    changed = [id];
+    for (final entry in {'Waiting': '等待重试', 'Offline': '等待联网', 'Blocked': '等待资源'}.entries) {
+      row['state'] = entry.key;
+      final task = (await tasks.list()).single;
+      expect(task.status, TaskStatus.queued);
+      expect(task.statusHint, entry.value);
+      expect(task.failureKind, isNull);
+    }
+    row['state'] = 'Failed';
+    final failed = (await tasks.list()).single;
+    expect(failed.status, TaskStatus.error);
+    expect(failed.failureKind, 'http_status');
+    expect(failed.httpStatus, 503);
+  });
+
+  test('其他实例变更不触发本任务采样，本任务计数停止则归零', () async {
+    final initial = (await tasks.list()).single;
+    changed = [id];
+    row['view']['task'].addAll({'written': 3, 'uploaded': 4});
+    await Future<void>.delayed(const Duration(milliseconds: 510));
+    final running = (await tasks.list()).single;
+    expect(running.downloadRate, greaterThan(0));
+    expect(running.uploadRate, greaterThan(0));
+    changed = [];
+    calls.clear();
+    await Future<void>.delayed(const Duration(milliseconds: 510));
+    expect((await tasks.list()).single, same(running));
+    expect(calls.single.$1, '/v1/tasks/changes');
+    changed = [id];
+    final idle = (await tasks.list()).single;
+    expect(idle.downloadRate, 0);
+    expect(idle.uploadRate, 0);
+    expect(idle.totalDone, 3);
+    expect(idle.key, initial.key);
+    expect(idle.maxUploadRate, running.maxUploadRate);
+    expect(running.downloadRate, greaterThan(0));
+  });
+
+  test('最后一次进度后立即暂停或完成，下一次通知直接清零速率', () async {
+    rows[other] = record(other);
+    await tasks.list();
+    changed = [id, other];
+    for (final entry in rows.values) {
+      entry['view']['task'].addAll({'written': 3, 'uploaded': 4});
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 510));
+    expect((await tasks.list()).map((task) => task.downloadRate), everyElement(greaterThan(0)));
+    row['view']['task']['paused'] = true;
+    rows[other]!['view']['task']['download'] = 'Completed';
+    final stopped = await tasks.list();
+    expect(stopped.map((task) => task.status), unorderedEquals([TaskStatus.paused, TaskStatus.completed]));
+    for (final task in stopped) {
+      expect(task.downloadRate, 0);
+      expect(task.uploadRate, 0);
+      expect((await tasks.detail(task.key)).data!.snapshot.downloadRate, 0);
+    }
+  });
+
+  test('暂停不覆盖已完成任务的停止和分享达标原因', () async {
+    row['view']['global_paused'] = true;
+    row['view']['task']['download'] = 'Completed';
+    changed = [id];
+    for (final state in ['Serving', 'Available', 'Waiting', 'Stopped', 'TargetReached']) {
+      row['view']['task']['share'] = state;
+      final task = (await tasks.list()).single;
+      expect(task.status, TaskStatus.completed);
+      expect(task.share, ['Stopped', 'TargetReached'].contains(state) ? state : 'Paused');
+    }
   });
 }

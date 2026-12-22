@@ -1,11 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../../engine/models/task_file.dart';
-import '../../log_manager.dart';
 import '../../settings_manager.dart';
 
 class BrowserNode {
@@ -218,91 +216,4 @@ class BrowserTree extends ChangeNotifier {
     _selected.clear();
     super.dispose();
   }
-}
-
-const _storage = MethodChannel('leopard/storage');
-
-/// 仅系统明确返回 false 才可在确认后永久删除。未知、检测异常都只尝试回收。
-Future<Set<String>> permanentDeletePaths(List<TaskFile> files) async {
-  final paths = <String>{};
-  for (final file in files) {
-    try {
-      if (await _storage.invokeMethod<bool>('canTrash', file.fullPath) == false) {
-        paths.add(file.fullPath);
-      }
-    } on Exception catch (error) {
-      LogManager.instance.w('[文件] 检测回收站失败 directory=${file.isDirectory} type=${error.runtimeType}');
-    }
-  }
-  return paths;
-}
-
-/// 父目录已经包含所有后代，只对最外层选中项执行一次删除。
-List<TaskFile> deletionTargets(List<TaskFile> files) {
-  final folders = {
-    for (final file in files)
-      if (file.isDirectory) file.fullPath,
-  };
-  return files.where((file) {
-    var path = file.fullPath;
-    while (p.dirname(path) != path) {
-      path = p.dirname(path);
-      if (folders.contains(path)) return false;
-    }
-    return true;
-  }).toList();
-}
-
-Future<List<String>> deleteBrowserFiles(
-  String root,
-  List<TaskFile> files, {
-  required String resolvedRoot,
-  Set<String> permanent = const {},
-}) async {
-  final failures = <String>[];
-  for (final file in files) {
-    final path = file.fullPath;
-    if (!p.isAbsolute(root) ||
-        !p.isAbsolute(path) ||
-        !p.isWithin(root, p.normalize(path)) ||
-        p.normalize(path) != path) {
-      failures.add('${file.name}：位置已变更');
-      continue;
-    }
-    final parents = <String>[];
-    for (var dir = p.dirname(path); !p.equals(dir, root); dir = p.dirname(dir)) {
-      parents.add(dir);
-    }
-
-    try {
-      if (!p.equals(await Directory(root).resolveSymbolicLinks(), resolvedRoot)) {
-        throw FileSystemException('根目录已变更', root);
-      }
-      // 在已确认的真实目录下操作，避免后续再次经由根目录链接寻址。
-      String physical(String item) => p.join(resolvedRoot, p.relative(item, from: root));
-      for (final dir in [resolvedRoot, ...parents.reversed.map(physical)]) {
-        if (await FileSystemEntity.type(dir, followLinks: false) != FileSystemEntityType.directory) {
-          throw FileSystemException('目录已变更', dir);
-        }
-      }
-      final target = physical(path);
-      final type = await FileSystemEntity.type(target, followLinks: false);
-      if (type == FileSystemEntityType.notFound) continue;
-      final expected = file.isDirectory ? FileSystemEntityType.directory : FileSystemEntityType.file;
-      if (type != expected) {
-        failures.add('${file.name}：文件类型已变更');
-      } else if (!permanent.contains(path)) {
-        if (await _storage.invokeMethod<bool>('moveToTrash', target) != true) {
-          failures.add('${file.name}：移入回收站失败');
-        }
-      } else if (file.isDirectory) {
-        await Directory(target).delete(recursive: true);
-      } else {
-        await File(target).delete();
-      }
-    } on Exception catch (error) {
-      failures.add('$path：$error');
-    }
-  }
-  return failures;
 }

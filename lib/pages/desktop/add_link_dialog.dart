@@ -34,7 +34,6 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
   final input = TextEditingController();
   final links = <String>{};
   bool busy = false;
-  bool invalid = false;
   String? error;
   String? folder;
   final sourceHint = ValueNotifier<String?>(null);
@@ -48,23 +47,10 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
 
   void parse(String value) {
     links.clear();
-    invalid = false;
     error = null;
     for (final line in value.split(RegExp(r'\r\n?|\n'))) {
       final text = line.trim();
       if (text.isEmpty) continue;
-      if (text.toLowerCase().startsWith('ed2k://|file|')) {
-        links.add(text);
-        continue;
-      }
-      final uri = Uri.tryParse(text);
-      if (uri == null ||
-          !((uri.isScheme('https') || uri.isScheme('http')) && uri.host.isNotEmpty ||
-              uri.isScheme('magnet') && RegExp(r'(^|&)xt=.+', caseSensitive: false).hasMatch(uri.query))) {
-        invalid = true;
-        error = '请检查链接格式，每行填写一个链接';
-        continue;
-      }
       links.add(text);
     }
     if (links.length > 50) error = '一次最多添加 50 个链接';
@@ -121,7 +107,7 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
   @override
   Widget build(BuildContext context) {
     final c = AppColors(context);
-    final canSubmit = !busy && !invalid && links.isNotEmpty && links.length <= 50;
+    final canSubmit = !busy && links.isNotEmpty && links.length <= 50;
     const shape = LiquidRoundedRectangle(borderRadius: 8);
     final linkStyle = TextStyle(fontSize: 13, height: 1.35, color: c.label);
     return PopScope(
@@ -184,9 +170,9 @@ class _DesktopLinkDialogState extends State<DesktopLinkDialog> {
                     placeholderStyle: linkStyle.copyWith(color: c.secondary),
                     shape: const LiquidRoundedRectangle(borderRadius: 8),
                     onChanged: (text) {
-                      final previous = (links.length, invalid, error);
+                      final previous = (links.length, error);
                       parse(text);
-                      if ((links.length, invalid, error) != previous) setState(() {});
+                      if ((links.length, error) != previous) setState(() {});
                     },
                   ),
                   CupertinoButton(

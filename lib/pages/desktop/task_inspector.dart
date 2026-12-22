@@ -1,7 +1,10 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../../components/bt_task_controls.dart';
 import '../../components/chart/download_speed_chart.dart';
+import '../../components/task_priority_control.dart';
+import '../../components/task_sharing_control.dart';
 import '../../download_task.dart';
 import '../../engine/models/task_snapshot.dart';
 import '../../task_status.dart';
@@ -22,6 +25,7 @@ class DesktopTaskInspector extends StatelessWidget {
     required this.tab,
     required this.onTab,
     required this.onCopy,
+    this.onSharingChanged,
     required this.onClose,
   });
 
@@ -34,6 +38,7 @@ class DesktopTaskInspector extends StatelessWidget {
   final int tab;
   final ValueChanged<int> onTab;
   final ValueChanged<String> onCopy;
+  final ValueChanged<bool>? onSharingChanged;
   final VoidCallback onClose;
 
   bool get isBt => task.key?.keyType == kKeyTypeBt;
@@ -113,6 +118,7 @@ class DesktopTaskInspector extends StatelessWidget {
     final size = detail?.totalSize ?? task.totalSize;
     final done = detail?.totalDone ?? task.totalDone;
     final finished = detail?.completedAtMs ?? 0;
+    final statusHint = task.statusDescription(status, detail);
     final protocol = switch (task.key?.keyType) {
       kKeyTypeBt => 'BitTorrent',
       kKeyTypeEd2k => 'ED2K',
@@ -167,20 +173,35 @@ class DesktopTaskInspector extends StatelessWidget {
     return Column(
       children: [
         field('任务名称', detail?.name ?? task.name),
-        field('任务状态', status.description),
+        field('任务状态', statusHint ?? status.description),
         if (status == TaskStatus.error) field('失败原因', task.failureReason(detail), copyLabel: '复制失败原因'),
         if (!completed) field('下载进度', progress == null ? '—' : FormatUtil.taskProgress(progress), fraction: progress),
-        field('下载大小', completed ? FormatUtil.size(size) : '${FormatUtil.size(done)} / ${FormatUtil.size(size)}'),
+        field(
+          completed ? '任务大小' : '已写入',
+          completed ? FormatUtil.size(size) : '${FormatUtil.size(done)} / ${FormatUtil.size(size)}',
+        ),
+        if (detail != null)
+          for (final (label, bytes) in detail.transferMetrics) field(label, FormatUtil.size(bytes)),
         field('保存位置', path.isEmpty ? '—' : path, copyLabel: path.isNotEmpty ? '复制路径' : null),
         if (link != null) field('下载链接', link, copyLabel: '复制下载链接'),
         field('传输协议', protocol),
         if (detail?.connections case final int count) field('连接数', count.toString()),
+        if (detail != null && status != TaskStatus.deleting) ...[
+          TaskPriorityControl(task: task, priority: detail.priority),
+          BtTaskControls(detail: detail, desktop: true),
+        ],
+        if (detail?.trackerUpdate case final summary?) field('Tracker 更新', summary),
         if (detail?.shareLabel case final label?) ...[
           field('分享状态', label),
           field('已上传', FormatUtil.size(detail!.uploadedBytes)),
+          TaskSharingControl(
+            detail: detail,
+            onChanged: status == TaskStatus.deleting ? null : onSharingChanged,
+            desktop: true,
+          ),
         ],
         if (isBt) field('已选文件', '$fileCount 项') else if (parts > 0) field('下载线程', '$parts 个'),
-        field('最高速度', FormatUtil.speed(detail?.maxDownloadRate ?? -1)),
+        field('写入峰值', FormatUtil.speed(detail?.maxDownloadRate ?? -1)),
         field('添加时间', time(task.createTime)),
         if (completed && finished > 0)
           field('完成时间', time(DateTime.fromMillisecondsSinceEpoch(finished)))

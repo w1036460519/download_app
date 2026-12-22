@@ -27,6 +27,15 @@ Future<bool> confirmMobileDownload(BuildContext context) async {
   );
 
   if (allow != true || !context.mounted) return false;
-  settings.mobileNetworkEnabled = true;
-  return true;
+  if (await settings.saveMobileNetwork(true)) return true;
+  if (!context.mounted) return false;
+  await showCupertinoDialog<void>(
+    context: context,
+    builder: (dialogContext) => CupertinoAlertDialog(
+      title: const Text('未开启移动网络'),
+      content: const Text('网络偏好保存失败，请稍后重试。'),
+      actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(dialogContext), child: const Text('好'))],
+    ),
+  );
+  return false;
 }

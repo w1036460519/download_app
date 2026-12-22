@@ -8,6 +8,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import '../../components/file_operations.dart';
 import '../../download_space.dart';
 import '../../engine/download_task_handler.dart';
+import '../../engine/kernel_tasks.dart' show TorrentPreview;
 import '../../engine/models/task_file.dart';
 import '../../settings_manager.dart';
 import '../../utils/app_colors.dart';
@@ -49,7 +50,8 @@ class DesktopFileDialog extends StatefulWidget {
 
 class _DesktopFileDialogState extends State<DesktopFileDialog> {
   late XFile source;
-  String? hash, error;
+  TorrentPreview? preview;
+  String? error;
   bool parsing = false, busy = false;
   final selected = <TaskFile>{};
   var root = DesktopFileEntry('', -1);
@@ -77,7 +79,7 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
       source = file;
       taskName = p.basenameWithoutExtension(file.name);
       parsing = true;
-      hash = null;
+      preview = null;
       error = null;
       selected.clear();
       root = DesktopFileEntry('', -1);
@@ -89,7 +91,7 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
         error = '无法解析种子文件，请重新选择';
         return;
       }
-      hash = result.infoHash;
+      preview = result;
       if (result.name.trim().isNotEmpty) taskName = result.name;
       root = DesktopFileEntry.fromFiles(result.files);
       selected.addAll(root.files);
@@ -114,10 +116,10 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
   }
 
   void submit() => run(() async {
-    if (selected.isEmpty || hash == null) return;
+    if (selected.isEmpty || preview == null) return;
     final ok = await widget.handler.addTorrentFiles(
       torrentFile: source.path,
-      infoHash: hash!,
+      preview: preview!,
       savePath: folder,
       fileIndexes: selected.map((f) => f.fileIndex).toList(),
     );
@@ -326,7 +328,7 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
                                 child: Text(
                                   parsing
                                       ? '正在解析…'
-                                      : hash == null
+                                      : preview == null
                                       ? '未能读取任务信息'
                                       : '${root.files.length} 个文件 · 共 ${FormatUtil.size(root.size)}',
                                   style: c.itemMetadataStyle,

@@ -61,6 +61,9 @@ key.properties
 *.ipa
 *.dSYM/
 
+# 本地打包生成的发布产物
+/packages/
+
 # Symbolication related
 app.*.symbols
 

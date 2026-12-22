@@ -30,7 +30,7 @@ class DownloadTaskHandler {
     _instance = null;
   }
 
-  /// 只返回引擎已接受的任务标识，供页面区分哪些链接还需重试。列表等轮询结果更新。
+  /// 只返回引擎已接受的任务标识，供页面区分哪些链接还需重试。列表随任务事件更新。
   Future<Set<String>> addLinkTasks(List<String> links, {String? savePath}) async {
     final directory = savePath ?? SettingsManager.instance.effectiveDownloadPath;
     final Set<String> created = <String>{};
@@ -42,15 +42,15 @@ class DownloadTaskHandler {
     return created;
   }
 
-  /// 传入种子原路径和选中的文件索引，转存种子由引擎完成。
+  /// 确认预览指纹与所选文件编号。原始种子仅在预览时读取，不复制或移动。
   Future<bool> addTorrentFiles({
     required String torrentFile,
-    required String infoHash,
+    required TorrentPreview preview,
     List<int>? fileIndexes,
     String? savePath,
   }) async {
     final result = await DownloadEngineBinding.addTorrentTask(
-      infoHash: infoHash,
+      preview: preview,
       torrentFile: torrentFile,
       fileIndexes: fileIndexes,
       savePath: savePath ?? SettingsManager.instance.effectiveDownloadPath,
@@ -63,7 +63,9 @@ class DownloadTaskHandler {
     if (_isLocalEntry(task)) return null;
     final key = task.key;
     if (key == null) return null;
-    if (task.taskStatus == TaskStatus.completed) return null;
+    if (task.taskStatus == TaskStatus.completed) {
+      return task.canShare ? '下载已完成，可在任务详情中停止分享' : '下载已完成';
+    }
 
     final OperationResult result = await DownloadEngineBinding.pauseTask(key);
     return result.code == DwReason.none ? null : '暂停任务失败: ${result.message}';
@@ -80,6 +82,15 @@ class DownloadTaskHandler {
     return result.code == DwReason.none ? null : '恢复任务失败: ${result.message}';
   }
 
+  /// 恢复跟随全局设置只撤销本任务的手动停止，不继续下载或清除倍率限制。
+  Future<String?> setSharingStopped(DownloadTask task, bool stopped) async {
+    final key = task.key;
+    if (key == null || !task.canShare || key.kernelId == null) return '此任务不支持分享';
+    final result = await DownloadEngineBinding.setSharingStopped(key, stopped);
+    if (result.isSuccess) return null;
+    return result.message.isEmpty ? '任务分享设置未生效' : result.message;
+  }
+
   /// 删除请求成功后，等引擎发来删除事件再移除列表项。
   Future<String?> deleteTask(DownloadTask task, {bool deleteFiles = false}) async {
     final key = task.key;
@@ -91,20 +102,24 @@ class DownloadTaskHandler {
   }
 
   /// 文件索引沿用种子内的顺序，页面排序后仍用原索引提交选择。
-  Future<({String infoHash, String name, List<TaskFile> files})?> prepareTorrentFile(String path) async {
+  Future<TorrentPreview?> prepareTorrentFile(String path) async {
     final parsed = await DownloadEngineBinding.parseTorrentFile(path);
     return parsed.isSuccess ? parsed.data : null;
   }
 
   List<DownloadTask> get tasks => TaskManager.instance.tasks;
 
-  Future<void> loadTasks() => DownloadEngineBinding.startPolling(_onProgressUpdate, _reloadTasks);
+  Future<void> loadTasks() => DownloadEngineBinding.subscribeTasks(
+    _onProgressUpdate,
+    _reloadTasks,
+    onRatesExpired: (key) => TaskManager.instance[key]?.expireRates(),
+  );
 
-  /// 手动刷新时同步重置轮询，防止旧的增量响应覆盖新列表。
+  /// 用户主动刷新的快照与事件同步共用请求队列，避免旧响应覆盖新列表。
   Future<void> scanLocalFile() async {
     if (SettingsManager.instance.effectiveDownloadPath.isEmpty) return;
     try {
-      await loadTasks();
+      _reloadTasks(await DownloadEngineBinding.listTasks());
     } catch (error) {
       LogManager.instance.e('[任务同步] 手动刷新失败 type=${error.runtimeType}');
     }
@@ -112,14 +127,13 @@ class DownloadTaskHandler {
 
   void _reloadTasks(List<TaskSnapshot> snapshots) {
     final manager = TaskManager.instance;
-    // 详情页和多选状态都引用原任务对象。相同链接删掉后重新添加会沿用原键，
-    // 所以只有创建时间也相同，才保留这个对象。
+    // 详情页和多选状态都引用原任务对象。只复用内核中同一个实例。
     final tasks = <DownloadTask>[];
     final updates = <DownloadTask, TaskSnapshot>{};
     for (final s in snapshots) {
       if (s.isDelete || s.key.naturalKey.isEmpty) continue;
       final existing = manager[s.key];
-      if (existing != null && existing.createTime.millisecondsSinceEpoch == s.createdAtMs) {
+      if (existing != null) {
         tasks.add(existing);
         updates[existing] = s;
       } else {
@@ -154,6 +168,7 @@ class DownloadTaskHandler {
       uploadRate: s.uploadRate,
       magnetLink: s.magnetLink,
       lastError: s.lastError,
+      statusHint: s.statusHint,
       failureKind: s.failureKind,
       httpStatus: s.httpStatus,
     );
@@ -203,6 +218,7 @@ class DownloadTaskHandler {
   void _applyRecordFields(DownloadTask task, TaskSnapshot s) {
     task.applyUpdate((t) {
       t.lastError = s.lastError;
+      t.statusHint = s.statusHint;
       t.failureKind = s.failureKind;
       t.httpStatus = s.httpStatus;
       if (s.magnetLink.isNotEmpty) t.magnetLink = s.magnetLink;
@@ -211,7 +227,7 @@ class DownloadTaskHandler {
       if (t.taskStatus != s.status) t.taskStatus = s.status;
       final progress = s.progress >= 0 ? s.progress : -1.0;
       if (t.progress != progress) t.progress = progress;
-      final totalSize = s.totalSize > 0 ? s.totalSize : -1;
+      final totalSize = s.totalSize >= 0 ? s.totalSize : -1;
       if (t.totalSize != totalSize) t.totalSize = totalSize;
       final totalDone = s.totalDone >= 0 ? s.totalDone : -1;
       if (t.totalDone != totalDone) t.totalDone = totalDone;

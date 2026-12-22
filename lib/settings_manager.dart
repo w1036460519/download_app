@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -98,6 +99,51 @@ enum TaskSortMode {
   }
 }
 
+/// 限制立即生效，放宽权限必须先保存。按键串行写入，迟到的结果不能覆盖新意图。
+class _NetworkSetting<T> {
+  _NetworkSetting(this.value);
+  T value;
+  bool failed = false;
+  Future<bool>? _pending;
+
+  Future<bool> save(
+    T next, {
+    required bool restrictive,
+    required Future<bool> Function()? write,
+    required VoidCallback notify,
+  }) {
+    if (_pending == null && !failed && next == value) return Future.value(true);
+    if (write == null) {
+      value = next;
+      notify();
+      return Future.value(true);
+    }
+    final previous = _pending;
+    late final Future<bool> result;
+    result = (previous ?? Future.value(true)).then((_) async {
+      if (_pending != result) return false;
+      var saved = false;
+      try {
+        saved = await write();
+      } catch (error) {
+        LogManager.instance.e('[NETWORK] 保存网络偏好失败 type=${error.runtimeType}');
+      }
+      if (_pending != result) return false;
+      _pending = null;
+      failed = !saved;
+      if (saved) value = next;
+      notify();
+      return saved;
+    });
+    _pending = result;
+    if (restrictive) {
+      value = next;
+      notify();
+    }
+    return result;
+  }
+}
+
 /// 设置管理器
 ///
 /// 使用 shared_preferences 持久化应用全局配置。
@@ -120,30 +166,40 @@ class SettingsManager extends ChangeNotifier {
   // ========== 配置项 ==========
 
   /// 用户禁网优先于系统联网通知，保留各任务自身的暂停状态。
-  bool _networkDisabled = false;
-  bool get networkDisabled => _networkDisabled;
+  final _networkDisabled = _NetworkSetting(false);
+  bool get networkDisabled => _networkDisabled.value;
   set networkDisabled(bool value) {
-    if (value == _networkDisabled) return;
-    _networkDisabled = value;
-    _prefs?.setNetworkDisabled(value);
-    NetworkManager.instance.reevaluate();
-    notifyListeners();
+    final store = _prefs;
+    unawaited(
+      _networkDisabled.save(
+        value,
+        restrictive: value,
+        write: store == null ? null : () => store.setNetworkDisabled(value),
+        notify: _networkChanged,
+      ),
+    );
   }
 
   /// 移动网络策略（null = 未配置）
-  bool? _mobileNetworkEnabled;
-  bool? get mobileNetworkEnabled => _mobileNetworkEnabled;
-  set mobileNetworkEnabled(bool? value) {
-    if (_mobileNetworkEnabled == value) return;
-    _mobileNetworkEnabled = value;
-    if (value != null) {
-      _prefs?.setMobileNetwork(value);
-    } else {
-      _prefs?.clearMobileNetwork();
-    }
-    notifyListeners();
-    // 偏好变更后重新评估下载闸门
+  final _mobileNetworkEnabled = _NetworkSetting<bool?>(null);
+  bool? get mobileNetworkEnabled => _mobileNetworkEnabled.value;
+  set mobileNetworkEnabled(bool? value) => unawaited(saveMobileNetwork(value));
+
+  Future<bool> saveMobileNetwork(bool? value) {
+    final store = _prefs;
+    return _mobileNetworkEnabled.save(
+      value,
+      restrictive: value != true,
+      write: store == null ? null : () => value == null ? store.clearMobileNetwork() : store.setMobileNetwork(value),
+      notify: _networkChanged,
+    );
+  }
+
+  bool get networkSaveFailed => _networkDisabled.failed || _mobileNetworkEnabled.failed;
+
+  void _networkChanged() {
     NetworkManager.instance.reevaluate();
+    notifyListeners();
   }
 
   /// 下载路径（空字符串 = 平台默认路径）
@@ -461,8 +517,9 @@ class SettingsManager extends ChangeNotifier {
       notifyListeners();
     }
 
-    _networkDisabled = _prefs?.networkDisabled ?? false;
-    _mobileNetworkEnabled = _prefs?.getMobileNetwork();
+    // 偏好写入失败后插件的内存缓存可能已变更。启动重试不能据此解除限制。
+    if (!_networkDisabled.failed) _networkDisabled.value = _prefs!.networkDisabled;
+    if (!_mobileNetworkEnabled.failed) _mobileNetworkEnabled.value = _prefs!.getMobileNetwork();
     if (supportsFolderSelection) await _restoreDownloadFolders();
     _notifyOnComplete = _prefs?.getNotifyOnComplete() ?? true;
     _sortMode = TaskSortMode.fromString(_prefs?.getSortMode() ?? TaskSortMode.addedTime.name);

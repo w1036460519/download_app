@@ -1,22 +1,26 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show FileSystemException;
 
-import 'package:flutter/foundation.dart' show kIsWeb, ValueListenable;
+import 'package:flutter/foundation.dart' show kIsWeb, ValueListenable, ValueNotifier;
 
 import '../log_manager.dart';
 import '../task_status.dart';
+import 'bt_tasks.dart';
 import 'discovery_nodes.dart';
 import 'engine_http.dart';
 import 'engine_web.dart' if (dart.library.io) 'engine_native.dart';
-import 'kernel_files.dart';
+import 'file_ownership.dart';
+import 'kernel_files.dart' show taskRef;
 import 'kernel_tasks.dart';
+import 'models/bt_traffic.dart';
 import 'models/dw_result.dart';
 import 'models/task_file.dart';
 import 'models/task_snapshot.dart';
 import 'network_policy.dart';
 import 'storage_diagnostics.dart';
+import 'task_subscription.dart';
 
+export 'bt_tasks.dart' show BtSelection, BtTracker, TrackerUpdate;
 export 'discovery_nodes.dart';
 export 'kernel_tasks.dart' show TaskDetails, TorrentPreview;
 export 'models/dw_result.dart';
@@ -32,10 +36,12 @@ class DownloadEngineBinding {
   static String? get runtime => _host.runtime;
   static EngineHttp? _http;
   static KernelTasks? _tasks;
+  static final _traffic = ValueNotifier<BtTraffic?>(null);
+  static ValueListenable<BtTraffic?> get btTraffic => _traffic;
   static final _network = NetworkPolicySync();
   static ValueListenable<InboundStatus?> get inbound => _network.inbound;
   static ValueListenable<NetworkPolicyState> get networkState => _network.state;
-  static TaskPoller<TaskSnapshot>? _poller;
+  static TaskSubscription? _events;
   static String? _startup;
   static bool _ready = false;
   static int _generation = 0;
@@ -43,7 +49,7 @@ class DownloadEngineBinding {
 
   static void initialize() => _host.initialize();
 
-  // 保证读取任务、写入本机恢复记录和删除相互有序。失败不能阻塞后续请求。
+  // 串行提交请求，避免过期列表覆盖新状态。失败不能阻塞后续请求。
   static Future<T> _serial<T>(Future<T> Function() run) {
     final generation = _generation;
     final result = _pending.then((_) {
@@ -101,12 +107,16 @@ class DownloadEngineBinding {
           }
           _http = client;
           _startup = jsonEncode(options);
-          // 恢复来源和分享策略期间不允许网络传输。
+          // 完成网络和分享策略配置后才允许传输。
           if (!kIsWeb) await client.read<void>('v1/online', {'online': false}, (_) {});
-          final tasks = KernelTasks(client, clientId, kIsWeb ? null : KernelFiles(documentPath, clientId));
-          await tasks.initialize();
           if (generation != _generation) return 1;
-          _tasks = tasks;
+          _tasks = KernelTasks(
+            client,
+            clientId,
+            onTraffic: (value) {
+              if (identical(_http, client)) _traffic.value = value;
+            },
+          );
         } else if (_startup != jsonEncode(options)) {
           return 3;
         }
@@ -146,31 +156,39 @@ class DownloadEngineBinding {
       ? Future.value(0)
       : _network.set(networkType: networkType, allowMobileData: allowMobileData, networkDisabled: networkDisabled);
 
-  static Future<void> startPolling(
+  /// 所有页面共用会话订阅。首帧前先建立通知通道，断线后按新游标补齐快照。
+  static Future<void> subscribeTasks(
     void Function(TaskSnapshot) onChange,
-    void Function(List<TaskSnapshot>) onReload,
-  ) async {
-    _poller?.stop();
-    final poller = TaskPoller<TaskSnapshot>(
-      listTasks,
-      (t) => t.key,
-      (t) => TaskSnapshot.deleted(t.key),
-      onChange,
-      onReload,
-      LogManager.instance.w,
-      changed: (item, old) => item.needsRefresh(old),
+    void Function(List<TaskSnapshot>) onReload, {
+    void Function(TaskKey)? onRatesExpired,
+  }) async {
+    final session = _session;
+    final events = _events ??= TaskSubscription(
+      http: session.http,
+      synchronize: (reconnect) => _serial(() => session.synchronize(reconnect: reconnect)),
+      onChange: onChange,
+      onReload: onReload,
+      expireRates: session.expireRates,
+      onRatesExpired: onRatesExpired,
     );
-    _poller = poller;
-    await poller.start();
+    // 启动故障必须回到可重试的启动页，不能永久停在启动动画。
+    try {
+      await events.start().timeout(const Duration(seconds: 30));
+    } catch (_) {
+      if (identical(_events, events)) _events = null;
+      events.stop();
+      rethrow;
+    }
   }
 
   static void _close() {
-    _poller?.stop();
-    _poller = null;
+    _events?.stop();
+    _events = null;
     _http?.close();
     _http = null;
     _ready = false;
     _tasks = null;
+    _traffic.value = null;
     _network.detach();
     _startup = null;
     _host.stop();
@@ -183,6 +201,7 @@ class DownloadEngineBinding {
 
   static KernelTasks get _session => _tasks ?? (throw StateError('下载服务尚未连接'));
   static Future<List<TaskSnapshot>> listTasks() => _serial(() => _session.list());
+
   static Future<List<TaskSnapshot>> loadInitialTasks() => listTasks();
 
   static Future<DwResult<T>> _run<T>(Future<DwResult<T>> Function(KernelTasks) run) async {
@@ -205,16 +224,11 @@ class DownloadEngineBinding {
       _run((t) => t.addLink(url.trim(), savePath));
 
   static Future<DwResult<void>> addTorrentTask({
-    String? magnetLink,
-    String? torrentFile,
-    String? infoHash,
+    required String torrentFile,
+    TorrentPreview? preview,
     List<int>? fileIndexes,
     required String savePath,
-  }) => _run((t) async {
-    if (magnetLink != null && torrentFile == null && fileIndexes == null) return t.addLink(magnetLink, savePath);
-    if (torrentFile == null || magnetLink != null) return const DwResult(code: 3, message: '无效的种子来源');
-    return t.addTorrent(torrentFile, infoHash, savePath, fileIndexes);
-  });
+  }) => _run((t) => t.addTorrent(torrentFile, preview, savePath, fileIndexes));
 
   static Future<DwResult<TorrentPreview>> parseTorrentFile(String path) =>
       _run((t) async => DwResult(code: 0, data: await t.preview(path)));
@@ -224,7 +238,43 @@ class DownloadEngineBinding {
         kIsWeb ? const DwResult(code: 3, message: '网页无法读取本机目录') : DwResult(code: 0, data: await t.directory(path)),
   );
 
-  static Future<DwResult<TaskDetails>> getTask(TaskKey key) => _run((t) => t.detail(key));
+  /// 核对和删除须共用串行队列，避免在两步之间又添加任务或分配同一路径。
+  /// 回调只执行本地文件操作，不能再次调用引擎接口。
+  static Future<void> withFileOwnership(List<String> paths, Future<void> Function(Set<String>) action) =>
+      _serial(() async {
+        final session = _session;
+        final owned = await readOwnedPaths(session.http, paths);
+        if (!identical(_tasks, session)) throw StateError('下载服务已停止');
+        await action(owned);
+      });
+
+  static Future<DwResult<TaskDetails>> getTask(TaskKey key) {
+    final current = _events?.currentDetail(key);
+    return current == null ? _run((t) => t.detail(key)) : Future.value(current);
+  }
+
+  static Future<DwResult<BtSelection>> btSelection(TaskKey key) => _run((t) => t.selection(key));
+
+  static Future<DwResult<void>> selectBtFiles(BtSelection layout, Set<int> selected) =>
+      _run((t) => t.selectFiles(layout, selected));
+
+  static Future<DwResult<List<BtTracker>>> btTrackers(TaskKey key) => _run((t) => t.trackers(key));
+
+  static Future<DwResult<TrackerUpdate>> updateBtTrackers(TaskKey key, List<String> urls, bool? announce) =>
+      _run((t) => t.updateTrackers(key, urls, announce));
+
+  static Future<DwResult<void>> setSharingStopped(TaskKey key, bool stopped) =>
+      _run((t) => t.setSharingStopped(key, stopped));
+
+  static Future<DwResult<void>> setPriority(TaskKey key, int priority) => _run((t) {
+    final id = key.kernelId;
+    if (id == null || key.clientId != t.clientId || priority < 0 || priority > 255) {
+      return Future.value(const DwResult<void>(code: 3, message: '任务或优先级无效'));
+    }
+    return t.http.command({
+      'Priority': [taskRef(id)['task_id'], priority],
+    });
+  });
 
   static Future<OperationResult> pauseTask(TaskKey key) => _control('Pause', key);
   static Future<OperationResult> resumeTask(TaskKey key) => _control('Resume', key);

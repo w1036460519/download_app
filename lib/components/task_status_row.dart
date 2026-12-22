@@ -6,17 +6,25 @@ import '../utils/format_util.dart';
 
 /// 任务列表和详情共用的状态、大小和进度信息行。
 class TaskStatusRow extends StatelessWidget {
-  const TaskStatusRow({super.key, required this.status, required this.size, this.downloadRate, this.percent = ''});
+  const TaskStatusRow({
+    super.key,
+    required this.status,
+    required this.size,
+    this.downloadRate,
+    this.statusHint,
+    this.percent = '',
+  });
 
   final TaskStatus status;
   final String size;
   final int? downloadRate;
   final String percent;
+  final String? statusHint;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors(context);
-    final statusLabel = status == TaskStatus.completed ? '完成' : status.description;
+    final statusLabel = statusHint ?? (status == TaskStatus.completed ? '完成' : status.description);
     final accent = colors.taskStatusColor(status, text: true);
     final detailStyle = colors.itemMetadataStyle;
     final rate = downloadRate;

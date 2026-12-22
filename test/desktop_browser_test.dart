@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:download_app/components/browser_file_deletion.dart';
 import 'package:download_app/pages/desktop/action_button.dart';
 import 'package:download_app/pages/desktop/browser_tree.dart';
 import 'package:download_app/pages/desktop/file_browser.dart';
@@ -26,6 +27,7 @@ void main() {
   final support = <String, bool?>{};
   final trashAttempts = <String>[];
   final recyclable = <String>{};
+  Future<void> unmanaged(List<String> paths, Future<void> Function(Set<String>) run) => run({});
   setUp(() {
     support.clear();
     trashAttempts.clear();
@@ -166,6 +168,7 @@ void main() {
         dir.path,
         targets,
         resolvedRoot: tree.resolvedRoot!,
+        guard: unmanaged,
         permanent: await permanentDeletePaths(targets),
       ),
       isEmpty,
@@ -187,7 +190,10 @@ void main() {
     await tree.open(dir.path);
     tree.selectAll(true);
     expect(await permanentDeletePaths(tree.selection), isEmpty);
-    expect(await deleteBrowserFiles(dir.path, tree.selection, resolvedRoot: tree.resolvedRoot!), isEmpty);
+    expect(
+      await deleteBrowserFiles(dir.path, tree.selection, resolvedRoot: tree.resolvedRoot!, guard: unmanaged),
+      isEmpty,
+    );
     expect(trashAttempts, [item.path]);
     expect(await File('${item.path}.recycled').readAsString(), 'sample');
   });
@@ -212,6 +218,7 @@ void main() {
       dir.path,
       tree.selection,
       resolvedRoot: tree.resolvedRoot!,
+      guard: unmanaged,
       permanent: permanent,
     );
     expect(errors, hasLength(2));
@@ -230,7 +237,10 @@ void main() {
     await tree.toggle(tree.rows.first);
     tree.select(tree.rows.last);
     recyclable.add(file.path);
-    expect(await deleteBrowserFiles(link.path, tree.selection, resolvedRoot: tree.resolvedRoot!), isEmpty);
+    expect(
+      await deleteBrowserFiles(link.path, tree.selection, resolvedRoot: tree.resolvedRoot!, guard: unmanaged),
+      isEmpty,
+    );
     expect(trashAttempts, [file.path]);
     expect(await File('${file.path}.recycled').readAsString(), 'svg');
 
@@ -242,6 +252,7 @@ void main() {
         link.path,
         tree.selection,
         resolvedRoot: tree.resolvedRoot!,
+        guard: unmanaged,
         permanent: {tree.selection.single.fullPath},
       ),
       hasLength(1),
@@ -260,7 +271,10 @@ void main() {
     tree.select(tree.rows[1]);
     final moved = await sub.rename('${dir.path}-moved');
     await Link(sub.path).create(moved.path);
-    expect(await deleteBrowserFiles(dir.path, tree.selection, resolvedRoot: tree.resolvedRoot!), hasLength(1));
+    expect(
+      await deleteBrowserFiles(dir.path, tree.selection, resolvedRoot: tree.resolvedRoot!, guard: unmanaged),
+      hasLength(1),
+    );
     expect(await file.readAsString(), 'keep');
   }, skip: Platform.isWindows);
 

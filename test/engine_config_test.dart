@@ -6,6 +6,27 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Tracker 拒绝无效端口、凭据、片段、保留查询参数和越界地址', () async {
+    expect(isValidTracker('udp://[::1]:1234/announce'), isTrue);
+    expect(isValidTracker('https://tracker.test/announce?pass=ab'), isTrue);
+    for (final url in [
+      'udp://tracker.test/announce',
+      'udp://tracker.test:0/announce',
+      'http://tracker.test:65536',
+      'https://user:pw@tracker.test/',
+      'https://tracker.test/#fragment',
+      'https://tracker.test/?Peer_ID=value',
+      'https://tracker.test/?%69nfo_hash=value',
+      'https://tracker.test/${'a' * 4096}',
+    ]) {
+      expect(isValidTracker(url), isFalse, reason: url);
+    }
+    expect(maxTrackers, 512);
+    await expectLater(
+      EngineConfig.instance.saveTrackers(List.generate(513, (i) => 'http://tracker.test/$i')),
+      throwsFormatException,
+    );
+  });
   test('关闭代理不发送凭据，无认证时不带用户名密码，IPv6 地址不包含方括号', () {
     expect(const ProxySettings(BtProxyType.none, 'bad/address', 0, 'test', 'secret').request, isNull);
     expect(const ProxySettings(BtProxyType.http, ' example.test ', 8080, '', '').request, {

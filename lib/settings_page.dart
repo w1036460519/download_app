@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import 'components/bt_traffic_panel.dart';
 import 'components/discovery_settings.dart';
 import 'components/middle_ellipsis_text.dart';
 import 'components/tracker_settings.dart';
@@ -50,19 +51,23 @@ class _SettingsBodyState extends State<SettingsBody> {
   String? get _networkMessage {
     if (kIsWeb) return null;
     final disabled = _settings.networkDisabled;
-    return switch (DownloadEngineBinding.networkState.value) {
+    final status = switch (DownloadEngineBinding.networkState.value) {
       NetworkPolicyState.idle => null,
       NetworkPolicyState.pending => disabled ? '正在确认禁网状态…' : '正在确认网络设置…',
       NetworkPolicyState.confirmed => disabled ? '下载引擎已禁网' : null,
       NetworkPolicyState.mismatch => disabled ? '禁网尚未生效，仍可能产生流量。正在重试。' : '网络设置尚未生效，正在重试。',
       NetworkPolicyState.unknown => disabled ? '暂时无法确认禁网，仍可能产生流量。正在重试。' : '暂时无法确认网络设置，正在重试。',
     };
+    if (!_settings.networkSaveFailed) return status;
+    return [?status, '网络偏好保存失败，未放宽本次联网权限。重启后请重新检查设置。'].join('\n');
   }
 
-  bool get _networkError => switch (DownloadEngineBinding.networkState.value) {
-    NetworkPolicyState.mismatch || NetworkPolicyState.unknown => true,
-    _ => false,
-  };
+  bool get _networkError =>
+      _settings.networkSaveFailed ||
+      switch (DownloadEngineBinding.networkState.value) {
+        NetworkPolicyState.mismatch || NetworkPolicyState.unknown => true,
+        _ => false,
+      };
 
   String get _nodeStatus {
     if (_engine.invalidNodes) return '配置无效';
@@ -202,6 +207,10 @@ class _SettingsBodyState extends State<SettingsBody> {
                         ),
                       ),
                   ], footer: 'HTTP、BT 和 ED2K 共享带宽。当前内核暂不支持代理。'),
+                  if (!kIsWeb && DownloadEngineBinding.btTraffic.value != null)
+                    _section('本次 BT 网络流量', [
+                      const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: BtTrafficPanel()),
+                    ]),
                   const SizedBox(height: 24),
                 ],
               ),

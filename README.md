@@ -4,27 +4,37 @@
 
 ## Rust 内核联调
 
-以下命令从 `download_app` 目录开始，使用同级 Rust 源码构建的 macOS 库。先安装 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 两个 Rust 目标。内核改动尚未发布时，使用本地库可以避免从同版本 Release 拉回旧实现。
+**升级提示**　新版由 Rust 独立管理任务。启动时在应用文档目录下打开 `application/db/tasks.sqlite3`。若这里存在结构匹配的旧引擎数据库，内核将清空旧任务记录并建立新表，下载文件不会随之删除。旧试用目录的任务不迁移。需要保留旧任务时请先备份旧库和下载文件，在隔离目录联调。
+
+App 调用 `engine_start` 探测宿主接口版本，要求 API 5（探测返回 65541），匹配后才传入实际路径和令牌。接口不匹配会在启动页提示更新。可在 `/v1/session` 的 `kernel` 字段核对实际版本和构建提交号。
+
+一个会话只订阅一条带鉴权的 `GET /v1/tasks/events` 事件流。收到初始通知后同步快照，后续有变化才读取受影响的任务。断线时保留已显示的列表并退避重连。空闲时 App 不查询任务或命令回执。暂停、继续、移除和清除均通过一次 `POST /v1/commands` 获取最终结果。
+
+以下命令从 `download_app` 目录开始，使用同级 Rust 源码构建的 macOS 库。先安装 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 两个 Rust 目标。内核尚未发布时使用本地库联调。
 
 ```sh
 flutter pub get
 python3 -B ../download_engine/scripts/build_native.py macos-universal
 python3 -B scripts/fetch_native_libs.py --platform macos --local
 DW_LIB_PATH="$PWD/macos/Runner/download-kernel-macos-universal.dylib" \
-  flutter test --no-pub --concurrency=1 test/startup_ffi_test.dart test/rust_ffi_test.dart test/p2p_ffi_test.dart
+  flutter test --no-pub --concurrency=1 test/kernel_preflight_test.dart test/kernel_journal_ffi_test.dart test/kernel_batch_restore_test.dart test/startup_ffi_test.dart test/rust_ffi_test.dart test/p2p_ffi_test.dart
 flutter run -d macos
 ```
 
-这三组测试直接加载指定库，依次检查原生入口、HTTP 下载、ED2K 暂停与重启恢复、下载中分享已验证分片、磁链元数据、BT 下载、重启后 BT 与 ED2K 分别响应主动连入的节点及按倍率停止分享。测试只使用本机回环地址。桌面端手动打包时也对实际打入应用的库运行这些测试。
+这些测试直接加载指定库，检查接口探测、任务事件订阅与增量同步、重启恢复和删除范围、原生入口、HTTP 下载、ED2K 暂停与重启恢复、下载中分享已验证分片、磁链元数据、BT 下载、重启后 BT 与 ED2K 分别响应主动连入的节点及按倍率停止分享。测试只使用本机回环地址。桌面端手动打包时也会对实际打入应用的库运行集成测试。
 
-内核手动发布后，使用 `python3 -B scripts/fetch_native_libs.py --platform macos --tag kernel-v0.1.0` 替换上面的两条 Python 命令。若仓库变量或本地环境中的 `ENGINE_TAG` 仍指向 `engine-v*`，请改为 `kernel-v0.1.0` 或清空。
+内核正式发布后，用 `python3 -B scripts/fetch_native_libs.py --platform macos` 替代上面的两条 Python 命令。升级依赖时同步更新 `.engine-version`，并检查是否设置了旧的 `ENGINE_TAG`。
 
-可用 `--platform all` 下载五个平台的九份库。每次执行都会重新获取所选版本并核对 GitHub 的 SHA-256，适用于同版本替换。Android 按 ABI 安装为 `libdownload_kernel.so`。本地自行编译的产物使用 `--local`，无需访问 Release。
+可用 `--platform all` 下载五个平台的九份库。每次执行都会重新获取所选版本并核对 GitHub 的 SHA-256。所选目标全部校验通过才安装，替换过程出错时尝试恢复原组库。Android 按 ABI 安装为 `libdownload_kernel.so`。本地自行编译的产物使用 `--local`，无需访问 Release。
 
-- HTTP、磁链及 ED2K 文件链接可逐行粘贴。不同 HTTP 地址生成独立任务，遇到同名输出会自动改名。下载中的文件请从任务列表管理，移除任务时可选择保留文件或清理文件。
-- BT 支持 v1、纯 v2 和混合种子。当前原生接口要求映射所有真实文件，部分勾选会提示全选。公开磁链在取得元数据后绑定文件。自定义 Tracker 仅用于新添加的公开磁链。
-- BT 和 ED2K 默认不限分享倍率，可选关闭或指定倍率。设置页的下载及上传限速各由三种协议共享，实际用量由内核调度。启用旧版代理的用户需明确关闭后才能启动，本版不支持代理。
-- 内核数据库和恢复记录位于应用支持目录的 `kernel-trial/`，与旧版任务数据隔离。重启时由 Flutter 按任务实例号重新绑定来源。来源 JSON 包含原始链接、路径等明文信息，可能含签名参数。请勿上传该目录或把它作为下载目录。成功移除任务时一并清理对应的来源记录及归档种子。
+- HTTP、磁链及 ED2K 文件链接可逐行粘贴。Rust 解析地址并去重，重复添加同一地址会返回原实例并保留暂停或失败状态。失败后使用「继续」重试。内核统一处理重名，例如 `a（1）.zip`、`目录（1）`。BT 按完整文件树决定顶层，单个根文件直接保存，统一根目录沿用，多根才包装。继续或重启使用已登记的路径。
+- BT 支持 v1、纯 v2 和混合种子。新导入种子由 Rust 预览并在确认时保存元数据，之后可自行管理原始种子。当前每次只保留一份预览。可在添加时选择文件，已有任务暂不能在 App 内改选。
+- 公开磁链按 InfoHash 检索交换元数据，缺失时从 Peer 获取。相同哈希的新任务不继承旧任务的 Tracker、Peer、选片或进度。`x.pe` 提供直连候选，去重后最多 64 个，仍受地址策略和连接额度限制。默认 Tracker 只在新公开磁链创建后追加。
+- **默认仅移除任务**，保留下载文件和 `.parts`。勾选「同时删除文件」会尝试删除任务登记的普通文件，包括曾取消勾选且仍由该任务管理的文件和 `.parts`。此操作按路径执行，换入同路径的普通文件也会删除。被占用等原因导致文件删除失败时，内核仅记录日志，任务仍会移除。原始种子文件由用户管理。文件页会核对归属，无法确认时取消删除。
+- BT 和 ED2K 默认不限分享倍率，可全局关闭或指定倍率。任务详情可单独停止分享或恢复跟随全局。全局开关和重启都会保留单任务手动停止的选择，恢复跟随全局也不会解除暂停或绕过倍率限制。
+- 进度和下载速度按已选内容的去重写入量计算。详情另列已校验量、可恢复量和本次运行的正文流量。正文计入重试，重启后清零，未计入 Tracker 请求与 Peer 握手等协议流量。
+- 设置页的下载及上传限速各由三种协议共享，实际用量由内核调度。启用旧版代理的用户需明确关闭后才能启动，本版不支持代理。
+- Flutter 只展示 Rust 返回的任务，在应用文档目录下的 `application/logs` 写日志。Rust 把任务、来源、进度和 BT 交换元数据保存在 `application/db`。两种移除操作都清理对应实例和恢复数据，保留已提交的 BT 交换元数据。数据库可能含签名链接，请勿上传或把该目录用作下载目录。
 
 ### P2P 节点与端口
 
@@ -53,7 +63,7 @@ flutter run -d macos --dart-define=ED2K_SERVERS="$ED2K_SERVERS" \
 
 ## GitHub Actions
 
-构建前先在 Rust 仓库发布包含这两个入口的 Kernel Release，建议用仓库变量 `ENGINE_TAG` 固定本次构建的依赖版本。旧版原生库无法与新客户端联用。
+构建前先在 Rust 仓库发布包含这两个入口的 Kernel Release，默认版本由 [.engine-version](.engine-version) 指定。旧版原生库无法与新客户端联用。
 
 仅支持手动触发。在 **Actions → Build App → Run workflow** 选择分支和构建平台。默认选项 `all` 并行构建五个平台，单选 `android`、`ios`、`macos`、`linux` 或 `windows` 时只构建对应平台。Flutter SDK 版本统一由根目录 `.flutter-version` 指定。Android 使用 Temurin 21，Gradle 缓存按构建配置、依赖锁文件和 Flutter 版本更新。
 
@@ -79,7 +89,7 @@ Android 使用调试签名，仅用于测试。iOS 产物为未签名 IPA，需�
 - 所选平台全部通过后才创建 Release，附带所选安装包和 `SHA256SUMS.txt`。按 pubspec.yaml 的展示版本归并，`1.0.0+1` 和 `1.0.0+2` 共用 `v1.0.0`。单平台重跑只更新该平台，内容相同则跳过，校验清单覆盖此版本的全部安装包。Release 文件名使用 QingQu 前缀，显示名称保留中文。标签指向首次公开时的提交，后续更新附件不移动标签。
 - 同版本草稿可通过 `prerelease` 连同已有附件一起公开。已公开的预发布只能用 `prerelease` 更新，正式版和不可变版本不覆盖。发布任务串行排队，Actions 临时制品仍按运行独立保留。使用仓库自带的 GITHUB_TOKEN，仅发布任务申请 contents 写权限。
 - 默认从 `w1036460519/download_engine` 同步，仓库变量或本地环境变量 `ENGINE_REPO` 可覆盖来源。
-- 仓库变量 `ENGINE_TAG` 可固定五个平台的依赖版本，留空选择最新正式 kernel-v*。公开依赖默认使用 Actions 自带的 `github.token`，无需手动创建令牌。私有依赖仓库需在 App 仓库的 Actions Secrets 设置具有该仓库 Contents 只读权限的 `ENGINE_TOKEN`。
+- 本地和 Actions 默认按 `.engine-version` 获取正式版。调试时可用 `--tag` 或环境变量（Actions 仓库变量）`ENGINE_TAG` 覆盖，优先级从高到低。下载引擎只读取本地环境变量 `COMMAND` 或 App 仓库的同名 Actions Secret。未配置时匿名访问公开仓库。私有引擎仓库需授予令牌该仓库的 Contents 只读权限。
 - iOS 静态链接和 macOS 动态库打包时逐架构检查两个入口。Windows 和 Linux 从各自的 `native/` 目录拷贝对应架构的库，忽略历史 `runner/` 目录中的旧库。
 
 ## 本地复现

@@ -72,6 +72,8 @@ class HttpPart {
 
 /// 列表与变更使用同一份摘要，详情另含速率历史及分片。
 class TaskSnapshot {
+  static const storageBlockedMessage = '无法访问下载文件，请检查存储设备和目录权限后点“继续”。若仍失败，请重启应用。';
+
   /// 由客户端、协议和任务标识组成的复合键。
   final TaskKey key;
 
@@ -80,7 +82,7 @@ class TaskSnapshot {
 
   final String name;
 
-  /// 磁力链接保留原始参数。通过种子文件添加的任务可能没有链接。
+  /// 内核返回规范化磁链，保留参数。通过种子文件添加的任务可能没有链接。
   final String magnetLink;
 
   /// 多文件种子即使只选一个文件，也按目录展示。
@@ -89,18 +91,58 @@ class TaskSnapshot {
 
   final TaskStatus status;
 
+  /// 可重试的等待与终止失败分开，便于在队列中解释当前阻塞原因。
+  final String? statusHint;
+
   /// 任务总大小（字节），BT 只统计已选文件，未知时为 -1。
   final int totalSize;
 
-  /// 任务已下载的字节数。
+  /// 已写入所选文件的去重字节。下载进度和写入速度沿用此口径。
   final int totalDone;
+  final int? verifiedBytes;
+  final int? recoverableBytes;
+
+  /// 仅详情返回。本次运行正文实际传输量含重试和跨文件额外数据，重启清零。
+  /// 按任务方向读取，与全引擎的 BT 套接字流量分开。
+  final int? sessionDownload;
+  final int? sessionUpload;
+
+  Iterable<(String, int)> get transferMetrics sync* {
+    if (verifiedBytes case final bytes?) yield ('已校验', bytes);
+    if (recoverableBytes case final bytes?) yield ('可恢复', bytes);
+    if (sessionDownload case final bytes?) yield ('本次正文 ↓', bytes);
+    if (sessionUpload case final bytes?) yield ('本次正文 ↑', bytes);
+  }
 
   /// 实时速率（字节/秒）。-1 表示未提供，0 表示当前没有流量。
   final int downloadRate;
   final int uploadRate;
   final int uploadedBytes;
   final int? connections;
+  final int priority;
   final String? share;
+
+  /// 只表示此任务的手动停止意图，与全局分享开关、暂停和倍率达标相互独立。
+  final bool sharingStoppedByUser;
+
+  /// 任务完成后是否继续通告。仅 BT 详情提供，来源尚未恢复时为 null。
+  final bool? announceAfterComplete;
+
+  /// 当前会话追加站点或修改通告策略的回执。重启仅恢复站点，不重放回执。
+  final String? trackerUpdate;
+
+  static String? trackerUpdateLabel(Object? data) => switch (data) {
+    {
+      'added': int added,
+      'duplicated': int duplicate,
+      'invalid': int invalid,
+      'blocked': int blocked,
+      'exceeded': int exceeded,
+      'total': int total,
+    } =>
+      '新增 $added，重复 $duplicate，无效 $invalid，策略拒绝 $blocked，超限 $exceeded，合计 $total',
+    _ => null,
+  };
 
   String? get shareLabel => switch (share) {
     'Waiting' => '等待分享',
@@ -112,24 +154,6 @@ class TaskSnapshot {
     'TargetReached' => '已达分享目标',
     _ => null,
   };
-
-  /// 活动任务的详情仍需更新连接数和速度曲线，静止任务只在状态改变时刷新。
-  bool needsRefresh(TaskSnapshot old) =>
-      status == TaskStatus.downloading ||
-      status == TaskStatus.resolving ||
-      share == 'Serving' ||
-      status != old.status ||
-      totalSize != old.totalSize ||
-      totalDone != old.totalDone ||
-      downloadRate != old.downloadRate ||
-      uploadRate != old.uploadRate ||
-      share != old.share ||
-      uploadedBytes != old.uploadedBytes ||
-      lastError != old.lastError ||
-      name != old.name ||
-      savePath != old.savePath ||
-      isDirectory != old.isDirectory ||
-      magnetLink != old.magnetLink;
 
   /// 下载阶段记录到的峰值速率，单位为字节每秒。
   final int maxDownloadRate;
@@ -149,6 +173,7 @@ class TaskSnapshot {
   /// 用于识别错误类别，原文可能包含路径或签名链接，不能直接记录。
   final String lastError;
   final String? failureKind;
+
   final int? httpStatus;
 
   /// 删除成功的事件标记，为 true 时从列表移除任务。
@@ -165,13 +190,22 @@ class TaskSnapshot {
     this.isDirectory = true,
     this.extension = '',
     required this.status,
+    this.statusHint,
     required this.totalSize,
     required this.totalDone,
+    this.verifiedBytes,
+    this.recoverableBytes,
+    this.sessionDownload,
+    this.sessionUpload,
     required this.downloadRate,
     required this.uploadRate,
     this.share,
+    this.sharingStoppedByUser = false,
+    this.announceAfterComplete,
+    this.trackerUpdate,
     this.uploadedBytes = 0,
     this.connections,
+    this.priority = 0,
     this.maxDownloadRate = -1,
     this.maxUploadRate = -1,
     this.completedAtMs = 0,
@@ -185,6 +219,45 @@ class TaskSnapshot {
     required this.isDelete,
     this.modifiedAtMs = 0,
   });
+
+  /// 任务内容未变化时仅更新速率，不修改已交给页面的旧快照。
+  TaskSnapshot withRates(int down, int up, int maxDown, int maxUp) => TaskSnapshot(
+    key: key,
+    savePath: savePath,
+    name: name,
+    magnetLink: magnetLink,
+    isDirectory: isDirectory,
+    extension: extension,
+    status: status,
+    statusHint: statusHint,
+    totalSize: totalSize,
+    totalDone: totalDone,
+    verifiedBytes: verifiedBytes,
+    recoverableBytes: recoverableBytes,
+    sessionDownload: sessionDownload,
+    sessionUpload: sessionUpload,
+    downloadRate: down,
+    uploadRate: up,
+    share: share,
+    sharingStoppedByUser: sharingStoppedByUser,
+    announceAfterComplete: announceAfterComplete,
+    trackerUpdate: trackerUpdate,
+    uploadedBytes: uploadedBytes,
+    connections: connections,
+    priority: priority,
+    maxDownloadRate: maxDown,
+    maxUploadRate: maxUp,
+    completedAtMs: completedAtMs,
+    downloadRateHistory: downloadRateHistory,
+    uploadRateHistory: uploadRateHistory,
+    httpParts: httpParts,
+    createdAtMs: createdAtMs,
+    lastError: lastError,
+    failureKind: failureKind,
+    httpStatus: httpStatus,
+    isDelete: isDelete,
+    modifiedAtMs: DateTime.now().millisecondsSinceEpoch,
+  );
 
   /// 删除增量只携带任务键，不能继续展示或读取详情。
   const TaskSnapshot.deleted(TaskKey key)

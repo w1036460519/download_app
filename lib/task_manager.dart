@@ -24,12 +24,17 @@ class TaskManager extends ChangeNotifier {
   List<TaskKey> _orderedKeys = [];
   final Map<TaskKey, VoidCallback> _taskListeners = {};
 
+  /// 速率和已写入量单独驱动汇总栏，不要求整个列表重建。
+  final _transferRevision = ValueNotifier<int>(0);
+  ValueListenable<int> get transferRevision => _transferRevision;
+
   // 列表只监听排序、筛选和静态列依赖的字段。进度、速度、已下载量由各行局部刷新。
   void _observeTask(TaskKey key, DownloadTask task) {
     (TaskStatus, String, int, bool, String) rowState() =>
         (task.taskStatus, task.name, task.totalSize, task.isDirectory, task.extension);
     var previous = rowState();
     void onChanged() {
+      if (!_restoring) _transferRevision.value++;
       final current = rowState();
       if (previous == current) return;
       previous = current;

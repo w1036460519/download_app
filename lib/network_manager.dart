@@ -20,6 +20,76 @@ enum NetworkType {
   none,
 }
 
+/// 先接收系统事件，再读取启动或回前台时的快照。只接受最近一次检测之后没有被事件覆盖的结果。
+final class MobileNetworkMonitor {
+  MobileNetworkMonitor(this._connectivity, this._onType);
+
+  final Connectivity _connectivity;
+  final void Function(NetworkType) _onType;
+  StreamSubscription<List<ConnectivityResult>>? _subscription;
+  Timer? _retry;
+  bool _closed = false;
+  int _revision = 0;
+  int _delay = 1;
+
+  Future<void> refresh() async {
+    if (_closed) return;
+    _retry?.cancel();
+    final revision = ++_revision;
+    try {
+      _subscription ??= _connectivity.onConnectivityChanged.listen(
+        _received,
+        onError: _lost,
+        onDone: () => _lost(null),
+        cancelOnError: true,
+      );
+      final results = await _connectivity.checkConnectivity().timeout(const Duration(seconds: 3));
+      if (revision == _revision) _received(results);
+    } catch (error) {
+      if (revision == _revision) _unavailable(error);
+    }
+  }
+
+  void _received(List<ConnectivityResult> results) {
+    if (_closed) return;
+    _revision++;
+    _retry?.cancel();
+    _delay = 1;
+    if (results.contains(ConnectivityResult.wifi) || results.contains(ConnectivityResult.ethernet)) {
+      _onType(NetworkType.wifi);
+    } else if (results.contains(ConnectivityResult.mobile)) {
+      _onType(NetworkType.mobile);
+    } else {
+      _onType(NetworkType.none);
+    }
+  }
+
+  void _lost(Object? error) {
+    // 监听出错或关闭后需要重新订阅。单次查询异常则保留监听，允许系统事件提前恢复。
+    _subscription = null;
+    _unavailable(error);
+  }
+
+  void _unavailable(Object? error) {
+    if (_closed) return;
+    _revision++;
+    _onType(NetworkType.none);
+    if (_delay == 1) {
+      LogManager.instance.w('[NETWORK] 无法确认网络类型，保持离线并重试 type=${error.runtimeType}');
+    }
+    _retry?.cancel();
+    _retry = Timer(Duration(seconds: _delay), refresh);
+    _delay = (_delay * 2).clamp(1, 30);
+  }
+
+  void close() {
+    _closed = true;
+    _revision++;
+    _retry?.cancel();
+    unawaited(_subscription?.cancel());
+  }
+}
+
 /// 网络管理器
 ///
 /// 监听系统网络类型变更，结合用户偏好（[SettingsManager.mobileNetworkEnabled]）
@@ -34,54 +104,47 @@ class NetworkManager {
   static NetworkManager? _instance;
   static NetworkManager get instance => _instance ??= NetworkManager._();
 
-  final Connectivity _connectivity = Connectivity();
-  StreamSubscription<List<ConnectivityResult>>? _subscription;
+  MobileNetworkMonitor? _monitor;
 
   /// 当前网络类型
-  NetworkType _currentType = NetworkType.wifi;
+  NetworkType _currentType = NetworkType.none;
   NetworkType get currentType => _currentType;
 
   ({int networkType, bool allowMobileData, bool disabled})? _requestedPolicy;
 
   /// App 当前是否允许发起下载操作。
-  bool _allowed = true;
+  bool _allowed = kIsWeb;
   bool get allowed => _allowed && (kIsWeb || DownloadEngineBinding.networkState.value == NetworkPolicyState.confirmed);
 
   /// 初始化：检测初始网络状态并启动监听
   Future<void> initialize() async {
     // Web 控制的是远端服务，不应将浏览器网络状态作为下载策略。
     if (kIsWeb) return;
+    // 在任何插件调用前写入初始意图，保证移动端未知网络和已保存的禁网设置都不会放行。
+    _currentType = _isDesktop ? NetworkType.wifi : NetworkType.none;
+    await _syncDownloadPolicy();
+    if (!identical(_instance, this)) return;
     if (_isDesktop) {
-      await _syncDownloadPolicy();
       LogManager.instance.i('[NETWORK] 桌面平台，跳过网络监听');
       return;
     }
 
-    // 即使网络类型检测异常也不能遗失已保存的禁网偏好。
-    if (SettingsManager.instance.networkDisabled) await _syncDownloadPolicy();
-    // 检测初始网络状态
-    final results = await _connectivity.checkConnectivity();
-    if (!identical(_instance, this)) return;
-    await _onConnectivityChanged(results);
-    if (!identical(_instance, this)) return;
-
-    // 监听后续变更
-    _subscription = _connectivity.onConnectivityChanged.listen(_onConnectivityChanged);
-
-    LogManager.instance.i('[NETWORK] 网络管理器已启动 type=${_currentType.name}');
+    _monitor ??= MobileNetworkMonitor(Connectivity(), (type) {
+      _currentType = type;
+      reevaluate();
+    });
+    // 检测卡住时也可以离线启动，结果到达后再解除限制。
+    refresh();
   }
+
+  /// 从后台恢复时重读网络类型，相同的策略不重复通知内核。
+  void refresh() => unawaited(_monitor?.refresh());
 
   /// 销毁：取消监听
   void destroy() {
-    _subscription?.cancel();
-    _subscription = null;
+    _monitor?.close();
+    _monitor = null;
     _instance = null;
-  }
-
-  /// 网络类型变更处理
-  Future<void> _onConnectivityChanged(List<ConnectivityResult> results) {
-    _currentType = _classify(results);
-    return _syncDownloadPolicy();
   }
 
   Future<void> _syncDownloadPolicy() async {
@@ -103,18 +166,6 @@ class NetworkManager {
       allowMobileData: allowMobileData,
       networkDisabled: disabled,
     );
-  }
-
-  /// 将 connectivity_plus 结果分类为三态
-  NetworkType _classify(List<ConnectivityResult> results) {
-    // WiFi 优先（多连接场景）
-    if (results.contains(ConnectivityResult.wifi) || results.contains(ConnectivityResult.ethernet)) {
-      return NetworkType.wifi;
-    }
-    if (results.contains(ConnectivityResult.mobile)) {
-      return NetworkType.mobile;
-    }
-    return NetworkType.none;
   }
 
   /// 根据网络类型和用户偏好决策是否放行

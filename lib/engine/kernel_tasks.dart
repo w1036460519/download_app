@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -7,34 +8,46 @@ import 'package:path/path.dart' as p;
 import '../task_status.dart';
 import 'engine_http.dart';
 import 'kernel_files.dart';
-import 'kernel_sources.dart';
+import 'models/bt_traffic.dart';
 import 'models/dw_result.dart';
 import 'models/task_file.dart';
 import 'models/task_snapshot.dart';
-import 'storage_diagnostics.dart';
 
-typedef TaskDetails = ({TaskSnapshot snapshot, List<TaskFile> files, String torrentPath});
-typedef TorrentPreview = ({String infoHash, String name, List<TaskFile> files});
+typedef TaskDetails = ({TaskSnapshot snapshot, List<TaskFile> files});
 
-const _storageBlocked = '无法复核下载文件，请检查存储设备和目录权限后重启应用';
+/// 增量读取的详情只在本次通知期间提供给页面，避免同一事件触发两次 inspect。
+typedef TaskBatch = ({bool unchanged, List<TaskSnapshot> items, DwResult<TaskDetails>? Function(TaskKey key) detail});
+typedef TorrentPreview = ({String fileFingerprint, String name, List<TaskFile> files});
 
 class _Speed {
   int? at;
+  int downloadRate = 0, uploadRate = 0;
   int downloaded = 0, uploaded = 0, maxDown = 0, maxUp = 0;
   final down = <double>[], up = <double>[];
 
-  void record(int time, int bytes, int sent) {
+  void record(int time, TaskSnapshot task) {
+    final bytes = task.totalDone, sent = task.uploadedBytes;
+    final downloading = task.status == TaskStatus.downloading;
+    if (!downloading) downloadRate = 0;
+    if (!downloading && task.share != 'Serving') {
+      // 停止或暂停可能紧随最后一批数据，不能等下一个采样窗口才显示为零。
+      uploadRate = 0;
+      at = null;
+      return;
+    }
     if (at != null) {
       final elapsed = time - at!;
       if (elapsed < 500) return;
-      down.add(math.max(0, bytes - downloaded) * 1000 / elapsed);
+      down.add(downloading ? math.max(0, bytes - downloaded) * 1000 / elapsed : 0);
       up.add(math.max(0, sent - uploaded) * 1000 / elapsed);
       if (down.length > 60) {
         down.removeAt(0);
         up.removeAt(0);
       }
-      maxDown = math.max(maxDown, down.last.round());
-      maxUp = math.max(maxUp, up.last.round());
+      downloadRate = down.last.round();
+      uploadRate = up.last.round();
+      maxDown = math.max(maxDown, downloadRate);
+      maxUp = math.max(maxUp, uploadRate);
     }
     at = time;
     downloaded = bytes;
@@ -45,67 +58,31 @@ class _Speed {
 JsonObject _object(Object? value) => value as JsonObject;
 List<JsonObject> _rows(Object? value) => (value as List).cast<JsonObject>();
 
-/// v1 列表只含协议状态。文件映射、原始地址和创建时间由宿主按实例号保管。
+/// Rust 管理任务生命周期。这里仅保留已提交的界面快照、同步游标和速率样本。
 class KernelTasks {
-  KernelTasks(this.http, this.clientId, this.files);
+  KernelTasks(this.http, this.clientId, {this.onTraffic});
+  final void Function(BtTraffic)? onTraffic;
   final EngineHttp http;
   final String clientId;
-  final KernelFiles? files;
-  final _records = <KernelId, JsonObject>{};
-  final _failed = <KernelId, String>{};
   final _speed = <KernelId, _Speed>{};
-  final _binding = <KernelId>{};
   final _clock = Stopwatch()..start();
-  int ratio = 0;
-  bool sharing = true;
-  bool _configured = false;
-  List<String> trackers = const [];
+  final _visible = <KernelId, TaskSnapshot>{};
+  List<TaskSnapshot>? _published;
+  String? _cursor;
+  int? _ratio;
+  List<String> _trackers = const [];
 
-  Future<List<JsonObject>> _list() => http.read('v1/tasks', null, _rows);
-
-  Future<void> initialize() async {
-    await files?.initialize();
-    for (final row in await _list()) {
-      final id = kernelId(row['task_id']);
-      final task = row['view']['task'];
-      if (files == null || task['deleting'] == true) continue;
-      try {
-        final record = await files!.read(id);
-        if (record == null) {
-          _failed[id] = '缺少本机来源记录，无法恢复下载';
-          continue;
-        }
-        _records[id] = record;
-        if (row['view']['recovery_blocked'] == true) continue;
-        final detail = await http.read('v1/tasks/detail', taskRef(id), _object);
-        await _recover(id, detail, record);
-      } catch (error) {
-        if (error is FileSystemException) {
-          http.onStorageError?.call(hostFileError('restore', error, task: id.$2));
-        }
-        _failed[id] = '恢复下载来源失败，请检查文件及目录';
-      }
+  Future<DwResult<void>> setSharingStopped(TaskKey key, bool stopped) async {
+    final id = key.kernelId;
+    if (id == null || key.clientId != clientId || (key.keyType != kKeyTypeBt && key.keyType != kKeyTypeEd2k)) {
+      return const DwResult(code: 3, message: '此任务不支持分享');
     }
+    return http.command({
+      'Sharing': [taskRef(id)['task_id'], !stopped],
+    });
   }
 
-  // 启动只补未授权的来源。终止失败后必须由用户明确重试，避免轮询列表时无限重启。
-  Future<void> _recover(KernelId id, JsonObject detail, JsonObject record, {bool retry = false}) async {
-    if (record['source']['kind'] == 'public_magnet' && detail['view']['task']['selected_size'] != null) {
-      record = await bindMagnet(http, files!, id, record, committed: true);
-      _records[id] = record;
-    }
-    if (detail['state'] == 'AwaitingSource' || (retry && detail['state'] == 'Failed')) {
-      await restoreSource(http, id, record);
-      if (retry) {
-        final check = await http.read('v1/tasks/detail', taskRef(id), _object);
-        if (check['state'] == 'Failed' || check['state'] == 'AwaitingSource') {
-          throw EngineRequestError(5, '任务未能启动，请检查下载来源和文件权限');
-        }
-      }
-    }
-  }
-
-  Future<void> _apply(KernelId id, JsonObject task) async {
+  Future<void> _apply(KernelId id, JsonObject task, int ratio) async {
     if (task['protocol'] == 'Http' || task['deleting'] == true) return;
     final policy = task['policy'];
     if (ratio == 0 ? policy != 'Unlimited' : policy is! Map || policy['Ratio'] != ratio) {
@@ -114,11 +91,6 @@ class KernelTasks {
           taskRef(id)['task_id'],
           ratio == 0 ? 'Unlimited' : {'Ratio': ratio},
         ],
-      });
-    }
-    if (task['manual_stop'] == sharing) {
-      await _command({
-        'Sharing': [taskRef(id)['task_id'], sharing],
       });
     }
   }
@@ -135,18 +107,17 @@ class KernelTasks {
         'SetSlots': {'downloads': slots, 'uploads': session['slots']['uploads']},
       });
     }
-    trackers = List.unmodifiable(trackerUrls);
-    final changed = !_configured || ratio != shareRatio || sharing != enabled;
-    ratio = shareRatio;
-    sharing = enabled;
-    if (changed) {
-      _configured = false;
-      for (final row in await _list()) {
-        if (row['view']['recovery_blocked'] == true) continue;
-        await _apply(kernelId(row['task_id']), row['view']['task'] as JsonObject);
-      }
-      _configured = true;
+    // 先禁止、后更新倍率、最后才放行，避免策略切换时短暂超额上传。
+    // 全局开关不写任何任务的 manual_stop。只有用户操作单个任务才会发 Sharing。
+    final wasEnabled = session['sharing_enabled'] as bool;
+    if (!enabled && wasEnabled) await _command({'GlobalSharing': false});
+    if (_ratio != shareRatio) {
+      // 初次配置与倍率变更共用一次列表，后续事件从这次读取前的游标继续。
+      await _refresh(policy: shareRatio);
+      _ratio = shareRatio;
     }
+    _trackers = List.unmodifiable(trackerUrls);
+    if (enabled && !wasEnabled) await _command({'GlobalSharing': true});
   }
 
   Future<void> _command(JsonObject command) async {
@@ -156,240 +127,252 @@ class KernelTasks {
 
   Future<DwResult<void>> addLink(String link, String directory) async {
     final root = await downloadDirectory(directory);
-    if (_records.values.any((r) => r['link'] == link && r['path'] == root)) {
-      return const DwResult(code: 0);
-    }
-    if (link.toLowerCase().startsWith('magnet:')) {
-      final uri = Uri.parse(link);
-      var address = link;
-      final existing = uri.queryParametersAll['tr'] ?? const <String>[];
-      for (final tracker in trackers.where((s) => !existing.contains(s))) {
-        address += '&tr=${Uri.encodeQueryComponent(tracker)}';
-      }
-      return _add(
-        {'kind': 'public_magnet', 'uri': address, 'directory': root},
-        {'name': displayName(uri.queryParameters['dn']), 'path': root, 'link': link},
-      );
-    }
-    final ed = link.toLowerCase().startsWith('ed2k://');
-    final name = linkFileName(link, ed2k: ed);
-    final output = p.join(root, name);
-    final source = ed
-        ? {'kind': 'ed2k', 'link': link, 'output': await unusedPath(output)}
-        : {'kind': 'http', 'url': link, 'output': output};
-    return _add(source, {'name': p.basename(source['output']!), 'path': root, 'link': link});
+    return _add({'link': link, 'directory': root, 'share_ratio': _ratio ?? 0, 'trackers': _trackers});
   }
+
+  /// 单次提交。回执丢失时由后续变更同步展示内核已经接受的任务。
+  Future<DwResult<void>> _add(JsonObject body) => http.call<void>('v1/tasks/add', body, (data) {
+    kernelId((data as JsonObject)['task_id']);
+  });
 
   Future<TorrentPreview> preview(String path) async {
-    final file = File(path);
-    final hash = (await sha256.bind(file.openRead()).first).toString();
-    final items = torrentFiles(await http.read('v1/bt/files', {'torrent_path': file.absolute.path}, _object));
-    return (infoHash: hash, name: torrentTitle(items, p.basenameWithoutExtension(path)), files: items);
+    final meta = await http.read('v1/bt/preview', {'torrent_path': File(path).absolute.path}, _object);
+    final items = torrentFiles(meta);
+    return (
+      fileFingerprint: meta['fingerprint'] as String,
+      name: torrentTitle(items, p.basenameWithoutExtension(path)),
+      files: items,
+    );
   }
 
-  Future<DwResult<void>> addTorrent(String path, String? fingerprint, String directory, List<int>? indexes) async {
-    final meta = await preview(path);
-    if (fingerprint != null && fingerprint != meta.infoHash) throw const FormatException('种子已改变，请重新选择');
-    final selected = indexes?.toSet();
-    if (selected != null && selected.length != indexes!.length) throw const FormatException('种子文件索引重复');
+  /// 已预览的种子由页面在确认时传回。取消或关闭页面后引擎客户端不保留原件和文件清单。
+  Future<DwResult<void>> addTorrent(
+    String path,
+    TorrentPreview? confirmed,
+    String directory,
+    List<int>? indexes,
+  ) async {
+    final meta = confirmed ?? await preview(path);
+    final origin = sha256.convert(utf8.encode(p.normalize(File(path).absolute.path))).toString();
+    final ids = meta.files.map((f) => f.fileIndex).toList();
+    final selected = indexes ?? ids;
+    if (selected.isEmpty || selected.toSet().length != selected.length || !ids.toSet().containsAll(selected)) {
+      throw const FormatException('所选种子文件无效');
+    }
     final root = await downloadDirectory(directory);
-    final outputs = await torrentOutputs(root, meta.files, meta.name, selected: selected);
+    final request = sha256.convert(utf8.encode(jsonEncode([origin, meta.fileFingerprint, root]))).toString();
     return _add({
-      'kind': 'torrent',
-      'torrent_path': File(path).absolute.path,
-      'outputs': outputs,
-    }, torrentLayout(root, outputs, meta.files, meta.infoHash));
-  }
-
-  Future<DwResult<void>> _add(JsonObject source, JsonObject record) async {
-    final result = await http.call('v1/tasks/add', {'source': source, 'paused': true}, _object);
-    if (!result.isSuccess) return DwResult(code: result.code, message: result.message);
-    final id = kernelId(result.data!['task_id']);
-    if (_records.containsKey(id)) return const DwResult(code: 0);
-    if (source['kind'] == 'http') {
-      final output = result.data!['output'] as String;
-      record.addAll({'path': p.dirname(output), 'name': p.basename(output)});
-      source.remove('output');
-    }
-    try {
-      if (source['kind'] == 'torrent' && files != null) {
-        final archive = files!.archive(id);
-        await File(source['torrent_path'] as String).copy(archive);
-        if ((await sha256.bind(File(archive).openRead()).first).toString() != record['key']) {
-          throw const FormatException('种子已改变');
-        }
-        source['torrent_path'] = archive;
-      }
-      record.addAll({'source': source, 'created': DateTime.now().millisecondsSinceEpoch});
-      await files?.write(id, record);
-      _records[id] = record;
-      _failed.remove(id);
-    } catch (_) {
-      _failed[id] = '无法保存恢复信息，任务保持暂停';
-      rethrow;
-    }
-    if (source['kind'] != 'http') {
-      await _apply(id, {'protocol': 'P2P', 'policy': 'Unlimited', 'manual_stop': false});
-    }
-    return http.command({
-      'Resume': {'Task': taskRef(id)['task_id']},
+      'source': {
+        'kind': 'imported_torrent',
+        'request': request,
+        'fingerprint': meta.fileFingerprint,
+        'directory': root,
+        'name': meta.name,
+        'selected': selected,
+      },
+      'share_ratio': _ratio ?? 0,
     });
-  }
-
-  Future<void> _bind(KernelId id) async {
-    final record = _records[id];
-    if (files == null || record == null || record['source']['kind'] != 'public_magnet' || !_binding.add(id)) return;
-    try {
-      _records[id] = await bindMagnet(http, files!, id, record, committed: false);
-    } catch (error) {
-      if (error is FileSystemException) {
-        http.onStorageError?.call(hostFileError('bind', error, task: id.$2));
-      }
-      _failed[id] = '无法绑定磁链文件，请检查目标目录';
-    } finally {
-      _binding.remove(id);
-    }
   }
 
   Future<DwResult<void>> control(String action, TaskKey key) async {
     final id = key.kernelId;
     if (id == null || key.clientId != clientId) return const DwResult(code: 3, message: '任务标识无效');
-    if (action == 'Resume') {
-      final state = await http.call('v1/tasks/detail', taskRef(id), _object);
-      if (!state.isSuccess) return DwResult(code: state.code, message: state.message);
-      final detail = state.data!;
-      if (detail['view']['recovery_blocked'] == true) {
-        return const DwResult(code: 5, message: _storageBlocked);
-      }
-      if (detail['state'] == 'Failed' && detail['view']['task']['protocol'] == 'Http') {
-        return http.call<void>('v1/tasks/retry-http', taskRef(id), (_) {});
-      }
-      if (_failed.containsKey(id) || detail['state'] == 'AwaitingSource' || detail['state'] == 'Failed') {
-        try {
-          final record = _records[id] ?? await files?.read(id);
-          if (record == null) return const DwResult(code: 5, message: '缺少本机来源记录，无法恢复下载');
-          _records[id] = record;
-          await _recover(id, detail, record, retry: true);
-          _failed.remove(id);
-        } on EngineRequestError catch (error) {
-          return DwResult(code: error.code, message: error.message);
-        }
-      }
-    }
     final wireId = taskRef(id)['task_id'];
-    final remove = action == 'Remove' || action == 'Purge';
-    final result = await http.command({
-      action: remove ? wireId : {'Task': wireId},
+    return http.command({
+      action: action == 'Remove' || action == 'Purge' ? wireId : {'Task': wireId},
     });
-    if (remove && result.isSuccess) {
-      _records.remove(id);
-      _failed.remove(id);
-      _speed.remove(id);
-      await files?.remove(id);
-    }
-    return result;
   }
 
-  Future<List<TaskSnapshot>> list() async {
-    final rows = await _list();
-    final result = <TaskSnapshot>[];
-    final live = <KernelId>{};
-    for (final row in rows) {
-      final id = kernelId(row['task_id']);
-      live.add(id);
-      final task = row['view']['task'];
-      // P2P 终止失败由列表批量提供。已完成的任务无需逐条查询连接详情。
-      if (row['state'] != 'Failed' &&
-          row['view']['recovery_blocked'] != true &&
-          task['paused'] != true &&
-          task['deleting'] != true &&
-          task['download'] != 'Completed' &&
-          (task['download'] == 'Queued' || _records[id]?['source']['kind'] == 'public_magnet')) {
-        final detail = await http.call('v1/tasks/detail', taskRef(id), _object);
-        if (detail.isSuccess) {
-          row['state'] = detail.data!['state'];
-          if (row['state'] == 'AwaitingLayout' && !_failed.containsKey(id)) await _bind(id);
-        }
+  Future<JsonObject?> _inspect(KernelId id) => http.read('v1/tasks/inspect', taskRef(id), (value) {
+    if (value == null) return null;
+    final row = _object(value);
+    if (kernelId(row['task_id']) != id) throw const FormatException('任务详情实例不匹配');
+    return row;
+  });
+
+  /// 先取游标再读快照。两次请求间发生的修改最多多读一次，不会漏掉删除。
+  /// 所有变更都成功解析后才替换界面数据和游标。网络中断时下一轮从原位置继续。
+  Future<Map<KernelId, JsonObject?>?> _refresh({int? policy, bool reconnect = false}) async {
+    final cursor = reconnect ? null : _cursor;
+    final change = await http.read('v1/tasks/changes', {'cursor': ?cursor}, _object);
+    final traffic = parseBtTraffic(change['bt_traffic']);
+    final next = change['cursor'] as String;
+    if (next.isEmpty) throw const FormatException('任务游标为空');
+    final reset = change['reset'] as bool;
+    final ids = (change['task_ids'] as List).map(kernelId).toSet();
+    final full = cursor == null || reset || policy != null;
+    final rows = <KernelId, JsonObject?>{};
+    if (full) {
+      for (final row in await http.read('v1/tasks/list', {}, _rows)) {
+        final id = kernelId(row['task_id']);
+        if (rows.containsKey(id)) throw const FormatException('任务列表实例重复');
+        rows[id] = row;
       }
-      result.add(_snapshot(row));
+    } else {
+      for (final id in ids) {
+        rows[id] = await _inspect(id);
+      }
     }
-    _speed.removeWhere((id, _) => !live.contains(id));
-    return result;
+    final updates = <KernelId, TaskSnapshot>{};
+    for (final MapEntry(key: id, value: row) in rows.entries) {
+      if (row == null) continue;
+      final view = row['view'] as JsonObject;
+      if (policy != null && view['recovery_blocked'] != true) {
+        await _apply(id, view['task'] as JsonObject, policy);
+      }
+      updates[id] = _snapshot(row);
+    }
+    if (full) {
+      _visible.clear();
+    } else {
+      for (final id in rows.keys) {
+        if (!updates.containsKey(id)) _visible.remove(id);
+      }
+    }
+    _visible.addAll(updates);
+    if (full || rows.isNotEmpty) _published = null;
+    if (full || rows.length != updates.length) _speed.removeWhere((id, _) => !_visible.containsKey(id));
+    _cursor = next;
+    if (traffic != null) onTraffic?.call(traffic);
+    return full ? null : rows;
+  }
+
+  /// 速率样本过期只改变本地展示。保留计数和采样时间作为下一段的基线。
+  TaskSnapshot? expireRates(TaskSnapshot last) {
+    final id = last.key.kernelId;
+    final speed = _speed[id];
+    if (id == null || speed == null || !identical(_visible[id], last)) return null;
+    speed.downloadRate = speed.uploadRate = 0;
+    for (final series in [speed.down, speed.up]) {
+      series.add(0);
+      if (series.length > 60) series.removeAt(0);
+    }
+    _published = null;
+    return _visible[id] = last.withRates(0, 0, speed.maxDown, speed.maxUp);
+  }
+
+  Future<List<TaskSnapshot>> list() async => (await synchronize()).items;
+
+  Future<TaskBatch> synchronize({bool reconnect = false}) async {
+    final changed = await _refresh(reconnect: reconnect);
+    // 只在实际收到数据时采样，空闲时不向内核请求速率。
+    final now = _clock.elapsedMilliseconds;
+    final unchanged = _published != null;
+    if (!unchanged) {
+      _visible.updateAll((id, task) {
+        // 其他任务的通知不触发本实例的速率采样或详情刷新。
+        if (changed != null && !changed.containsKey(id) && _speed.containsKey(id)) return task;
+        final speed = _speed.putIfAbsent(id, _Speed.new);
+        speed.record(now, task);
+        final down = speed.downloadRate, up = speed.uploadRate;
+        return down == task.downloadRate && up == task.uploadRate
+            ? task
+            : task.withRates(down, up, speed.maxDown, speed.maxUp);
+      });
+    }
+    return (
+      unchanged: unchanged,
+      items: _published ??= List.unmodifiable(_visible.values),
+      detail: (key) {
+        final row = changed?[key.kernelId];
+        if (row == null || _visible[key.kernelId]?.key != key) return null;
+        return _decodeDetail(row);
+      },
+    );
   }
 
   TaskSnapshot _snapshot(JsonObject row, {bool detail = false}) {
     final id = kernelId(row['task_id']);
     final view = row['view'] as JsonObject;
     final task = view['task'] as JsonObject;
-    final record = _records[id];
+    final record = row['display'] as JsonObject;
     final kind = switch (task['protocol']) {
       'Http' => kKeyTypeHttp,
       'Bt' => kKeyTypeBt,
       'Ed2k' => kKeyTypeEd2k,
       _ => throw const FormatException('未知任务协议'),
     };
-    final link = record?['link'] as String? ?? '';
+    final link = record['link'] as String? ?? '';
     final key = TaskKey(
       clientId: clientId,
       keyType: kind,
       kernelId: id,
-      naturalKey: record?['key'] as String? ?? (link.isEmpty ? '${id.$1}-${id.$2}' : link),
+      naturalKey: record['key'] as String? ?? (link.isEmpty ? '${id.$1}-${id.$2}' : link),
     );
     final state = row['state'];
+    final paused = task['paused'] == true || view['global_paused'] == true || view['protocol_paused'] == true;
+    final share = task['share'] as String?;
     final blocked = view['recovery_blocked'] == true;
     final failureKind = switch (state) {
       _ when blocked => 'recovery_blocked',
-      _ when _failed.containsKey(id) => 'source',
       'Failed' when task['download'] == 'Completed' && kind != kKeyTypeHttp => 'sharing',
-      'Failed' => 'kernel',
+      'Failed' => row['failure_kind'] as String? ?? 'kernel',
       _ => null,
     };
     final failed = switch (failureKind) {
-      'recovery_blocked' => _storageBlocked,
-      'source' => _failed[id],
+      'recovery_blocked' => TaskSnapshot.storageBlockedMessage,
       'sharing' => '文件已下载完成，分享失败，请检查来源和网络后重试',
-      'kernel' => '下载失败',
-      _ => null,
+      null => null,
+      _ => '下载失败',
     };
     final status = switch (task['download']) {
       _ when task['deleting'] == true => TaskStatus.deleting,
       _ when failed != null => TaskStatus.error,
       'Completed' => TaskStatus.completed,
-      _ when task['paused'] == true || view['global_paused'] == true || view['protocol_paused'] == true =>
-        TaskStatus.paused,
+      _ when paused => TaskStatus.paused,
       _ when state == 'Resolving' || state == 'AwaitingLayout' => TaskStatus.resolving,
       'Paused' || 'Stopping' => TaskStatus.paused,
+      _ when state == 'Waiting' || state == 'Blocked' || state == 'Offline' => TaskStatus.queued,
       'Active' => TaskStatus.downloading,
       _ => TaskStatus.queued,
     };
     final now = DateTime.now().millisecondsSinceEpoch;
     final done = task['written'] as int;
     final total = task['selected_size'] as int? ?? ((task['size'] as int) > 0 ? task['size'] as int : -1);
-    final speed = _speed.putIfAbsent(id, _Speed.new);
-    speed.record(_clock.elapsedMilliseconds, done, (task['uploaded'] as num).toInt());
-    final output = row['output'] as String?;
-    final name = record?['name'] as String? ?? (output == null ? '${task['protocol']} #${id.$2}' : p.basename(output));
+    // 详情查询与尚未提交的增量都不改变事件采样的基线。
+    final speed = _speed[id];
+    final name = record['name'] as String;
+    final root = record['path'] as String;
     return TaskSnapshot(
       key: key,
       name: name,
-      savePath: record?['path'] as String? ?? (output == null ? '' : p.dirname(output)),
+      savePath: root,
       extension: p.extension(name).replaceFirst('.', ''),
-      isDirectory: record?['directory'] == true,
+      isDirectory: record['directory'] == true,
       magnetLink: kind == kKeyTypeBt ? link : '',
       status: status,
+      statusHint: switch ((status, state)) {
+        (TaskStatus.queued, 'Offline') => '等待联网',
+        (TaskStatus.queued, 'Blocked') => '等待资源',
+        (TaskStatus.queued, 'Waiting') => '等待重试',
+        (TaskStatus.resolving, 'AwaitingLayout') => '准备文件',
+        _ => null,
+      },
+      httpStatus: row['http_status'] as int?,
       totalDone: done,
+      verifiedBytes: task['verified'] as int?,
+      recoverableBytes: task['recoverable'] as int?,
+      sessionDownload: detail ? (row['session_body']?['download'] as num?)?.toInt() : null,
+      sessionUpload: detail ? (row['session_body']?['upload'] as num?)?.toInt() : null,
       totalSize: total,
-      downloadRate: speed.down.lastOrNull?.round() ?? 0,
-      uploadRate: speed.up.lastOrNull?.round() ?? 0,
+      downloadRate: status == TaskStatus.downloading ? (speed?.downloadRate ?? 0) : 0,
+      uploadRate: status == TaskStatus.downloading || (!paused && share == 'Serving') ? (speed?.uploadRate ?? 0) : 0,
       uploadedBytes: (task['uploaded'] as num).toInt(),
-      connections: (row['connections'] as List?)?.length,
-      share: task['share'] as String?,
+      priority: view['priority'] as int? ?? 0,
+      connections: detail ? (row['connections'] as List?)?.length : null,
+      share: switch (share) {
+        'Available' || 'Serving' || 'Waiting' when paused => 'Paused',
+        _ => share,
+      },
+      sharingStoppedByUser: task['manual_stop'] == true,
+      announceAfterComplete: detail ? row['announce_after_complete'] as bool? : null,
+      trackerUpdate: detail ? TaskSnapshot.trackerUpdateLabel(record['tracker_update']) : null,
       failureKind: failureKind,
-      downloadRateHistory: detail ? List.unmodifiable(speed.down) : const [],
-      uploadRateHistory: detail ? List.unmodifiable(speed.up) : const [],
-      maxDownloadRate: speed.maxDown,
-      maxUploadRate: speed.maxUp,
-      createdAtMs: record?['created'] as int? ?? 0,
+      downloadRateHistory: detail && speed != null ? List.unmodifiable(speed.down) : const [],
+      uploadRateHistory: detail && speed != null ? List.unmodifiable(speed.up) : const [],
+      maxDownloadRate: speed?.maxDown ?? 0,
+      maxUploadRate: speed?.maxUp ?? 0,
+      createdAtMs: record['created'] as int? ?? 0,
       modifiedAtMs: now,
       isDelete: false,
       lastError: failed ?? '',
@@ -399,28 +382,28 @@ class KernelTasks {
   // 预分配的文件长度不能代表下载进度。只用内核确认的写入量。
   Future<List<TaskFile>> directory(String path) async {
     final owners = <String, FileOwner>{};
-    for (final row in await _list()) {
-      final id = kernelId(row['task_id']);
-      final record = _records[id];
-      if (record == null || record['source']['kind'] == 'public_magnet') continue;
-      final snapshot = _snapshot(row);
-      final paths =
-          (record['source']['outputs'] as List?)?.cast<String?>() ?? [p.join(snapshot.savePath, snapshot.name)];
-      final lengths = (record['lengths'] as List?)?.cast<int>() ?? [snapshot.totalSize];
-      final ids = (record['file_ids'] as List?)?.cast<int>();
-      for (final (index, output) in paths.indexed) {
-        if (output == null) continue;
-        final size = lengths[index];
-        owners[output] = (
-          key: snapshot.key,
-          index: snapshot.key.keyType == kKeyTypeBt ? (ids?[index] ?? index) : -1,
-          size: size,
-          done: row['view']['task']['download'] == 'Completed'
-              ? size
-              : paths.length == 1
-              ? snapshot.totalDone
-              : null,
-        );
+    final current = outputComparisonPath(await Directory(path).resolveSymbolicLinks());
+    for (final snapshot in await list()) {
+      final root = outputComparisonPath(snapshot.savePath);
+      final top = p.join(root, snapshot.name);
+      if (snapshot.key.keyType != kKeyTypeBt) {
+        if (p.equals(current, root)) {
+          owners[top] = (key: snapshot.key, index: -1, size: snapshot.totalSize, done: snapshot.totalDone);
+        }
+        continue;
+      }
+      // 只有打开种子实际所在的文件夹才请求文件明细。未解析磁链没有对应输出。
+      if (snapshot.status == TaskStatus.resolving) continue;
+      if (snapshot.isDirectory ? !p.equals(current, top) && !p.isWithin(top, current) : !p.equals(current, root)) {
+        continue;
+      }
+      final row = await _inspect(snapshot.key.kernelId!);
+      if (row == null) continue;
+      for (final file in _details(row).files) {
+        final output = outputComparisonPath(file.fullPath);
+        if (p.equals(current, p.dirname(output))) {
+          owners[output] = (key: snapshot.key, index: file.fileIndex, size: file.totalSize, done: file.totalDone);
+        }
       }
     }
     return readDirectory(path, owners);
@@ -429,38 +412,59 @@ class KernelTasks {
   Future<DwResult<TaskDetails>> detail(TaskKey key) async {
     final id = key.kernelId;
     if (id == null || key.clientId != clientId) return const DwResult(code: 3, message: '任务标识无效');
-    return http.call('v1/tasks/detail', taskRef(id), (data) {
-      final record = _records[id];
-      final row = _object(data);
-      final snapshot = _snapshot(row, detail: true);
-      final source = record?['source'] as JsonObject?;
-      final paths = (source?['outputs'] as List?)?.cast<String?>() ?? const [];
-      final sizes = (record?['lengths'] as List?)?.cast<int>() ?? const [];
-      final files = <TaskFile>[];
-      final ids = (record?['file_ids'] as List?)?.cast<int>();
-      for (final (index, path) in paths.indexed) {
-        if (path == null) continue;
-        final done = row['view']['task']['download'] == 'Completed'
-            ? sizes[index]
-            : paths.length == 1
-            ? snapshot.totalDone
-            : null;
-        files.add(
-          localFile(
-            path,
-            sizes[index],
-            index: ids?[index] ?? index,
-            done: done,
-            relative: p.relative(path, from: snapshot.savePath),
-          ),
-        );
+    try {
+      final row = await _inspect(id);
+      if (row == null) return const DwResult(code: 3, message: '任务已移除');
+      return _decodeDetail(row);
+    } on EngineRequestError catch (error) {
+      return DwResult(code: error.code, message: error.message);
+    }
+  }
+
+  DwResult<TaskDetails> _decodeDetail(JsonObject row) {
+    try {
+      return DwResult(code: 0, data: _details(row));
+    } on FormatException {
+      return const DwResult(code: 1, message: '任务详情数据无效');
+    } on TypeError {
+      return const DwResult(code: 1, message: '任务详情字段类型不匹配');
+    }
+  }
+
+  TaskDetails _details(JsonObject row) {
+    final record = row['display'] as JsonObject;
+    final snapshot = _snapshot(row, detail: true);
+    final paths = (record['outputs'] as List?)?.cast<String?>() ?? const [];
+    final sizes = (record['lengths'] as List?)?.cast<int>() ?? const [];
+    final ids = (record['file_ids'] as List?)?.cast<int>() ?? const [];
+    final verified = (record['verified_bytes'] as List?)?.cast<int?>();
+    if ((verified != null && verified.length != paths.length) ||
+        paths.length != sizes.length ||
+        paths.length != ids.length ||
+        ids.toSet().length != ids.length) {
+      throw const FormatException('任务文件映射不完整');
+    }
+    final files = <TaskFile>[];
+    for (final (index, path) in paths.indexed) {
+      final checked = verified?[index];
+      if (checked != null && (path == null || checked < 0 || checked > sizes[index])) {
+        throw const FormatException('文件校验进度无效');
       }
-      if (key.keyType != kKeyTypeBt && snapshot.savePath.isNotEmpty) {
-        files.add(
-          localFile(p.join(snapshot.savePath, snapshot.name), snapshot.totalSize, index: -1, done: snapshot.totalDone),
-        );
-      }
-      return (snapshot: snapshot, files: files, torrentPath: source?['torrent_path'] as String? ?? '');
-    });
+      if (path == null) continue;
+      final done = row['view']['task']['download'] == 'Completed'
+          ? sizes[index]
+          : paths.length == 1
+          ? snapshot.totalDone
+          : checked;
+      files.add(
+        localFile(path, sizes[index], index: ids[index], done: done, relative: relativeOutput(snapshot.savePath, path)),
+      );
+    }
+    if (snapshot.key.keyType != kKeyTypeBt && snapshot.savePath.isNotEmpty) {
+      files.add(
+        localFile(p.join(snapshot.savePath, snapshot.name), snapshot.totalSize, index: -1, done: snapshot.totalDone),
+      );
+    }
+    return (snapshot: snapshot, files: files);
   }
 }

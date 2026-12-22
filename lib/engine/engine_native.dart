@@ -11,21 +11,22 @@ import 'package:path/path.dart' as p;
 import '../diagnostics/windows_runtime.dart';
 import '../log_manager.dart';
 import 'engine_http.dart';
+import 'kernel_compatibility.dart';
 
 typedef _Start = Int32 Function(Pointer<Utf8>);
 
 /// 通过两个原生入口启停本机服务。启动成功后，任务操作都走 HTTP。
 class EngineHost {
-  DynamicLibrary? _library;
+  late final DynamicLibrary _library = _loadLibrary();
   late int _startAddress;
-  late void Function() _stop;
+  void Function()? _stop;
   String? runtime;
 
   void initialize() {
-    if (_library != null) return;
+    if (_stop != null) return;
     final DynamicLibrary library;
     try {
-      library = _loadLibrary();
+      library = _library;
     } catch (error) {
       // 系统加载器的错误可能包含完整安装路径。
       final override = Platform.environment['DW_LIB_PATH']?.isNotEmpty == true;
@@ -34,11 +35,18 @@ class EngineHost {
     }
     if (!library.providesSymbol('engine_start') || !library.providesSymbol('engine_stop')) {
       LogManager.instance.e('[引擎] 缺少 engine_start 或 engine_stop，请检查库版本 abi=${Abi.current()}');
-      throw StateError('下载库缺少 HTTP 引擎入口，请同步当前 Rust 构建产物并重新构建 App');
+      throw const KernelCompatibilityError();
     }
-    _startAddress = library.lookup<NativeFunction<_Start>>('engine_start').address;
+    // 只发送固定探测串，不传令牌和数据目录。返回值超出端口范围，旧库的 -3 不能视为成功。
+    final entry = library.lookup<NativeFunction<_Start>>('engine_start');
+    final probe = entry.asFunction<int Function(Pointer<Utf8>)>();
+    final reply = using((arena) => probe('{"probe":"kernel"}'.toNativeUtf8(allocator: arena)));
+    if (reply != 65536 + kernelApiVersion) {
+      LogManager.instance.e('[引擎] 内核接口不兼容 expected=$kernelApiVersion reply=$reply abi=${Abi.current()}');
+      throw const KernelCompatibilityError();
+    }
+    _startAddress = entry.address;
     _stop = library.lookupFunction<Void Function(), void Function()>('engine_stop');
-    _library = library;
     if (Platform.isWindows) runtime = windowsRuntime(library);
   }
 
@@ -50,7 +58,7 @@ class EngineHost {
     final json = jsonEncode({...config, 'auth_token': token});
     final port = await _start(_startAddress, json);
     // engine_start 成功返回回环端口，失败返回负错误码。
-    if (port <= 0) {
+    if (port <= 0 || port > 65535) {
       LogManager.instance.e('[引擎] engine_start 失败 code=$port');
       throw StateError('本机下载服务启动失败 (code=${-port})');
     }
@@ -72,7 +80,7 @@ class EngineHost {
   });
 
   void stop() {
-    if (_library != null) _stop();
+    _stop?.call();
   }
 
   static DynamicLibrary _loadLibrary() {

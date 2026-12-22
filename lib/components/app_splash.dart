@@ -105,7 +105,9 @@ class _AppSplashState extends State<AppSplash> {
 
 /// 启动失败时还没有挂载首页的 Navigator，重试直接交给应用入口。
 class StartupFailure extends StatelessWidget {
-  const StartupFailure({super.key, required this.proxyError, required this.onRetry});
+  const StartupFailure({super.key, this.kernelError, required this.proxyError, required this.onRetry});
+
+  final String? kernelError;
 
   final String? proxyError;
   final void Function({required bool disableProxy}) onRetry;
@@ -119,6 +121,10 @@ class StartupFailure extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (kernelError case final message?) ...[
+                Text(message, textAlign: TextAlign.center),
+                const SizedBox(height: 12),
+              ],
               if (proxyError case final message?) ...[
                 const Text('代理设置无效，下载器未启动', textAlign: TextAlign.center),
                 const SizedBox(height: 6),

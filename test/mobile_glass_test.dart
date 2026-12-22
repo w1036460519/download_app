@@ -22,11 +22,11 @@ class _SlowParser extends Fake implements DownloadTaskHandler {
   final done = Completer<void>();
   bool started = false;
   @override
-  Future<({String infoHash, String name, List<TaskFile> files})?> prepareTorrentFile(String path) async {
+  Future<({String fileFingerprint, String name, List<TaskFile> files})?> prepareTorrentFile(String path) async {
     started = true;
     await done.future;
     return (
-      infoHash: 'demo',
+      fileFingerprint: 'demo',
       name: 'demo',
       files: const [TaskFile(fileIndex: 0, name: 'a.jpg', path: 'a.jpg', totalSize: 5)],
     );
@@ -245,6 +245,9 @@ void main() {
     tester.view.viewInsets = FakeViewPadding(bottom: 300 * tester.view.devicePixelRatio);
     await tester.pumpAndSettle();
     expect(find.text('已解析 1 个链接'), findsOneWidget);
+    await tester.enterText(field, Uri.encodeComponent('https://example.org/demo.zip'));
+    await tester.pumpAndSettle();
+    expect(find.text('开始下载（1）'), findsOneWidget);
     await tester.enterText(field, 'ed2k://|file|sample.bin|26|D79E1C308AA5BBCDEEA8ED63DF412DA9|/');
     await tester.pumpAndSettle();
     expect(find.textContaining('ED2K 暂无来源'), findsOneWidget);

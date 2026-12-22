@@ -7,7 +7,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import '../download_space.dart';
 import '../engine/download_task_handler.dart';
 import '../engine/engine_config.dart';
-import '../engine/models/task_file.dart';
+import '../engine/kernel_tasks.dart' show TorrentPreview;
 import '../settings_manager.dart';
 import '../utils/app_colors.dart';
 import '../utils/format_util.dart';
@@ -45,15 +45,7 @@ class _AddTaskState extends State<AddTask> {
     for (final String line in text.split(RegExp(r'\r\n?|\n'))) {
       final String link = line.trim();
       if (link.isEmpty) continue;
-      if (link.toLowerCase().startsWith('ed2k://|file|')) {
-        links.add(link);
-        continue;
-      }
-      final Uri? uri = Uri.tryParse(link);
-      if (uri != null &&
-          (uri.scheme == 'magnet' || ((uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty))) {
-        links.add(link);
-      }
+      links.add(link);
     }
     final hint = EngineConfig.instance.sourceHint(links);
     final changed = links.length != _links.length || _message != null || _sourceHint != hint;
@@ -106,7 +98,8 @@ class _AddTaskState extends State<AddTask> {
       }
       // 部分成功时保留失败链接，供用户检查或重试。
       _controller.text = failed.join('\n');
-      setState(() => _message = '已成功添加 $added 个任务');
+      _parseLinks(_controller.text);
+      setState(() => _message = '已添加 $added 个任务，另有 ${failed.length} 个链接添加失败');
     } catch (error) {
       if (mounted) setState(() => _message = '添加失败：$error');
     } finally {
@@ -129,7 +122,7 @@ class _AddTaskState extends State<AddTask> {
       _busy = true;
       _message = null;
     });
-    ({String infoHash, String name, List<TaskFile> files})? parsed;
+    TorrentPreview? parsed;
     try {
       final XFile? file =
           await (widget.pickTorrent?.call() ??
@@ -182,7 +175,7 @@ class _AddTaskState extends State<AddTask> {
         final ok = await (widget.handler ?? DownloadTaskHandler.instance).addTorrentFiles(
           savePath: directory,
           torrentFile: file.path,
-          infoHash: torrent.infoHash,
+          preview: torrent,
           fileIndexes: selected.map((f) => f.fileIndex).toList(),
         );
         if (ok) unawaited(DownloadSpace.refresh(directory));

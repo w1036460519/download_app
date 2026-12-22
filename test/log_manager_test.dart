@@ -33,7 +33,7 @@ void main() {
         _LoopbackOverrides(),
       );
       try {
-        final reply = await api.call<void>('v1/bt/files', {'torrent_path': '${root.path}/hidden.torrent'}, (_) {});
+        final reply = await api.call<void>('v1/bt/preview', {'torrent_path': '${root.path}/hidden.torrent'}, (_) {});
         expect(reply.isSuccess, isFalse);
       } finally {
         api.close();

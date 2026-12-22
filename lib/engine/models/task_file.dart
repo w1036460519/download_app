@@ -31,6 +31,7 @@ class TaskFile {
     required this.path,
     required this.totalSize,
     this.fullPath = '',
+    this.resolvedParent,
     this.modifiedAtMs,
     this.createdAtMs,
     this.playbackPositionMs = 0,
@@ -53,6 +54,9 @@ class TaskFile {
 
   /// 下载设备上的实际路径。预览种子时还没分配保存位置，留空。
   final String fullPath;
+
+  /// 目录浏览时记录的真实父目录。确认删除时防止入口链接发生改指。
+  final String? resolvedParent;
 
   /// 文件系统时间（Unix 毫秒），目录接口未提供时为 null。
   final int? modifiedAtMs;

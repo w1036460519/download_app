@@ -60,11 +60,66 @@ void main() {
     task.httpStatus = 403;
     expect(task.failureReason(null), 'HTTP 403，服务器拒绝访问');
     final request = Completer<DwResult<TaskDetails>>();
-    await tester.pumpWidget(CupertinoApp(home: DownloadDetailPage(task: task, readTask: (_) => request.future)));
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: DownloadDetailPage(task: task, readTask: (_) => request.future),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text('继续'), findsOneWidget);
     expect(find.text('暂停'), findsNothing);
   });
+
+  for (final desktop in [true, false]) {
+    testWidgets('${desktop ? "桌面" : "移动端"}详情仅排队和解析时显示等待原因，优先采用最新快照', (tester) async {
+      const key = TaskKey(clientId: 'test', keyType: kKeyTypeBt, naturalKey: 'link', kernelId: (1, 1));
+      final task = DownloadTask(key: key, savePath: '/Downloads', taskStatus: TaskStatus.queued, statusHint: '等待联网');
+      addTearDown(task.dispose);
+      String? hint;
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: DownloadDetailPage(
+            task: task,
+            onCollapse: desktop ? () {} : null,
+            readTask: (_) async {
+              final snapshot = TaskSnapshot(
+                key: key,
+                savePath: task.savePath,
+                name: 'demo',
+                status: task.taskStatus,
+                statusHint: hint,
+                totalSize: 1024,
+                totalDone: 700,
+                verifiedBytes: 600,
+                recoverableBytes: 500,
+                sessionDownload: 800,
+                sessionUpload: 300,
+                downloadRate: 0,
+                uploadRate: 0,
+                createdAtMs: 1,
+                isDelete: false,
+              );
+              return DwResult(code: 0, data: (snapshot: snapshot, files: const []));
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('等待联网'), findsWidgets);
+      for (final text in ['已校验', '600 B', '可恢复', '500 B', '本次正文 ↓', '800 B', '本次正文 ↑', '300 B']) {
+        expect(find.text(text), findsOneWidget);
+      }
+      hint = '准备文件';
+      task.taskStatus = TaskStatus.resolving;
+      await tester.pumpAndSettle();
+      expect(find.textContaining('准备文件'), findsWidgets);
+      expect(find.textContaining('等待联网'), findsNothing);
+      task.taskStatus = TaskStatus.paused;
+      await tester.pumpAndSettle();
+      expect(find.textContaining('准备文件'), findsNothing);
+      expect(find.textContaining('暂停'), findsWidgets);
+    });
+  }
 
   test('只有哈希时不展示下载链接，收到磁力链接后可复制', () {
     final task = DownloadTask(
@@ -95,6 +150,7 @@ void main() {
       key: TaskKey(clientId: 'demo', keyType: kKeyTypeHttp, naturalKey: 'https://example.org/$id'),
       savePath: '/Downloads',
       rootName: id,
+      downloadRate: 10,
       totalSize: 100,
     );
     final first = task('first');
@@ -128,7 +184,7 @@ void main() {
         modifiedAtMs: index + 1,
         isDelete: false,
       );
-      requests[index].complete(DwResult(code: 0, data: (snapshot: snapshot, files: const [], torrentPath: '')));
+      requests[index].complete(DwResult(code: 0, data: (snapshot: snapshot, files: const [])));
     }
 
     await show(first);
@@ -149,6 +205,10 @@ void main() {
     expect(find.text('stale.zip'), findsNothing);
     expect(find.text('next-v2.zip'), findsWidgets);
 
+    next.expireRates();
+    await tester.pump();
+    expect(next.downloadRate, 0);
+    expect(requests, hasLength(3));
     next.totalDone = 30;
     await tester.pumpWidget(const SizedBox.shrink());
     respond(3, next, 'closed.zip');

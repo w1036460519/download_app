@@ -43,7 +43,7 @@ jobs:
       actions: write
     uses: ./.github/workflows/desktop-universal.yml
     secrets:
-      ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+      COMMAND: ${{ secrets.COMMAND }}
     with:
       target: ${{ matrix.target }}
       upload_artifacts: ${{ inputs.upload_artifacts }}
@@ -84,7 +84,7 @@ jobs:
         run: python -m unittest discover -s scripts
       - name: Fetch native libraries
         env:
-          GITHUB_TOKEN: ${{ secrets.ENGINE_TOKEN || github.token }}
+          COMMAND: ${{ secrets.COMMAND }}
           ENGINE_REPO: ${{ vars.ENGINE_REPO }}
           ENGINE_TAG: ${{ vars.ENGINE_TAG }}
         run: python scripts/fetch_native_libs.py --platform ${{ matrix.target }} ${{ matrix.target == 'ios' && '--arch arm64' || '' }}
@@ -94,7 +94,7 @@ jobs:
         if: matrix.target == 'macos'
         env:
           DW_LIB_PATH: ${{ github.workspace }}/build/macos/Build/Products/Release/download_app.app/Contents/Frameworks/download-kernel-macos-universal.dylib
-        run: flutter test --concurrency=1 test/startup_ffi_test.dart test/rust_ffi_test.dart test/p2p_ffi_test.dart
+        run: flutter test --concurrency=1 test/kernel_preflight_test.dart test/kernel_journal_ffi_test.dart test/startup_ffi_test.dart test/rust_ffi_test.dart test/p2p_ffi_test.dart
       - uses: actions/upload-artifact@v7.0.2
         if: inputs.upload_artifacts
         with:

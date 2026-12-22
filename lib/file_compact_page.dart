@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path/path.dart' as p;
 
+import 'components/browser_file_deletion.dart';
 import 'components/file_import_card.dart';
 import 'components/file_operations.dart';
 import 'components/list_selection_checkbox.dart';
@@ -208,6 +209,12 @@ class _FileCompactPageState extends State<FileCompactPage> {
 
   Future<void> _deleteFiles(List<TaskFile> selected) async {
     if (kIsWeb || selected.isEmpty || _deleting || FileImport.instance.busy.value) return;
+    final directory = p.normalize(widget.directory ?? SettingsManager.instance.effectiveDownloadPath);
+    final resolvedRoot = selected.first.resolvedParent;
+    if (resolvedRoot == null) {
+      _load();
+      return;
+    }
     final navigator = Navigator.of(context, rootNavigator: true);
     final bool? confirmed = await GlassDialog.show<bool>(
       context: context,
@@ -222,47 +229,22 @@ class _FileCompactPageState extends State<FileCompactPage> {
         ),
       ],
     );
-    if (confirmed != true || !mounted) return;
-    setState(() => _deleting = true);
-    final List<String> failures = [];
-    final String directory = p.normalize(widget.directory ?? SettingsManager.instance.effectiveDownloadPath);
-    for (final TaskFile file in selected) {
-      final String path = p.normalize(file.fullPath);
-      if (file.taskKey != null ||
-          _tasks.tasks.any((t) {
-            if (t.key?.kernelId == null || t.savePath.isEmpty) return false;
-            final target = p.join(t.savePath, t.name);
-            return p.equals(path, target) ||
-                (file.isDirectory && p.isWithin(path, target)) ||
-                (t.isDirectory && p.isWithin(target, path));
-          })) {
-        failures.add('${file.name} 仍属于下载任务，请从任务列表删除');
-        continue;
-      }
-      if (!p.isAbsolute(path) || !p.equals(p.dirname(path), directory)) {
-        failures.add('${file.name}：位置已变更');
-        continue;
-      }
-      try {
-        // 删除符号链接本身，避免递归删除链接指向的目录。
-        switch (await FileSystemEntity.type(path, followLinks: false)) {
-          case FileSystemEntityType.directory:
-            await Directory(path).delete(recursive: true);
-          case FileSystemEntityType.file:
-            await File(path).delete();
-          case FileSystemEntityType.link:
-            await Link(path).delete();
-          case FileSystemEntityType.notFound:
-            break;
-          default:
-            failures.add('${file.name}：不支持删除此类型');
-            continue;
-        }
-        _selectedPaths.remove(file.fullPath);
-      } on FileSystemException catch (error) {
-        failures.add('${file.name}：${error.osError?.message ?? '删除失败'}');
-      }
+    if (confirmed != true ||
+        !mounted ||
+        _deleting ||
+        FileImport.instance.busy.value ||
+        _loadedPath == null ||
+        !p.equals(directory, _loadedPath!)) {
+      return;
     }
+    setState(() => _deleting = true);
+    final failures = await deleteBrowserFiles(
+      directory,
+      selected,
+      resolvedRoot: resolvedRoot,
+      permanent: selected.map((file) => file.fullPath).toSet(),
+      directChildrenOnly: true,
+    );
     if (!mounted) return;
     _deleting = false;
     if (failures.isEmpty && _selecting) _setSelecting(false);

@@ -102,14 +102,39 @@ class ProxySettings {
   }
 }
 
-/// 设置页和启动恢复共用校验规则。
+/// 与 Rust tracker::wire 对齐。最终的地址策略、去重和容量由具体任务判定。
+const maxTrackers = 512;
+const _reservedTrackerParams = {
+  'info_hash',
+  'peer_id',
+  'port',
+  'uploaded',
+  'downloaded',
+  'left',
+  'compact',
+  'event',
+  'key',
+  'trackerid',
+  'numwant',
+  'no_peer_id',
+  'ip',
+};
+
 bool isValidTracker(String value) {
-  if (RegExp(r'[\s\x00-\x1f\x7f-\x9f]').hasMatch(value)) return false;
-  final uri = Uri.tryParse(value);
-  return uri != null &&
-      const {'udp', 'http', 'https'}.contains(uri.scheme) &&
-      uri.host.isNotEmpty &&
-      (!uri.hasPort || (uri.port >= 1 && uri.port <= 65535));
+  if (value.length > 4096 || RegExp(r'[\s\x00-\x1f\x7f-\x9f]').hasMatch(value)) return false;
+  try {
+    final uri = Uri.parse(value);
+    return const {'udp', 'http', 'https'}.contains(uri.scheme) &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty &&
+        !uri.hasFragment &&
+        (uri.scheme != 'udp' || uri.hasPort) &&
+        (!uri.hasPort || (uri.port >= 1 && uri.port <= 65535)) &&
+        utf8.encode(uri.toString()).length <= 4096 &&
+        !uri.queryParametersAll.keys.any((key) => _reservedTrackerParams.contains(key.toLowerCase()));
+  } on FormatException {
+    return false;
+  }
 }
 
 /// 设置写入以管理服务的回执为准。
@@ -125,7 +150,7 @@ class EngineConfig extends ChangeNotifier {
 
   LocalStore? _prefs;
 
-  /// 引擎在此目录下保存数据库、日志和种子。下载文件另存到任务指定的目录。
+  /// 引擎和日志使用同一应用文档目录下的 application/db 和 application/logs。下载文件另存到任务指定的目录。
   String? _documentsDir;
 
   /// 下载并发数固定为 20。
@@ -240,6 +265,7 @@ class EngineConfig extends ChangeNotifier {
 
   Future<void> saveTrackers(List<String> trackers) async {
     final updated = List<String>.unmodifiable(trackers.map((s) => s.trim()).where((s) => s.isNotEmpty).toSet());
+    if (updated.length > maxTrackers) throw const FormatException('最多可设置 $maxTrackers 个 Tracker');
     if (!updated.every(isValidTracker)) throw const FormatException('Tracker 地址无效');
     if (listEquals(_trackers, updated)) return;
     // 保存按钮等待引擎确认，避免窗口已经关闭，后台才发现配置无法应用。
@@ -258,12 +284,11 @@ class EngineConfig extends ChangeNotifier {
 
     // 浏览器连接已运行的引擎，工作目录由服务端确定。
     final documents = kIsWeb ? '/' : (await getApplicationDocumentsDirectory()).path;
-    // 应用支持目录与用户可见的下载目录分开，来源记录可能包含有时效的签名链接。
-    _documentsDir = kIsWeb ? '/' : (await getApplicationSupportDirectory()).path;
+    _documentsDir = documents;
     await PlaybackHistory.instance.initialize(documents);
 
     _trackers = List.unmodifiable(
-      (prefs.getTrackers() ?? const <String>[]).map((s) => s.trim()).where(isValidTracker).toSet(),
+      (prefs.getTrackers() ?? const <String>[]).map((s) => s.trim()).where(isValidTracker).toSet().take(maxTrackers),
     );
     _seedRatioLimit = (prefs.getSeedRatioLimit() ?? 0).clamp(0, 10);
     _seedingEnabled = prefs.getSeedingEnabled() ?? true;
