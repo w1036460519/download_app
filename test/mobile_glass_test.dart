@@ -22,10 +22,13 @@ class _SlowParser extends Fake implements DownloadTaskHandler {
   final done = Completer<void>();
   bool started = false;
   @override
-  Future<({String fileFingerprint, String name, List<TaskFile> files})?> prepareTorrentFile(String path) async {
+  Future<({List<int>? bytes, String fileFingerprint, String name, List<TaskFile> files})?> prepareTorrentFile(
+    String path,
+  ) async {
     started = true;
     await done.future;
     return (
+      bytes: null,
       fileFingerprint: 'demo',
       name: 'demo',
       files: const [TaskFile(fileIndex: 0, name: 'a.jpg', path: 'a.jpg', totalSize: 5)],
@@ -139,7 +142,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(CupertinoIcons.gear).hitTestable());
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(CupertinoIcons.arrow_down_circle).hitTestable());
+    final tasksTab = find.descendant(
+      of: find.byType(GlassTabBar),
+      matching: find.byIcon(CupertinoIcons.arrow_down_circle),
+    );
+    await tester.tap(tasksTab.hitTestable());
     await tester.pumpAndSettle();
     expect(controller().offset, closeTo(100, 0.1));
   });
@@ -189,7 +196,9 @@ void main() {
     const key = TaskKey(clientId: 'test', keyType: kKeyTypeLocal, naturalKey: 'detail');
     final task = DownloadTask(key: key, savePath: '/Downloads', rootName: 'demo.zip', totalSize: 100);
     addTearDown(task.dispose);
-    await tester.pumpWidget(CupertinoApp(home: DownloadDetailPage(task: task)));
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(CupertinoApp(navigatorKey: navigator, home: const SizedBox()));
+    navigator.currentState!.push(CupertinoPageRoute<void>(builder: (_) => DownloadDetailPage(task: task)));
     await tester.pumpAndSettle();
     final details = find.byType(CustomScrollView);
     expect(details, findsOneWidget);
@@ -207,6 +216,9 @@ void main() {
     expect(find.text('保存路径'), findsOneWidget);
     expect(bar().scrollController, same(scroll));
     expect(scroll.hasClients, isTrue);
+    await tester.tap(find.byIcon(CupertinoIcons.back).hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(DownloadDetailPage), findsNothing);
   });
 
   testWidgets('添加任务从底部展开，键盘出现时保留已输入的链接，关闭后回到原页', (tester) async {

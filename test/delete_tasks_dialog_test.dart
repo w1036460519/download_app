@@ -7,7 +7,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   for (final desktop in [true, false]) {
-    testWidgets('${desktop ? '桌面端' : '移动端'} 移除任务默认保留文件，清理范围须明确确认', (tester) async {
+    testWidgets('${desktop ? '桌面端' : '移动端'} 移除任务默认保留文件，勾选后不显示额外说明', (tester) async {
       await tester.pumpWidget(const CupertinoApp(home: Center(child: Text('demo'))));
       final context = tester.element(find.text('demo'));
       final confirm = desktop ? confirmDesktopTaskDeletion : confirmTaskDeletion;
@@ -23,7 +23,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('同时删除文件'));
       await tester.pumpAndSettle();
-      expect(warning, findsOneWidget);
+      expect(warning, findsNothing);
       await tester.tap(find.text('删除'));
       await tester.pumpAndSettle();
       expect(await purge, isTrue);
@@ -32,7 +32,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('同时删除文件'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('任务仍会移除'), findsOneWidget);
+      expect(warning, findsNothing);
       await tester.tap(find.text('同时删除文件'));
       await tester.pumpAndSettle();
       expect(warning, findsNothing);

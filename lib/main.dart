@@ -11,6 +11,7 @@ import 'components/app_splash.dart';
 import 'diagnostics/render_diagnostics.dart';
 import 'download_space.dart';
 import 'engine/download_task_handler.dart';
+import 'engine/download_engine_binding.dart' show DownloadEngineBinding;
 import 'engine/engine_config.dart';
 import 'engine/kernel_compatibility.dart';
 import 'log_manager.dart';
@@ -25,8 +26,8 @@ void main() {
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks(['Animated Noto Emoji'], await rootBundle.loadString('assets/zodiac/CREDITS.txt'));
   });
-  // 使用各组件的默认画质，不根据帧耗时动态降级。
-  runApp(LiquidGlassWidgets.wrap(child: MyApp(startupClock: startupClock)));
+  // 持续渲染压力下优先减弱滚动边缘模糊，再按需降低玻璃画质。
+  runApp(LiquidGlassWidgets.wrap(adaptiveQuality: true, child: MyApp(startupClock: startupClock)));
 }
 
 class MyApp extends StatefulWidget {
@@ -41,6 +42,7 @@ class MyApp extends StatefulWidget {
 class _MyAppState extends State<MyApp> {
   late final AppLifecycleListener _lifecycleListener;
   bool _exiting = false;
+  bool _wasHidden = false;
   final _diagnostics = RenderDiagnostics();
   late Future<void> _ready;
 
@@ -76,8 +78,14 @@ class _MyAppState extends State<MyApp> {
       unawaited(_prewarmGlass());
     });
     _lifecycleListener = AppLifecycleListener(
+      onHide: () => _wasHidden = true,
       onResume: () {
-        if (!_exiting) NetworkManager.instance.refresh();
+        if (_exiting) return;
+        NetworkManager.instance.refresh();
+        if (_wasHidden) {
+          _wasHidden = false;
+          DownloadEngineBinding.resumeTaskEvents();
+        }
       },
       onExitRequested: () async {
         if (!_exiting) {

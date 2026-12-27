@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -40,9 +42,12 @@ class LocalVideoPlayer extends StatefulWidget {
   final int initialIndex;
   final List<TaskKey?> taskKeys;
 
+  static bool get available =>
+      !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
+
   static bool supportsFile(TaskFile file) {
     final name = file.name.toLowerCase();
-    return !file.isDirectory && (name.endsWith('.mp4') || name.endsWith('.mp3'));
+    return available && !file.isDirectory && file.selected != false && (name.endsWith('.mp4') || name.endsWith('.mp3'));
   }
 
   static Future<String?> open(
@@ -51,7 +56,7 @@ class LocalVideoPlayer extends StatefulWidget {
     Iterable<TaskFile> playlist = const [],
     TaskKey? Function(TaskFile)? taskKeyFor,
   }) async {
-    if (!Platform.isIOS && !Platform.isAndroid) return '此平台暂不支持视频播放';
+    if (!available) return '此平台暂不支持视频播放';
     if (!supportsFile(file)) return '仅支持播放 MP4 和 MP3 文件';
     final files = <TaskFile>[
       for (final item in playlist)
@@ -64,7 +69,7 @@ class LocalVideoPlayer extends StatefulWidget {
     } else {
       files[index] = file;
     }
-    final taskKeys = [for (final item in files) taskKeyFor?.call(item)];
+    final taskKeys = [for (final item in files) taskKeyFor?.call(item) ?? item.taskKey];
     // 路由的 builder 会随旋转重新构建，必须在 push 前记录入口方向。
     final initialOrientation = MediaQuery.orientationOf(context);
     await Navigator.of(context).push<void>(
@@ -119,7 +124,7 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
   _Panel _panelContent = _Panel.playlist;
   double _speed = 1;
   final _brightness = ValueNotifier(0.5);
-  final _volume = ValueNotifier(Platform.isIOS ? 1.0 : 0.5);
+  final _volume = ValueNotifier(!kIsWeb && Platform.isIOS ? 1.0 : 0.5);
   final _playback = ValueNotifier((playing: false, duration: Duration.zero));
   final _buffering = ValueNotifier(false);
   final _seekMs = ValueNotifier<double?>(null);
@@ -171,7 +176,7 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
   Future<void> _readLevels() => _run(() async {
     final revision = _levelRevision;
     final brightness = await _levels.invokeMethod<double>('brightness');
-    final volume = Platform.isAndroid ? await _levels.invokeMethod<double>('volume') : null;
+    final volume = !kIsWeb && Platform.isAndroid ? await _levels.invokeMethod<double>('volume') : null;
     if (!mounted || _closing || revision != _levelRevision) return;
     if (brightness != null) _brightness.value = brightness.clamp(0.0, 1.0);
     if (volume != null) _volume.value = volume.clamp(0.0, 1.0);
@@ -201,22 +206,24 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
       await _session.released;
       if (!_current(request)) return;
       final file = widget.files[index];
-      if (file.totalSize <= 0) {
+      final taskKey = widget.taskKeys[index];
+      if (file.totalSize <= 0 && taskKey == null) {
         _fail('播放文件为空');
         return;
       }
-      final taskKey = widget.taskKeys[index];
-      final partial = (taskKey != null || file.taskId != null) && (file.totalDone ?? 0) < file.totalSize;
-      if (partial && (taskKey?.keyType != kKeyTypeBt || file.fileIndex < 0 || file.selected == false)) {
-        _fail(file.selected == false ? '请先将文件加入下载' : '文件尚未下载完成');
+      final url = DownloadEngineBinding.media(taskKey, file.fileIndex);
+      if (url == null && (taskKey != null || file.taskId != null)) {
+        _fail('任务播放服务暂不可用');
         return;
       }
-      if (file.fullPath.isEmpty || !await File(file.fullPath).exists()) {
+      if (url == null && (kIsWeb || file.fullPath.isEmpty || !await File(file.fullPath).exists())) {
         if (_current(request)) _fail('本地文件尚未就绪');
         return;
       }
       if (!_current(request)) return;
-      final video = VideoPlayerController.file(File(file.fullPath));
+      final video = url == null
+          ? VideoPlayerController.file(File(file.fullPath))
+          : VideoPlayerController.networkUrl(url);
       _session.attach(video);
       await video.initialize().timeout(const Duration(seconds: 45));
       if (!_current(request)) return;
@@ -234,7 +241,7 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
       if (!_current(request)) return;
 
       // iOS 仅调节播放器音量，换片时在出声前继承上一次的设置。
-      if (Platform.isIOS && _volume.value != 1) {
+      if (!kIsWeb && Platform.isIOS && _volume.value != 1) {
         await _run(() => video.setVolume(_volume.value));
         if (!_current(request)) return;
       }
@@ -471,7 +478,7 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
         if (_closing) return;
         if (brightness) {
           await _levels.invokeMethod<void>('setBrightness', _brightness.value);
-        } else if (Platform.isAndroid) {
+        } else if (!kIsWeb && Platform.isAndroid) {
           await _levels.invokeMethod<void>('setVolume', _volume.value);
         } else if (_video?.value.isInitialized ?? false) {
           await _video!.setVolume(_volume.value);
@@ -655,7 +662,7 @@ class _LocalVideoPlayerState extends State<LocalVideoPlayer> with WidgetsBinding
         ),
       ),
     );
-    if (!Platform.isAndroid && !Platform.isIOS) return page;
+    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return page;
     // 依据实际窗口方向，避免系统拒绝旋转时误隐藏状态栏。
     return ViewerSystemBars.video(fullscreen: landscape && !_closing, child: page);
   }

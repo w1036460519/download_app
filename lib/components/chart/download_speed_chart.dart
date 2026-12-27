@@ -34,8 +34,7 @@ class DownloadSpeedChart extends StatefulWidget {
 }
 
 class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
-  static const _capacity = 50;
-  static const _totalSlots = _capacity * 2;
+  static const _liveWindow = 50;
   late List<double> _values;
   late List<double> _uploads;
   Widget? _chart;
@@ -72,11 +71,9 @@ class _DownloadSpeedChartState extends State<DownloadSpeedChart> {
     final downloads = widget.samples;
     final uploads = widget.uploadSamples;
     double rateAt(List<double> series, int index) => index < series.length ? series[index] : -1;
-    // 前半段按进度归档，后半段右对齐。未知大小的任务可能只有实时采样。
-    final archived =
-        widget.completed && downloads.length == _totalSlots && downloads.take(_capacity).any((value) => value >= 0);
-    final end = archived ? _capacity : _totalSlots;
-    var start = end - _capacity;
+    // 采样按时间顺序返回，未填满时没有占位。完成后展示内核保留的整段历史。
+    final end = math.max(downloads.length, uploads.length);
+    var start = widget.completed ? 0 : math.max(0, end - _liveWindow);
     while (start < end && rateAt(downloads, start) < 0 && rateAt(uploads, start) < 0) {
       start++;
     }

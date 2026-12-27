@@ -8,7 +8,7 @@ Future<Set<String>> readOwnedPaths(EngineHttp http, List<String> paths) async {
   final owned = <String>{};
   for (var start = 0; start < paths.length; start += batchSize) {
     final batch = paths.sublist(start, min(start + batchSize, paths.length));
-    final flags = await http.read('v1/tasks/owned', {'paths': batch}, (value) {
+    final flags = await http.read('tasks/owned', {'paths': batch}, (value) {
       if (value is! List || value.length != batch.length || value.any((item) => item is! bool)) {
         throw const FormatException('文件归属响应无效');
       }

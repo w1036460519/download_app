@@ -109,11 +109,7 @@ class DownloadTaskHandler {
 
   List<DownloadTask> get tasks => TaskManager.instance.tasks;
 
-  Future<void> loadTasks() => DownloadEngineBinding.subscribeTasks(
-    _onProgressUpdate,
-    _reloadTasks,
-    onRatesExpired: (key) => TaskManager.instance[key]?.expireRates(),
-  );
+  Future<void> loadTasks() => DownloadEngineBinding.subscribeTasks(_onProgressUpdate, _reloadTasks);
 
   /// 用户主动刷新的快照与事件同步共用请求队列，避免旧响应覆盖新列表。
   Future<void> scanLocalFile() async {

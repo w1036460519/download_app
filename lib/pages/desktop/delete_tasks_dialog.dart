@@ -35,6 +35,7 @@ Future<bool?> _confirmDeletion(
       const shape = LiquidRoundedRectangle(borderRadius: 8);
       Widget action(String label, {bool destructive = false}) => Expanded(
         child: GlassButton.custom(
+          quality: GlassQuality.premium,
           height: 34,
           shape: shape,
           style: GlassButtonStyle.clear,
@@ -93,9 +94,12 @@ Future<bool?> _confirmDeletion(
                         ),
                       ],
                       const SizedBox(height: 20),
-                      Row(
-                        spacing: 10,
-                        children: [action('取消'), action(count == 1 ? '删除' : '删除 $count 项', destructive: true)],
+                      GlassBackdropGroup.hoisted(
+                        backdrop: const SizedBox.shrink(),
+                        overlay: Row(
+                          spacing: 10,
+                          children: [action('取消'), action(count == 1 ? '删除' : '删除 $count 项', destructive: true)],
+                        ),
                       ),
                     ],
                   ),

@@ -27,7 +27,7 @@ class HttpPartsCard extends StatelessWidget {
   static Widget _table(BuildContext context) {
     final parts = context.watch<List<HttpPart>>();
     final colors = AppColors(context);
-    final finished = parts.where((part) => part.downloaded == part.end - part.start).length;
+    final finished = parts.where((part) => part.completed).length;
     return Column(
       spacing: 12,
       children: [
@@ -47,9 +47,8 @@ class HttpPartsCard extends StatelessWidget {
   }
 
   static TableRow _part(AppColors colors, int number, HttpPart part) {
-    final size = part.end - part.start;
-    final percent = FormatUtil.fileProgress(part.downloaded, size);
-    final color = part.downloaded == size ? colors.success : colors.action;
+    final percent = part.awaitingSync ? '待同步' : FormatUtil.fileProgress(part.downloaded, part.size);
+    final color = part.completed ? colors.success : colors.action;
     return TableRow(
       children: [
         ExcludeSemantics(

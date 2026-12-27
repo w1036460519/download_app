@@ -6,19 +6,35 @@
   # 自动检测当前宿主平台并同步（macOS/Linux/Windows）
   python3 scripts/fetch_native_libs.py
 
-  # 同步全平台
+  # 同步全平台  正式版
   python3 scripts/fetch_native_libs.py --platform all
+
+  # 同步全平台  调试版
+  python3 scripts/fetch_native_libs.py --platform all --debug
+
+  # macOS
+  python3 scripts/fetch_native_libs.py --platform macos --debug
+
+  # iOS
+  python3 scripts/fetch_native_libs.py --platform ios --debug
+
+  # Android
+  python3 scripts/fetch_native_libs.py --platform android --debug
+
+  # Windows
+  python3 scripts/fetch_native_libs.py --platform windows --debug
+
+  # Linux
+  python3 scripts/fetch_native_libs.py --platform linux --debug
 
 
 用法模型（每次执行都会真实执行一次同步动作）：
 
 - 默认（无参数）  Release 模式：从 GitHub Release 下载当前宿主平台的库并覆盖安装。
-- --local [DIR]   调试模式：从本地引擎的 target/package 目录复制覆盖（默认取
-                  ../download_engine/target/package，可指定其他目录）。无网络依赖，
-                  引擎重编译后执行一次即完成同步。
+- --debug         下载 main 最近一次覆盖全部所选目标的成功调试构建，需要 COMMAND 的 Actions 读取权限。
 - --platform P    选择目标平台（auto / all / macos / ios / android / linux / windows），默认 auto。
 
-Release 下载只从环境变量 COMMAND 读取 GitHub 令牌。
+远程下载只从环境变量 COMMAND 读取 GitHub 令牌。
 公开仓库匿名可用；闭源后配置仅授予 Rust 引擎仓库只读（Contents: Read）的
 fine-grained PAT 即可，GitHub Actions 场景通过仓库 Secrets 注入环境变量。
 
@@ -50,7 +66,7 @@ ENGINE_REPO = os.environ.get("ENGINE_REPO") or "w1036460519/download_engine"
 
 # 平台 → 安装目标列表
 # asset : Release 资产名后缀（kernel-v{ver}-{asset}.tar.gz）
-# lib   : 压缩包/target/package 内的库文件名
+# lib   : 压缩包 内的库文件名
 # dest  : 相对 app 根目录的安装路径
 INSTALL_TARGETS: dict[str, list[dict[str, str]]] = {
     "macos": [
@@ -152,6 +168,8 @@ def gh_api(url: str, token: str | None, accept: str = "application/vnd.github+js
     except urllib.error.HTTPError as e:
         if e.code == 401:
             raise RuntimeError("GitHub 认证失败，请检查 COMMAND 是否有效") from e
+        if e.code in (403, 404) and "/actions/" in url and e.headers.get("X-RateLimit-Remaining") != "0":
+            raise RuntimeError(f"Actions 返回 {e.code}，请检查构建产物是否存在及 COMMAND 的 Actions 读取权限") from e
         if e.code == 404:
             raise RuntimeError(
                 "GitHub 返回 404，请检查仓库、版本或资产是否存在。"
@@ -178,7 +196,7 @@ def _validate_library(src: Path, name: str) -> None:
     if not src.stat().st_size:
         raise ValueError(f"下载引擎为空：{name}")
     with src.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
-        for symbol in (b"engine_start", b"engine_stop"):
+        for symbol in (b"engine_start", b"engine_stop", b"engine_get_port"):
             if data.find(symbol + b"\0") == -1:
                 raise ValueError(f"{name} 缺少 {symbol.decode()}，请同步支持 HTTP 接口的引擎版本")
 
@@ -229,24 +247,6 @@ def _stage_install() -> Iterator[Callable[[Path], Path]]:
             raise
 
 
-def install_file(src: Path, dest: Path) -> None:
-    with _stage_install() as stage:
-        shutil.copy2(src, stage(dest))
-
-
-def sync_from_local(app_root: Path, dist_dir: Path, targets: list[dict[str, str]]) -> None:
-    """--local 调试模式，按本次选中的全部目标同步。"""
-    with _stage_install() as stage:
-        for target in targets:
-            src = dist_dir / target["lib"]
-            if not src.is_file():
-                log("ERROR", f"本地产物缺失：{src}（请先构建 Rust 引擎并准备 target/package 目录）")
-                sys.exit(1)
-            shutil.copy2(src, stage(app_root / target["dest"]))
-    for target in targets:
-        log("OK", f"已同步 {target['dest']}（本地 target/package）")
-
-
 def find_engine_release(tag: str | None, token: str | None) -> dict:
     """本地和 CI 默认使用同一版本。缺失时直接报错，避免误装接口不兼容的库。"""
     if not tag:
@@ -262,9 +262,46 @@ def find_engine_release(tag: str | None, token: str | None) -> dict:
     return release
 
 
+def find_debug_build(targets: list[dict[str, str]], token: str | None) -> tuple[str, list[dict]]:
+    """只选同一次成功的手动调试构建，禁止跨提交拼装各平台的库。"""
+    if not token:
+        raise RuntimeError("拉取调试版需要配置 COMMAND，并授予引擎仓库 Actions 读取权限")
+    base = f"https://api.github.com/repos/{ENGINE_REPO}/actions"
+    names = {t["lib"] + ".tar.gz" for t in targets}
+    titles = {"Kernel debug / all"}
+    platforms = {t["asset"].split("-", 1)[0] for t in targets}
+    if len(platforms) == 1:
+        titles.add("Kernel debug / " + next(iter(platforms)))
+    # GitHub 按筛选条件最多返回 1000 次运行。
+    for page in range(1, 11):
+        url = (f"{base}/workflows/build.yml/runs?branch=main&event=workflow_dispatch"
+               f"&status=success&per_page=100&page={page}")
+        runs = json.loads(gh_api(url, token))["workflow_runs"]
+        for run in runs:
+            if run["display_title"] not in titles:
+                continue
+            run_id = run["id"]
+            items = json.loads(gh_api(f"{base}/runs/{run_id}/artifacts?per_page=100", token))["artifacts"]
+            assets = {a["name"]: a for a in items if not a["expired"] and a["name"] in names}
+            if assets.keys() != names:
+                log("INFO", f"跳过调试构建 {run_id}，产物过期或缺少 " + ", ".join(sorted(names - assets.keys())))
+                continue
+            label = f"调试构建 {run_id}，提交 {run['head_sha'][:12]}"
+            log("INFO", label)
+            # archive: false 直接上传 tar.gz，REST 下载端点仍以 /zip 结尾。
+            return label, [dict(a, archive_download_url=f"{base}/artifacts/{a['id']}/zip") for a in assets.values()]
+        if len(runs) < 100:
+            break
+    raise RuntimeError("没有可用的调试版，请在 main 运行 Build Download Kernel，选择对应平台或 all，取消勾选发布")
+
+
 def _download_asset(asset: dict, token: str | None, library: str, staged: Path) -> None:
     """单次只保留一个压缩包，校验摘要和唯一成员后写到暂存目录。"""
-    body = gh_api(asset["url"], token, accept="application/octet-stream")
+    # Actions 的 /zip 用 GitHub API 默认请求头；Release 需要显式请求二进制内容。
+    if "archive_download_url" in asset:
+        body = gh_api(asset["archive_download_url"], token)
+    else:
+        body = gh_api(asset["url"], token, accept="application/octet-stream")
     if "sha256:" + hashlib.sha256(body).hexdigest() != asset.get("digest"):
         raise RuntimeError(f"{asset['name']} 缺少 SHA-256 或校验失败")
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as tar:
@@ -278,22 +315,29 @@ def _download_asset(asset: dict, token: str | None, library: str, staged: Path) 
 def sync_from_release(app_root: Path, release: dict, token: str | None,
                       targets: list[dict[str, str]]) -> None:
     """下载指定 Kernel Release 的全部选中资产，校验通过后统一安装。"""
-    assets = {a["name"]: a for a in release.get("assets", [])}
     tag = release["tag_name"]
-    missing = [t["asset"] for t in targets if f"{tag}-{t['asset']}.tar.gz" not in assets]
+    sync_assets(app_root, tag, release.get("assets", []), token, targets, release_tag=tag)
+
+
+def sync_assets(app_root: Path, label: str, items: list[dict], token: str | None,
+                targets: list[dict[str, str]], *, release_tag: str | None = None) -> None:
+    """两种来源仅附件命名不同，复用校验、暂存及整批回滚。"""
+    assets = {a["name"]: a for a in items}
+    names = [f"{release_tag}-{t['asset']}.tar.gz" if release_tag else t["lib"] + ".tar.gz"
+             for t in targets]
+    missing = [name for name in names if name not in assets]
     if missing:
-        raise RuntimeError("所选版本缺少平台 " + ", ".join(missing))
+        raise RuntimeError("所选版本缺少附件 " + ", ".join(missing))
 
     with _stage_install() as stage:
-        for target in targets:
-            asset_name = f"{tag}-{target['asset']}.tar.gz"
+        for target, asset_name in zip(targets, names):
             try:
                 _download_asset(assets[asset_name], token, target["lib"], stage(app_root / target["dest"]))
             except (KeyError, RuntimeError, tarfile.TarError, OSError, EOFError) as e:
                 log("ERROR", f"下载/解压 {asset_name} 失败：{e}")
                 sys.exit(1)
     for target in targets:
-        log("OK", f"已同步 {target['dest']}（{tag}）")
+        log("OK", f"已同步 {target['dest']}（{label}）")
 
 
 def detect_platform() -> str:
@@ -313,10 +357,9 @@ def main() -> None:
                         choices=["auto", "all", *INSTALL_TARGETS.keys()],
                         help="目标平台（auto=当前宿主，all=全部已配置平台）")
     parser.add_argument("--arch", choices=("x64", "arm64"), help="选择桌面库架构或仅同步 iOS 真机 arm64")
-    parser.add_argument("--local", nargs="?", const="", metavar="DIR",
-                        help="调试模式：从本地引擎的 target/package 目录复制覆盖（默认取 "
-                             "../download_engine/target/package，可指定其他目录）")
-    parser.add_argument("--tag", default=os.environ.get("ENGINE_TAG"), help="指定 Kernel Release tag（默认读取 .engine-version）")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--debug", action="store_true", help="从 main 最近成功且产物齐全的调试构建同步")
+    source.add_argument("--tag", default=os.environ.get("ENGINE_TAG"), help="指定 Kernel Release tag（默认读取 .engine-version）")
     args = parser.parse_args()
 
     app_root = Path(__file__).resolve().parent.parent
@@ -337,24 +380,23 @@ def main() -> None:
     targets = [t for platform in platforms for t in INSTALL_TARGETS[platform]
                if not args.arch or t["asset"] == f"{platform}-{args.arch}"]
     log("INFO", "平台: " + ", ".join(platforms))
-    if args.local is None:
-        token = os.environ.get("COMMAND") or None
-        if token is None:
-            log("INFO", "未配置 COMMAND，按公开仓库匿名访问")
-        else:
-            log("INFO", "使用 COMMAND 访问 GitHub API")
-        log("INFO", "模式: release")
-        try:
-            release = find_engine_release(args.tag, token)
-        except (RuntimeError, json.JSONDecodeError) as e:
-            log("ERROR", str(e))
-            sys.exit(1)
-        log("INFO", f"Release: {release['tag_name']}")
-        sync_from_release(app_root, release, token, targets)
+    token = os.environ.get("COMMAND") or None
+    if args.debug:
+        label, items = find_debug_build(targets, token)
+        sync_assets(app_root, label, items, token, targets)
+        return
+    if token is None:
+        log("INFO", "未配置 COMMAND，按公开仓库匿名访问")
     else:
-        log("INFO", "模式: local")
-        local_dir = Path(args.local) if args.local else app_root.parent / "download_engine" / "target" / "package"
-        sync_from_local(app_root, local_dir, targets)
+        log("INFO", "使用 COMMAND 访问 GitHub API")
+    log("INFO", "模式: release")
+    try:
+        release = find_engine_release(args.tag, token)
+    except (RuntimeError, json.JSONDecodeError) as e:
+        log("ERROR", str(e))
+        sys.exit(1)
+    log("INFO", f"Release: {release['tag_name']}")
+    sync_from_release(app_root, release, token, targets)
 
 
 if __name__ == "__main__":

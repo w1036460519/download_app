@@ -18,10 +18,14 @@ extension _DesktopSettings on _SettingsBodyState {
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              children: [
-                for (final (i, row) in rows.indexed) ...[if (i > 0) Container(height: .5, color: c.separator), row],
-              ],
+            child: GlassBackdropGroup.hoisted(
+              backdrop: const SizedBox.shrink(),
+              enabled: rows.length > 1,
+              overlay: Column(
+                children: [
+                  for (final (i, row) in rows.indexed) ...[if (i > 0) Container(height: .5, color: c.separator), row],
+                ],
+              ),
             ),
           ),
         ),
@@ -112,6 +116,13 @@ extension _DesktopSettings on _SettingsBodyState {
                             ),
                     ),
                   ]),
+                  group('设备互联', [
+                    setting(
+                      CupertinoIcons.link,
+                      '配对与远程任务',
+                      _SettingsButton('设备列表', () => DeviceSettings.open(context)),
+                    ),
+                  ]),
                   if (kIsWeb)
                     Text('请在下载设备上修改分享和限速设置', style: c.itemMetadataStyle)
                   else ...[
@@ -150,6 +161,17 @@ extension _DesktopSettings on _SettingsBodyState {
                       ),
                     ]),
                     group('共享限速', [
+                      setting(
+                        CupertinoIcons.arrow_down_circle,
+                        '同时下载数',
+                        _choice(
+                          c,
+                          _engine.maxConcurrentDownloads,
+                          EngineConfig.downloadChoices,
+                          _downloadCountLabel,
+                          _changeDownloads,
+                        ),
+                      ),
                       for (final upload in [false, true])
                         setting(
                           upload ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down,
@@ -176,31 +198,23 @@ extension _DesktopSettings on _SettingsBodyState {
   }
 
   Widget _choice(AppColors c, int selected, List<int> values, String Function(int) label, ValueChanged<int> change) =>
-      GlassPopover(
-        popoverWidth: 128,
-        popoverBorderRadius: 10,
+      GlassMenu(
+        menuWidth: 128,
+        menuBorderRadius: 10,
+        itemBorderRadius: 6,
+        autoAdjustToScreen: true,
+        maxStackHeight: MediaQuery.sizeOf(context).height * .55,
         triggerBuilder: (_, toggle) => _SettingsButton(label(selected), toggle, dropdown: true),
-        contentBuilder: (_, close) => ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .55),
-          child: ListView(
-            shrinkWrap: true,
-            primary: false,
-            padding: const EdgeInsets.all(4),
-            children: [
-              for (final value in values)
-                GlassMenuItem(
-                  title: label(value),
-                  height: 32,
-                  titleStyle: TextStyle(color: c.label, fontSize: 13),
-                  isSelected: value == selected,
-                  onTap: () {
-                    close();
-                    change(value);
-                  },
-                ),
-            ],
-          ),
-        ),
+        items: [
+          for (final value in values)
+            GlassMenuItem(
+              title: label(value),
+              height: 32,
+              titleStyle: TextStyle(color: c.label, fontSize: 13),
+              isSelected: value == selected,
+              onTap: () => change(value),
+            ),
+        ],
       );
 }
 
@@ -214,6 +228,7 @@ class _SettingsButton extends StatelessWidget {
     final c = AppColors(context);
     final color = c.label;
     return GlassButton.custom(
+      quality: GlassQuality.premium,
       width: dropdown ? 116 : 96,
       height: 30,
       shape: const LiquidRoundedRectangle(borderRadius: 8),

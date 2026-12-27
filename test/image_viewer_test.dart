@@ -9,7 +9,14 @@ import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassAppBar, GlassAppBarSurfaceStyle, GlassButtonStyle, GlassIconButton, GlassIconButtonShape;
+    show
+        GlassAppBar,
+        GlassAppBarSurfaceStyle,
+        GlassButtonGroup,
+        GlassButtonStyle,
+        GlassDivider,
+        GlassIconButton,
+        GlassIconButtonShape;
 
 final _source = File('assets/qingqu_app_icon.png').absolute;
 Finder get _mainImage => find.descendant(of: find.byType(PageView), matching: find.byType(RawImage));
@@ -211,10 +218,23 @@ void main() {
     _expectToolbarButtons(tester, first: true, last: false);
   });
 
+  testWidgets('窄屏单图只保留缩放与旋转之间的短分隔线', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: [_photo('a.png', _source)], initialIndex: 0)));
+    await _waitFor(tester, _mainImage);
+    final group = find.byType(GlassButtonGroup);
+    expect(find.descendant(of: group, matching: find.byType(GlassDivider)), findsOneWidget);
+    expect(tester.getSize(group).height, 54);
+    expect(_rotationButton.hitTestable(), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.plus).hitTestable(), findsOneWidget);
+  });
+
   testWidgets('手机每次逆时针旋转90度，四次恢复原方向', (tester) async {
     await tester.pumpWidget(CupertinoApp(home: LocalImageViewer(files: _photos(), initialIndex: 0)));
     await _waitFor(tester, _mainImage);
     _expectToolbarButtons(tester, first: true, last: false);
+    expect(find.descendant(of: find.byType(GlassButtonGroup), matching: find.byType(GlassDivider)), findsNWidgets(3));
     final header = _firstImageHeader(tester);
     for (final turns in [3, 2, 1, 0]) {
       await tester.tap(_rotationButton);

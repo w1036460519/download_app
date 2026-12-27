@@ -11,7 +11,7 @@ import 'package:path/path.dart' as p;
 typedef Binding = DownloadEngineBinding;
 
 void main() {
-  group('kernel v1 发布库', () {
+  group('原生内核发布库', () {
     late Directory dir;
     late HttpServer origin;
     late String base;
@@ -82,8 +82,11 @@ void main() {
       expect(r.code, 0, reason: r.message);
     }
 
-    Future<List<TaskSnapshot>> waitFor(TaskStatus expected) async {
-      bool matches(List<TaskSnapshot> tasks) => tasks.isNotEmpty && tasks.every((item) => item.status == expected);
+    Future<List<TaskSnapshot>> waitFor(TaskStatus expected, {Set<TaskKey>? keys}) async {
+      // 同一批次也会逐项发布。先收到的一个实例完成，不表示其余实例已出现在列表。
+      bool matches(List<TaskSnapshot> tasks) =>
+          tasks.length == (keys?.length ?? 1) &&
+          tasks.every((item) => item.status == expected && (keys == null || keys.contains(item.key)));
       final current = visible.values.toList();
       if (matches(current)) return current;
       return updates.stream
@@ -96,7 +99,7 @@ void main() {
           );
     }
 
-    test('默认 Tracker 与规范化磁链分离，重启与重复提交不合并不同地址', () async {
+    test('同一 InfoHash 的磁链即使 Tracker 参数不同也复用原任务，重启后保留暂停', () async {
       final tracker = '$base/announce';
       const a = 'magnet:?xt=urn:btih:387ac91166be0de3f6ab61abc032c9f12e3531c1';
       final b = '$a&tr=${Uri.encodeQueryComponent(tracker)}';
@@ -107,9 +110,8 @@ void main() {
       await add(normalized);
       await add(a);
       final before = await Binding.listTasks();
-      expect(before.map((t) => t.magnetLink), unorderedEquals([a, normalized]));
-      expect(before.map((t) => t.key.kernelId).toSet(), hasLength(2));
-      final paused = before.firstWhere((t) => t.magnetLink == a);
+      final paused = before.single;
+      expect(paused.magnetLink, a);
       expect((await Binding.pauseTask(paused.key)).code, DwReason.none);
       Binding.destroy();
       await boot(online: false);
@@ -171,6 +173,26 @@ void main() {
       expect(calls, 0);
     });
 
+    test('应用配置跨会话保存，区分空值与已删除的键', () async {
+      const key = 'app/test-settings';
+      const value = {
+        '选项': [1, 2],
+        'enabled': true,
+      };
+      await boot(online: false);
+      expect((await Binding.getAppConfig(key)).data, (found: false, value: null));
+      expect((await Binding.setAppConfig(key, value)).isSuccess, isTrue);
+      Binding.destroy();
+      await boot(online: false);
+      final saved = (await Binding.getAppConfig(key)).data!;
+      expect(saved.found, isTrue);
+      expect(saved.value, value);
+      expect((await Binding.setAppConfig(key, null)).isSuccess, isTrue);
+      expect((await Binding.getAppConfig(key)).data, (found: true, value: null));
+      expect((await Binding.deleteAppConfig(key)).isSuccess, isTrue);
+      expect((await Binding.getAppConfig(key)).data, (found: false, value: null));
+    });
+
     test('拒绝未支持的代理配置，不回退直连', () async {
       expect(await Binding.setConfig(clientId: 'ffi', documentPath: dir.path, proxy: const {'type': 'http'}), 3);
       expect((await Binding.addTask(url: '$base/a', savePath: dir.path)).isSuccess, isFalse);
@@ -188,7 +210,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 150));
       expect(calls, 0);
       expect(await Binding.setNetworkPolicy(networkType: 2, allowMobileData: true), 0);
-      final tasks = await waitFor(TaskStatus.completed);
+      final tasks = await waitFor(TaskStatus.completed, keys: pending.map((item) => item.key).toSet());
       final local = await Binding.getFiles(dir.path);
       expect(local.code, 0, reason: local.message);
       final outputs = local.data!.where((f) => !f.isDirectory);
@@ -205,6 +227,8 @@ void main() {
         expect(t.recoverableBytes, body.length);
         expect(t.verifiedBytes, body.length);
         expect(d.data!.snapshot.sessionDownload, body.length);
+        expect(d.data!.snapshot.totalDownload, body.length);
+        expect(d.data!.snapshot.completedAtMs, greaterThan(0));
         expect(d.data!.snapshot.sessionUpload, isNull);
         final file = File(d.data!.files.single.fullPath);
         expect(await file.readAsBytes(), body);
@@ -213,6 +237,83 @@ void main() {
         expect(await file.exists(), !purge);
       }
       expect(await Binding.listTasks(), isEmpty);
+    });
+
+    test('HTTP 多片下载可在前片未结束时看到后片进度和实时速率，完成后重启保留各片断点', () async {
+      const mib = 1024 * 1024;
+      final bytes = utf8.encode('a' * mib + 'b' * mib);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final release = Completer<void>();
+      addTearDown(() async {
+        if (!release.isCompleted) release.complete();
+        await server.close(force: true);
+      });
+      server.listen((request) async {
+        final range = request.headers.value(HttpHeaders.rangeHeader);
+        final match = RegExp(r'^bytes=(\d+)-(\d+)$').firstMatch(range ?? '');
+        final response = request.response;
+        if (match == null) {
+          response.statusCode = HttpStatus.badRequest;
+          await response.close();
+          return;
+        }
+        final start = int.parse(match[1]!);
+        final end = int.parse(match[2]!);
+        // 探测首段正常返回。让前片等待后片完成，检测是否错误地要求文件从零连续写入。
+        if (start < mib && end >= mib - 1) await release.future;
+        response.statusCode = HttpStatus.partialContent;
+        response.headers.set(HttpHeaders.etagHeader, '"v1"');
+        response.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/${bytes.length}');
+        response.contentLength = end - start + 1;
+        // 后片分批发送，跨过实时采样窗口，避免本地回环在第一次采样前就传完。
+        if (start == mib) {
+          final mid = start + mib ~/ 2;
+          response.add(bytes.sublist(start, mid));
+          await response.flush();
+          await Future<void>.delayed(const Duration(milliseconds: 850));
+          response.add(bytes.sublist(mid, end + 1));
+        } else {
+          response.add(bytes.sublist(start, end + 1));
+        }
+        await response.close();
+      });
+      await boot();
+      final partial = updates.stream
+          .where((items) => items.length == 1 && items.single.totalDone >= mib)
+          .asyncMap((items) => Binding.getTask(items.single.key))
+          .firstWhere((result) => result.data?.snapshot.httpParts.lastOrNull?.completed == true);
+      await add('http://127.0.0.1:${server.port}/pieces.bin');
+      final snapshot = (await partial.timeout(const Duration(seconds: 8))).data!.snapshot;
+      final progress = snapshot.httpParts;
+      expect(progress, hasLength(2));
+      expect(progress.first.completed, isFalse);
+      expect(progress.last.downloaded, mib);
+      expect(snapshot.downloadRateHistory, contains(greaterThan(0)));
+      expect(snapshot.downloadRate, greaterThan(0));
+      expect(snapshot.maxDownloadRate, greaterThanOrEqualTo(snapshot.downloadRate));
+      expect(snapshot.uploadRateHistory, isEmpty);
+      // 前片仍在等待，后片已结束。没有新正文和写盘事件也必须收到内核的归零通知。
+      final idle = await updates.stream
+          .firstWhere((rows) => rows.single.status == TaskStatus.downloading && rows.single.downloadRate == 0)
+          .timeout(const Duration(seconds: 6));
+      expect(idle.single.totalDone, snapshot.totalDone);
+      final stalled = (await Binding.getTask(snapshot.key)).data!.snapshot;
+      expect(stalled.downloadRateHistory.last, 0);
+      expect(stalled.maxDownloadRate, greaterThan(0));
+      release.complete();
+      final completed = (await waitFor(TaskStatus.completed)).single;
+      expect(completed.downloadRate, 0);
+      final saved = await File(p.join(dir.path, completed.name)).readAsBytes();
+      expect(sha256.convert(saved), sha256.convert(bytes));
+      Binding.destroy();
+      await boot(online: false);
+      final restored = (await Binding.getTask(snapshot.key)).data!.snapshot;
+      expect(restored.status, TaskStatus.completed);
+      expect(restored.downloadRate, 0);
+      expect(restored.maxDownloadRate, completed.maxDownloadRate);
+      expect(restored.maxDownloadRate, greaterThan(0));
+      expect(restored.httpParts, const [HttpPart(0, mib, mib), HttpPart(mib, 2 * mib, mib)]);
+      expect(restored.downloadRateHistory, contains(greaterThan(0)));
     });
 
     test('暂停后重启，保持任务号与用户意图，恢复后实际下载', () async {
@@ -300,6 +401,23 @@ void main() {
       expect(calls, 0);
     });
 
+    test('任务优先级经通知刷新并跨重启保留，离线启动的 BT 流量为零', () async {
+      await boot(online: false);
+      expect(Binding.btTraffic.value!.total, (received: 0, sent: 0));
+      await add('$base/priority');
+      final item = (await waitFor(TaskStatus.queued)).single;
+      expect(item.priority, 0);
+      expect((await Binding.setPriority(item.key, 256)).code, 3);
+      final event = updates.stream.firstWhere((items) => items.single.priority == 2);
+      expect((await Binding.setPriority(item.key, 2)).isSuccess, isTrue);
+      expect((await event.timeout(const Duration(seconds: 5))).single.key, item.key);
+      Binding.destroy();
+      expect(Binding.btTraffic.value, isNull);
+      await boot(online: false);
+      expect(visible[item.key]!.priority, 2);
+      expect(calls, 0);
+    });
+
     test('上传与下载独立设置，共享限速版本跨重启保留', () async {
       await boot();
       for (final up in [true, false]) {
@@ -366,11 +484,13 @@ void main() {
       expect(rejected.code, 3);
       final added = await Binding.addTorrentTask(torrentFile: file.path, preview: preview.data!, savePath: dir.path);
       expect(added.code, 0, reason: added.message);
+      final torrent = (await Binding.listTasks()).single;
       await file.delete();
       await add('magnet:?xt=urn:btih:${sha1.convert(info)}');
       await add('ed2k://|file|a|1|BDE52CB31DE33E46245E05FBDBD6FB24|/');
       final first = await Binding.listTasks();
-      expect(first.map((s) => s.key.keyType), unorderedEquals([kKeyTypeBt, kKeyTypeBt, kKeyTypeEd2k]));
+      expect(first.map((s) => s.key.keyType), unorderedEquals([kKeyTypeBt, kKeyTypeEd2k]));
+      expect(first.singleWhere((s) => s.key.keyType == kKeyTypeBt).key, torrent.key);
       await boot(online: false, ratio: 3, share: false);
       Binding.destroy();
       await boot(online: false, ratio: 3, share: false);
@@ -384,7 +504,7 @@ void main() {
         expect(d.code, 0, reason: d.message);
         expect(d.data!.snapshot.shareLabel, isNotNull);
         expect(d.data!.snapshot.share, isNot('Stopped'));
-        if (item.name == 'x') {
+        if (item.key == torrent.key) {
           expect(await file.exists(), isFalse);
           expect(d.data!.files.single.name, 'x');
         }

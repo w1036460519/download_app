@@ -39,135 +39,135 @@ extension _DesktopTasks on _DownloadCompactPageState {
         final wide = box.maxWidth >= 760;
         return Padding(
           padding: EdgeInsets.fromLTRB(wide ? 20 : 10, 16, wide ? 20 : 10, 10),
-          child: Column(
-            children: [
-              RepaintBoundary(
-                child: DesktopTaskToolbar(
-                  controller: _searchController,
-                  onSearch: (v) => _updateDesktop(() {
-                    _selectedTasks.clear();
-                    _query = v.trim().toLowerCase();
-                  }),
-                  onPause: all.any((t) => _canOperateTask(t, _TaskOperation.pause))
-                      ? () => _pauseTasks(all.toSet())
-                      : null,
-                  onResume: all.any((t) => _canOperateTask(t, _TaskOperation.resume))
-                      ? () => _resumeTasks(all.toSet())
-                      : null,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: GlassSegmentedControl.scrollable(
-                          // Glass 会缓存各项宽度，数量变化后需要按新文字重新测量。
-                          key: ValueKey(labels.join('|')),
-                          height: 30,
-                          borderRadius: 8,
-                          indicatorBorderRadius: 6,
-                          labelPadding: const EdgeInsets.symmetric(horizontal: 14),
-                          selectedTextStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                          unselectedTextStyle: const TextStyle(fontSize: 13),
-                          segments: [for (final label in labels) GlassSegment(label: label)],
-                          selectedIndex: _selectedFilterEnum.index,
-                          onSegmentSelected: (i) => _updateDesktop(() {
-                            _selectedTasks.clear();
-                            _selectedFilterEnum = filters[i];
-                          }),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  if (checked.isNotEmpty) ...[
-                    _listButton(CupertinoIcons.xmark, '取消选择', c.label, _exitSelectMode),
-                    const SizedBox(width: 8),
-                    _listButton(
-                      CupertinoIcons.trash,
-                      '删除 ${checked.length} 项',
-                      c.destructive,
-                      () => _deleteTasks(checked),
-                      width: null,
-                    ),
-                  ] else
-                    GlassPopover(
-                      onOpen: () => RenderDiagnostics.mark('menu.sort'),
-                      popoverWidth: 160,
-                      popoverBorderRadius: 10,
-                      triggerBuilder: (_, toggle) => _listButton(
-                        SettingsManager.instance.sortAscending ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down,
-                        '按${_sortMode.desktopLabel}排序',
-                        c.label,
-                        toggle,
-                        width: 108,
-                      ),
-                      contentBuilder: (_, close) => Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (final mode in _DownloadCompactPageState._sortOptions)
-                              _buildSortMenuItem(mode, close: close),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              SizedBox(
-                height: 32,
-                child: _taskColumns(
-                  c,
-                  box.maxWidth,
-                  selection: _selectionCell(
-                    '全选当前任务',
-                    checked.isEmpty
-                        ? false
-                        : checkAll
-                        ? true
+          // 工具栏、排序和底栏都在同一平面，浮动菜单仍由独立的 Overlay 绘制。
+          child: GlassBackdropGroup.hoisted(
+            backdrop: const SizedBox.shrink(),
+            overlay: Column(
+              children: [
+                RepaintBoundary(
+                  child: DesktopTaskToolbar(
+                    controller: _searchController,
+                    onSearch: (v) => _updateDesktop(() {
+                      _selectedTasks.clear();
+                      _query = v.trim().toLowerCase();
+                    }),
+                    onPause: all.any((t) => _canOperateTask(t, _TaskOperation.pause))
+                        ? () => _pauseTasks(all.toSet())
                         : null,
-                    selectable.isEmpty
-                        ? null
-                        : () => _updateDesktop(() {
-                            _selectedTasks.clear();
-                            if (!checkAll) _selectedTasks.addAll(selectable);
-                          }),
+                    onResume: all.any((t) => _canOperateTask(t, _TaskOperation.resume))
+                        ? () => _resumeTasks(all.toSet())
+                        : null,
                   ),
                 ),
-              ),
-              GlassDivider(height: .5, color: c.separator),
-              Expanded(
-                child: tasks.isEmpty
-                    ? Center(child: Text(_query.isEmpty ? '暂无任务' : '没有匹配的任务', style: c.itemNameStyle))
-                    : ListView.builder(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        itemExtent: _rowHeight,
-                        itemCount: tasks.length,
-                        itemBuilder: (context, i) {
-                          final task = tasks[i];
-                          return ChangeNotifierProvider.value(
-                            key: ObjectKey(task),
-                            value: task,
-                            child: _desktopRow(
-                              c,
-                              task,
-                              checked.contains(task),
-                              box.maxWidth,
-                              () => inspect(task),
-                              () => inspect(task, files: true),
-                            ),
-                          );
-                        },
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: GlassSegmentedControl.scrollable(
+                            // Glass 会缓存各项宽度，数量变化后需要按新文字重新测量。
+                            key: ValueKey(labels.join('|')),
+                            height: 30,
+                            borderRadius: 8,
+                            indicatorBorderRadius: 6,
+                            labelPadding: const EdgeInsets.symmetric(horizontal: 14),
+                            selectedTextStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                            unselectedTextStyle: const TextStyle(fontSize: 13),
+                            segments: [for (final label in labels) GlassSegment(label: label)],
+                            selectedIndex: _selectedFilterEnum.index,
+                            onSegmentSelected: (i) => _updateDesktop(() {
+                              _selectedTasks.clear();
+                              _selectedFilterEnum = filters[i];
+                            }),
+                          ),
+                        ),
                       ),
-              ),
-              const SizedBox(height: 10),
-              RepaintBoundary(child: _transferBar(c, wide: wide)),
-            ],
+                    ),
+                    const SizedBox(width: 12),
+                    if (checked.isNotEmpty) ...[
+                      _listButton(CupertinoIcons.xmark, '取消选择', c.label, _exitSelectMode),
+                      const SizedBox(width: 8),
+                      _listButton(
+                        CupertinoIcons.trash,
+                        '删除 ${checked.length} 项',
+                        c.destructive,
+                        () => _deleteTasks(checked),
+                        width: null,
+                      ),
+                    ] else
+                      GlassMenu(
+                        menuSemanticLabel: '排序方式',
+                        menuWidth: 160,
+                        menuBorderRadius: 10,
+                        itemBorderRadius: 6,
+                        autoAdjustToScreen: true,
+                        triggerBuilder: (_, toggle) => _listButton(
+                          SettingsManager.instance.sortAscending ? CupertinoIcons.arrow_up : CupertinoIcons.arrow_down,
+                          '按${_sortMode.desktopLabel}排序',
+                          c.label,
+                          () {
+                            RenderDiagnostics.mark('menu.sort');
+                            toggle();
+                          },
+                          width: 108,
+                        ),
+                        items: [for (final mode in _DownloadCompactPageState._sortOptions) _buildSortMenuItem(mode)],
+                      ),
+                  ],
+                ),
+                SizedBox(
+                  height: 32,
+                  child: _taskColumns(
+                    c,
+                    box.maxWidth,
+                    selection: _selectionCell(
+                      '全选当前任务',
+                      checked.isEmpty
+                          ? false
+                          : checkAll
+                          ? true
+                          : null,
+                      selectable.isEmpty
+                          ? null
+                          : () => _updateDesktop(() {
+                              _selectedTasks.clear();
+                              if (!checkAll) _selectedTasks.addAll(selectable);
+                            }),
+                    ),
+                  ),
+                ),
+                GlassDivider(height: .5, color: c.separator),
+                Expanded(
+                  child: tasks.isEmpty
+                      ? Center(child: Text(_query.isEmpty ? '暂无任务' : '没有匹配的任务', style: c.itemNameStyle))
+                      : ListView.builder(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          itemExtent: _rowHeight,
+                          itemCount: tasks.length,
+                          itemBuilder: (context, i) {
+                            final task = tasks[i];
+                            return ChangeNotifierProvider.value(
+                              key: ObjectKey(task),
+                              value: task,
+                              child: _desktopRow(
+                                c,
+                                task,
+                                checked.contains(task),
+                                box.maxWidth,
+                                () => inspect(task),
+                                () => inspect(task, files: true),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+                const SizedBox(height: 10),
+                RepaintBoundary(child: _transferBar(c, wide: wide)),
+              ],
+            ),
           ),
         );
       },
@@ -176,6 +176,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
 
   Widget _transferBar(AppColors c, {required bool wide}) {
     return GlassContainer(
+      quality: GlassQuality.premium,
       settings: LiquidGlassSettings.clear(context),
       shape: const LiquidRoundedRectangle(borderRadius: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -269,6 +270,7 @@ extension _DesktopTasks on _DownloadCompactPageState {
 
   Widget _listButton(IconData icon, String label, Color color, VoidCallback onTap, {double? width = 94}) {
     return GlassButton.custom(
+      quality: GlassQuality.premium,
       shape: const LiquidRoundedRectangle(borderRadius: 8),
       height: 32,
       width: width,

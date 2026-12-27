@@ -1,10 +1,7 @@
-import 'dart:convert';
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:isolate';
-import 'dart:math';
 
-import 'package:ffi/ffi.dart';
 import 'package:http/io_client.dart';
 import 'package:path/path.dart' as p;
 
@@ -13,12 +10,12 @@ import '../log_manager.dart';
 import 'engine_http.dart';
 import 'kernel_compatibility.dart';
 
-typedef _Start = Int32 Function(Pointer<Utf8>);
+typedef _Start = Int32 Function();
 
-/// 通过两个原生入口启停本机服务。启动成功后，任务操作都走 HTTP。
+/// 通过三个原生入口启停本机服务。启动成功后，任务操作都走 HTTP。
 class EngineHost {
   late final DynamicLibrary _library = _loadLibrary();
-  late int _startAddress;
+  late int Function() _start, _port;
   void Function()? _stop;
   String? runtime;
 
@@ -37,47 +34,41 @@ class EngineHost {
       LogManager.instance.e('[引擎] 缺少 engine_start 或 engine_stop，请检查库版本 abi=${Abi.current()}');
       throw const KernelCompatibilityError();
     }
-    // 只发送固定探测串，不传令牌和数据目录。返回值超出端口范围，旧库的 -3 不能视为成功。
-    final entry = library.lookup<NativeFunction<_Start>>('engine_start');
-    final probe = entry.asFunction<int Function(Pointer<Utf8>)>();
-    final reply = using((arena) => probe('{"probe":"kernel"}'.toNativeUtf8(allocator: arena)));
-    if (reply != 65536 + kernelApiVersion) {
-      LogManager.instance.e('[引擎] 内核接口不兼容 expected=$kernelApiVersion reply=$reply abi=${Abi.current()}');
-      throw const KernelCompatibilityError();
-    }
-    _startAddress = entry.address;
+    if (!library.providesSymbol('engine_get_port')) throw const KernelCompatibilityError();
+    _start = library.lookupFunction<_Start, int Function()>('engine_start');
+    _port = library.lookupFunction<_Start, int Function()>('engine_get_port');
     _stop = library.lookupFunction<Void Function(), void Function()>('engine_stop');
     if (Platform.isWindows) runtime = windowsRuntime(library);
   }
 
   Future<EngineHttp> start(Map<String, dynamic> config) async {
     initialize();
-    // 每次启动（包括热重启）都换一枚令牌，旧客户端无法再操作下载任务。
-    final random = Random.secure();
-    final token = List.generate(32, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
-    final json = jsonEncode({...config, 'auth_token': token});
-    final port = await _start(_startAddress, json);
-    // engine_start 成功返回回环端口，失败返回负错误码。
-    if (port <= 0 || port > 65535) {
-      LogManager.instance.e('[引擎] engine_start 失败 code=$port');
-      throw StateError('本机下载服务启动失败 (code=${-port})');
+    final code = _start();
+    if (code != 0) throw StateError('引擎启动失败 ($code)');
+    var port = _port();
+    for (var n = 0; n < 100 && port <= 0; n++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      port = _port();
     }
-    // 本机请求不应将令牌发送给系统代理。
+    if (port <= 0) throw TimeoutException('引擎监听超时');
     final client = HttpClient()..findProxy = (_) => 'DIRECT';
-    return EngineHttp(
+    final http = EngineHttp(
       Uri.http('127.0.0.1:$port', '/'),
       IOClient(client),
-      token: token,
+      clientId: config['client_id'] as String,
+      resolvePort: _port,
+      onInfo: LogManager.instance.i,
       onWarning: LogManager.instance.w,
       onStorageError: LogManager.instance.e,
     );
+    try {
+      await http.read<void>('engine/init', config, (_) {});
+      return http;
+    } catch (_) {
+      http.close();
+      rethrow;
+    }
   }
-
-  // 只把函数地址和 JSON 复制到后台 isolate，不传递 DynamicLibrary 等本机资源。
-  static Future<int> _start(int address, String json) => Isolate.run(() {
-    final start = Pointer<NativeFunction<_Start>>.fromAddress(address).asFunction<int Function(Pointer<Utf8>)>();
-    return using((arena) => start(json.toNativeUtf8(allocator: arena)));
-  });
 
   void stop() {
     _stop?.call();

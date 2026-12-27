@@ -11,7 +11,14 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show AdaptiveGlass, GlassAppBar, GlassProgressIndicator, GlassSegmentedControl;
+    show
+        AdaptiveGlass,
+        GlassAppBar,
+        GlassBackdropGroup,
+        GlassButton,
+        GlassQuality,
+        GlassProgressIndicator,
+        GlassSegmentedControl;
 
 void main() {
   const hash = '0123456789abcdef0123456789abcdef01234567';
@@ -67,10 +74,148 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('继续'), findsOneWidget);
+    final group = GlassBackdropGroup.keyOf(tester.element(find.text('继续')));
+    expect(group, isNotNull);
+    expect(GlassBackdropGroup.keyOf(tester.element(find.text('删除'))), same(group));
+    expect(tester.widget<GlassButton>(find.widgetWithText(GlassButton, '继续')).quality, GlassQuality.premium);
     expect(find.text('暂停'), findsNothing);
   });
 
+  testWidgets('切换暂停任务时取消旧重试，持续连接失败最多重试两次', (tester) async {
+    DownloadTask paused(String id) => DownloadTask(
+      key: TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: id),
+      savePath: '/Downloads',
+      taskStatus: TaskStatus.paused,
+    );
+    final first = paused('first');
+    final next = paused('next');
+    addTearDown(first.dispose);
+    addTearDown(next.dispose);
+    final calls = <TaskKey>[];
+    Future<void> show(DownloadTask task) => tester.pumpWidget(
+      CupertinoApp(
+        home: DownloadDetailPage(
+          task: task,
+          onCollapse: () {},
+          readTask: (key) async {
+            calls.add(key);
+            return const DwResult(code: 2);
+          },
+        ),
+      ),
+    );
+    await show(first);
+    await tester.pump();
+    await show(next);
+    await tester.pump();
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(calls, [first.key, next.key, next.key, next.key]);
+    expect(find.text('暂无速率数据'), findsOneWidget);
+  });
+
   for (final desktop in [true, false]) {
+    testWidgets('${desktop ? "桌面" : "移动端"}暂停任务详情连接失败后自动重试并恢复曲线', (tester) async {
+      const key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: url);
+      final task = DownloadTask(key: key, savePath: '/Downloads', taskStatus: TaskStatus.paused);
+      addTearDown(task.dispose);
+      var calls = 0;
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: DownloadDetailPage(
+            task: task,
+            onCollapse: desktop ? () {} : null,
+            readTask: (_) async {
+              if (++calls == 1) return const DwResult(code: 2);
+              const snapshot = TaskSnapshot(
+                key: key,
+                name: 'data.zip',
+                savePath: '/Downloads',
+                status: TaskStatus.paused,
+                totalSize: 200,
+                totalDone: 150,
+                downloadRate: 0,
+                uploadRate: 0,
+                createdAtMs: 1,
+                isDelete: false,
+                downloadRateHistory: [120, 240],
+              );
+              return const DwResult(code: 0, data: (snapshot: snapshot, files: []));
+            },
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(calls, 2);
+      expect(find.byType(LineChart), findsOneWidget);
+      expect(find.text('暂无速率数据'), findsNothing);
+    });
+
+    testWidgets('${desktop ? "桌面" : "移动端"} HTTP 分片按实时进度展示，写满等待刷盘后更新完成标记', (tester) async {
+      const key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: url);
+      final task = DownloadTask(key: key, savePath: '/Downloads', totalSize: 200, totalDone: 150, progress: .75);
+      addTearDown(task.dispose);
+      var parts = const [HttpPart(0, 100, 100, synced: 90), HttpPart(100, 200, 50, synced: 25)];
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: DownloadDetailPage(
+            task: task,
+            onCollapse: desktop ? () {} : null,
+            readTask: (_) async {
+              final snapshot = TaskSnapshot(
+                key: key,
+                savePath: task.savePath,
+                name: 'data.zip',
+                status: task.taskStatus,
+                totalSize: task.totalSize,
+                totalDone: task.totalDone,
+                downloadRate: 0,
+                uploadRate: 0,
+                createdAtMs: 1,
+                isDelete: false,
+                httpParts: parts,
+                downloadRateHistory: task.isPaused
+                    ? const []
+                    : parts.first.completed
+                    ? const [120, 240, 360]
+                    : const [120, 240],
+              );
+              return DwResult(code: 0, data: (snapshot: snapshot, files: const []));
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (!desktop) {
+        await tester.scrollUntilVisible(find.byType(HttpPartsCard), 250, scrollable: find.byType(Scrollable).first);
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('多线程下载'), findsOneWidget);
+      expect(find.text('任务优先级'), findsNothing);
+      expect(find.text('暂无速率数据'), findsNothing);
+      final lines = tester.widget<LineChart>(find.byType(LineChart)).data.lineBarsData;
+      expect(lines.single.spots.map((spot) => spot.y), [120, 240]);
+      expect(find.text('50.0%'), findsOneWidget);
+      expect(find.text('待同步'), findsOneWidget);
+      if (!desktop) expect(find.text('已完成 0/2'), findsOneWidget);
+      parts = [const HttpPart(0, 100, 100), parts.last];
+      task.applyUpdate((_) {});
+      await tester.pumpAndSettle();
+      final updated = tester.widget<LineChart>(find.byType(LineChart)).data.lineBarsData;
+      expect(updated.single.spots.map((spot) => spot.y), [120, 240, 360]);
+      expect(find.text('待同步'), findsNothing);
+      expect(find.text('100.0%'), findsOneWidget);
+      if (!desktop) expect(find.text('已完成 1/2'), findsOneWidget);
+      parts = const [HttpPart(0, 200, 150)];
+      task.taskStatus = TaskStatus.paused;
+      await tester.pumpAndSettle();
+      expect(find.text('多线程下载'), findsNothing);
+      final paused = tester.widget<LineChart>(find.byType(LineChart)).data.lineBarsData;
+      expect(paused.single.spots.map((spot) => spot.y), [120, 240, 360]);
+    });
+
     testWidgets('${desktop ? "桌面" : "移动端"}详情仅排队和解析时显示等待原因，优先采用最新快照', (tester) async {
       const key = TaskKey(clientId: 'test', keyType: kKeyTypeBt, naturalKey: 'link', kernelId: (1, 1));
       final task = DownloadTask(key: key, savePath: '/Downloads', taskStatus: TaskStatus.queued, statusHint: '等待联网');
@@ -205,10 +350,8 @@ void main() {
     expect(find.text('stale.zip'), findsNothing);
     expect(find.text('next-v2.zip'), findsWidgets);
 
-    next.expireRates();
-    await tester.pump();
-    expect(next.downloadRate, 0);
-    expect(requests, hasLength(3));
+    next.downloadRate = 0;
+    expect(requests, hasLength(4));
     next.totalDone = 30;
     await tester.pumpWidget(const SizedBox.shrink());
     respond(3, next, 'closed.zip');
@@ -299,27 +442,28 @@ void main() {
     );
     expect(tester.widget<AdaptiveGlass>(find.byType(AdaptiveGlass)), same(card));
   });
-  testWidgets('实时单线和完成双线读取不同的槽位', (tester) async {
-    final samples = List<double>.filled(100, -1)
-      ..fillRange(0, 50, 10)
-      ..[98] = 21
-      ..[99] = 22;
-    Widget chart(bool completed) => CupertinoApp(
-      home: DownloadSpeedChart(
-        samples: samples,
-        completed: completed,
-        uploadSamples: completed ? List.filled(100, 2.0) : const [],
+  testWidgets('HTTP 从第一个采样点开始显示，实时窗口保留最新的 50 个点', (tester) async {
+    await tester.pumpWidget(const CupertinoApp(home: DownloadSpeedChart(samples: [])));
+    expect(find.text('暂无速率数据'), findsOneWidget);
+    for (final count in [1, 2, 49, 50, 51, 60, 99, 100]) {
+      final samples = List.generate(count, (i) => i.toDouble());
+      await tester.pumpWidget(CupertinoApp(home: DownloadSpeedChart(samples: samples)));
+      expect(find.text('暂无速率数据'), findsNothing, reason: '样本数 $count');
+      final line = tester.widget<LineChart>(find.byType(LineChart)).data.lineBarsData.single;
+      expect(line.spots.map((spot) => spot.y), samples.skip(count > 50 ? count - 50 : 0));
+    }
+  });
+
+  testWidgets('完成后展示内核按时间返回的完整历史，下载和上传保留最新采样', (tester) async {
+    final samples = List.generate(100, (i) => i.toDouble());
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: DownloadSpeedChart(samples: samples, completed: true, uploadSamples: samples.reversed.toList()),
       ),
     );
-    await tester.pumpWidget(chart(false));
-    final live = tester.widget<LineChart>(find.byType(LineChart)).data.lineBarsData;
-    expect(live.single.spots.map((s) => s.y), [21, 22]);
-    await tester.pumpWidget(chart(true));
-    await tester.pump(const Duration(milliseconds: 500));
     final archived = tester.widget<LineChart>(find.byType(LineChart)).data.lineBarsData;
     expect(archived, hasLength(2));
-    expect(archived.first.spots, hasLength(50));
-    expect(archived.first.spots.last.y, 10);
-    expect(archived.last.spots.last.y, 2);
+    expect(archived.first.spots.map((spot) => spot.y), samples);
+    expect(archived.last.spots.map((spot) => spot.y), samples.reversed);
   });
 }

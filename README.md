@@ -4,18 +4,17 @@
 
 ## Rust 内核联调
 
-**升级提示**　新版由 Rust 独立管理任务。启动时在应用文档目录下打开 `application/db/tasks.sqlite3`。若这里存在结构匹配的旧引擎数据库，内核将清空旧任务记录并建立新表，下载文件不会随之删除。旧试用目录的任务不迁移。需要保留旧任务时请先备份旧库和下载文件，在隔离目录联调。
+**联调前备份**　Rust 在应用文档目录下打开 `application/db/tasks.sqlite3`。同一内核格式的 v7、v8 数据库会迁移到 v9。对于更早且符合旧试用版表结构的数据库，内核会清空旧任务并重新建表，保留下载文件。未经识别的数据库会拒绝打开。联调前请备份所需数据，尤其不要用旧库覆盖升级后的数据库。
 
 App 调用 `engine_start` 探测宿主接口版本，要求 API 5（探测返回 65541），匹配后才传入实际路径和令牌。接口不匹配会在启动页提示更新。可在 `/v1/session` 的 `kernel` 字段核对实际版本和构建提交号。
 
 一个会话只订阅一条带鉴权的 `GET /v1/tasks/events` 事件流。收到初始通知后同步快照，后续有变化才读取受影响的任务。断线时保留已显示的列表并退避重连。空闲时 App 不查询任务或命令回执。暂停、继续、移除和清除均通过一次 `POST /v1/commands` 获取最终结果。
 
-以下命令从 `download_app` 目录开始，使用同级 Rust 源码构建的 macOS 库。先安装 `aarch64-apple-darwin` 和 `x86_64-apple-darwin` 两个 Rust 目标。内核尚未发布时使用本地库联调。
+Rust 仓库的手动 Actions 构建并发布所需平台后，从 `download_app` 目录拉取产物。以下以 macOS 为例。脚本按 `.engine-version` 选择 `kernel-v*`。已发布的同名版本不会被覆盖，重新拉取仍然得到已发布的库。
 
 ```sh
 flutter pub get
-python3 -B ../download_engine/scripts/build_native.py macos-universal
-python3 -B scripts/fetch_native_libs.py --platform macos --local
+python3 -B scripts/fetch_native_libs.py --platform macos
 DW_LIB_PATH="$PWD/macos/Runner/download-kernel-macos-universal.dylib" \
   flutter test --no-pub --concurrency=1 test/kernel_preflight_test.dart test/kernel_journal_ffi_test.dart test/kernel_batch_restore_test.dart test/startup_ffi_test.dart test/rust_ffi_test.dart test/p2p_ffi_test.dart
 flutter run -d macos
@@ -23,16 +22,28 @@ flutter run -d macos
 
 这些测试直接加载指定库，检查接口探测、任务事件订阅与增量同步、重启恢复和删除范围、原生入口、HTTP 下载、ED2K 暂停与重启恢复、下载中分享已验证分片、磁链元数据、BT 下载、重启后 BT 与 ED2K 分别响应主动连入的节点及按倍率停止分享。测试只使用本机回环地址。桌面端手动打包时也会对实际打入应用的库运行集成测试。
 
-内核正式发布后，用 `python3 -B scripts/fetch_native_libs.py --platform macos` 替代上面的两条 Python 命令。升级依赖时同步更新 `.engine-version`，并检查是否设置了旧的 `ENGINE_TAG`。
+升级发布版本时同步更新 `.engine-version`，并检查是否设置了旧的 `ENGINE_TAG`。
 
-可用 `--platform all` 下载五个平台的九份库。每次执行都会重新获取所选版本并核对 GitHub 的 SHA-256。所选目标全部校验通过才安装，替换过程出错时尝试恢复原组库。Android 按 ABI 安装为 `libdownload_kernel.so`。本地自行编译的产物使用 `--local`，无需访问 Release。
+**不改版本做真机测试**　在引擎仓库的 main 分支运行 Build Download Kernel，选择目标平台或 all，不勾选正式发布。产物保留 3 天。为环境变量 `COMMAND` 配置引擎仓库 Actions 只读权限后执行以下命令。
+
+```sh
+python3 scripts/fetch_native_libs.py --platform ios --arch arm64 --debug
+python3 scripts/fetch_native_libs.py --platform android --debug
+python3 scripts/fetch_native_libs.py --platform all --debug
+```
+
+`--debug` 选择 main 上最近一次成功且所选产物齐全的调试构建，打印运行编号和提交号。一次同步只取同一次运行，不会回退到正式版。省略 `--debug` 即恢复正式版。同步后停止旧进程并重新构建 App。
+
+可用 `--platform all` 下载五个平台的九份库。每次执行都会重新获取所选版本并核对 GitHub 的 SHA-256。所选目标全部校验通过才安装，替换过程出错时尝试恢复原组库。Android 按 ABI 安装为 `libdownload_kernel.so`。
 
 - HTTP、磁链及 ED2K 文件链接可逐行粘贴。Rust 解析地址并去重，重复添加同一地址会返回原实例并保留暂停或失败状态。失败后使用「继续」重试。内核统一处理重名，例如 `a（1）.zip`、`目录（1）`。BT 按完整文件树决定顶层，单个根文件直接保存，统一根目录沿用，多根才包装。继续或重启使用已登记的路径。
-- BT 支持 v1、纯 v2 和混合种子。新导入种子由 Rust 预览并在确认时保存元数据，之后可自行管理原始种子。当前每次只保留一份预览。可在添加时选择文件，已有任务暂不能在 App 内改选。
-- 公开磁链按 InfoHash 检索交换元数据，缺失时从 Peer 获取。相同哈希的新任务不继承旧任务的 Tracker、Peer、选片或进度。`x.pe` 提供直连候选，去重后最多 64 个，仍受地址策略和连接额度限制。默认 Tracker 只在新公开磁链创建后追加。
-- **默认仅移除任务**，保留下载文件和 `.parts`。勾选「同时删除文件」会尝试删除任务登记的普通文件，包括曾取消勾选且仍由该任务管理的文件和 `.parts`。此操作按路径执行，换入同路径的普通文件也会删除。被占用等原因导致文件删除失败时，内核仅记录日志，任务仍会移除。原始种子文件由用户管理。文件页会核对归属，无法确认时取消删除。
+- BT 支持 v1、纯 v2 和混合种子。新导入种子由 Rust 预览并在确认时保存元数据，之后可自行管理原始种子。当前每次只保留一份预览。可在添加时选择文件，也可在任务详情中重新勾选。改选沿用已分配的根和历史文件，按文件展示已校验进度。
+- 公开磁链按 InfoHash 检索交换元数据，缺失时从 Peer 获取。同一 InfoHash 在同一保存目录复用任务，更换保存目录会替换实例，保留旧目录的用户文件。`x.pe` 提供直连候选，去重后最多 64 个，仍受地址策略和连接额度限制。新建和重复添加公开磁链时都会合并默认 Tracker。任务详情可查看站点统计、追加站点和控制完成后通告。
+- 详情内可设置任务优先级，优先级只参与资源竞争，不保留固定带宽。设置页的「本次 BT 网络流量」分列 Tracker、Peer 和 DHT 的收发量。正文单列，不另加到网络总量。
+- **默认仅移除任务**，保留下载文件。新布局下，两种删除操作都会清理 `application/.parts/<infohash>/` 内部片缓存。勾选「同时删除文件」还会尝试删除登记的普通文件，包括曾取消勾选且仍由该任务管理的文件。此操作按路径执行，换入同路径的普通文件也会删除。用户文件删除失败只记日志，内部片缓存清理失败可能返回错误。原始种子文件由用户管理。文件页会核对归属，无法确认时取消删除。
 - BT 和 ED2K 默认不限分享倍率，可全局关闭或指定倍率。任务详情可单独停止分享或恢复跟随全局。全局开关和重启都会保留单任务手动停止的选择，恢复跟随全局也不会解除暂停或绕过倍率限制。
-- 进度和下载速度按已选内容的去重写入量计算。详情另列已校验量、可恢复量和本次运行的正文流量。正文计入重试，重启后清零，未计入 Tracker 请求与 Peer 握手等协议流量。
+- 任务进度按已选内容的去重写入量计算。文件进度对 HTTP 使用写入量，对 BT、ED2K 使用校验通过的字节数。三个协议共用内核返回的平滑速率，包含重试正文流量。内核约每 500 毫秒采样，按最近四个区间的总流量和实际用时计算。详情从内核恢复历史速度、峰值和累计下载量。本次会话的正文计数在重启后清零，不含 Tracker 请求与 Peer 握手。
+- HTTP 任务存在多个分片时，移动端与桌面端详情都显示「多线程下载」。每片按写入量显示进度，写满后尚未刷盘时显示「待同步」，刷盘成功才计为完成。重启后从各片已保存的断点恢复，末尾尚未确认的数据可能会重新下载。单流下载或内核未提供分片时隐藏该区域。
 - 设置页的下载及上传限速各由三种协议共享，实际用量由内核调度。启用旧版代理的用户需明确关闭后才能启动，本版不支持代理。
 - Flutter 只展示 Rust 返回的任务，在应用文档目录下的 `application/logs` 写日志。Rust 把任务、来源、进度和 BT 交换元数据保存在 `application/db`。两种移除操作都清理对应实例和恢复数据，保留已提交的 BT 交换元数据。数据库可能含签名链接，请勿上传或把该目录用作下载目录。
 
@@ -94,7 +105,7 @@ Android 使用调试签名，仅用于测试。iOS 产物为未签名 IPA，需�
 
 ## 本地复现
 
-在项目根目录使用对应平台的 Flutter 工具链和 Python 3.12。先执行 `flutter pub get`，再按目标选择命令。以下同步命令默认使用 Kernel Release。本地调试时可追加 `--local`，从同级 Rust 项目 `../download_engine/target/package/` 读取与 Release 同名的库，也可用 `--local DIR` 指定目录。
+在项目根目录使用对应平台的 Flutter 工具链和 Python 3.12。先执行 `flutter pub get`，再按目标选择命令。以下同步命令默认使用 Kernel Release。调试时追加 `--debug` 拉取 Actions 产物。
 
 ```sh
 python scripts/fetch_native_libs.py --platform android

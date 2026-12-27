@@ -22,7 +22,7 @@ class TaskKey {
   final String naturalKey;
 
   /// Rust 的命名空间与任务序号。相同地址删除后重建会分配新序号。
-  final (int, int)? kernelId;
+  final (Object, int)? kernelId;
   const TaskKey({required this.clientId, required this.keyType, required this.naturalKey, this.kernelId});
 
   @override
@@ -45,29 +45,59 @@ class TaskKey {
   String toString() => 'TaskKey(type=$keyType, ref=$logTag)';
 }
 
-/// 文件中的固定逻辑区间，结束位置不包含在内。
+/// HTTP 固定分片 [start, end)，下载量和已同步量都相对于分片起点。
 class HttpPart {
-  const HttpPart(this.start, this.end, this.downloaded);
+  const HttpPart(this.start, this.end, this.downloaded, {int? synced}) : synced = synced ?? downloaded;
+
   final int start;
   final int end;
+
+  /// 写入文件的字节数，随内核写入实时变化。
   final int downloaded;
 
-  double get fraction => end <= start ? 0 : (downloaded / (end - start)).clamp(0.0, 1.0);
+  /// 刷盘成功的字节数，用于判断分片是否完成。
+  final int synced;
 
-  // 每次读取详情都会构造新的分片对象。区间和已下载量没变，就不必重绘。
+  int get size => end - start;
+  double get fraction => size > 0 ? (downloaded / size).clamp(0.0, 1.0) : 0;
+  bool get completed => synced == size;
+  bool get awaitingSync => downloaded == size && !completed;
+
+  // 最后一次刷盘可能只推进同步位置，仍需让进度条切换为已完成。
   @override
   bool operator ==(Object other) =>
-      other is HttpPart && start == other.start && end == other.end && downloaded == other.downloaded;
+      other is HttpPart &&
+      start == other.start &&
+      end == other.end &&
+      downloaded == other.downloaded &&
+      synced == other.synced;
 
   @override
-  int get hashCode => Object.hash(start, end, downloaded);
+  int get hashCode => Object.hash(start, end, downloaded, synced);
 
-  static List<HttpPart> read(Object? data) => [
-    if (data is List)
-      for (final part in data)
-        if (part case {'start': int start, 'end': int end, 'downloaded': int done})
-          if (end > start && start >= 0) HttpPart(start, end, done.clamp(0, end - start)),
-  ];
+  /// Rust 传来文件内的绝对位置。恢复时只有断点 next，也能还原每一片的进度。
+  static List<HttpPart> read(Object? pieces) {
+    if (pieces is! List || pieces.isEmpty) return const [];
+    final parts = <HttpPart>[];
+    for (final piece in pieces) {
+      if (piece case {'start': int start, 'end': int end, 'next': int next}) {
+        final written = piece['written'] ?? next;
+        // 分片编号取决于完整的区间顺序。数据异常时只隐藏分片卡片，保留任务详情。
+        if (start != (parts.lastOrNull?.end ?? 0) ||
+            end <= start ||
+            written is! int ||
+            next < start ||
+            written < next ||
+            written > end) {
+          return const [];
+        }
+        parts.add(HttpPart(start, end, written - start, synced: next - start));
+      } else {
+        return const [];
+      }
+    }
+    return List.unmodifiable(parts);
+  }
 }
 
 /// 列表与变更使用同一份摘要，详情另含速率历史及分片。
@@ -97,7 +127,7 @@ class TaskSnapshot {
   /// 任务总大小（字节），BT 只统计已选文件，未知时为 -1。
   final int totalSize;
 
-  /// 已写入所选文件的去重字节。下载进度和写入速度沿用此口径。
+  /// 已写入所选文件的去重字节。用于任务总进度，可能包含尚未校验的块。
   final int totalDone;
   final int? verifiedBytes;
   final int? recoverableBytes;
@@ -107,11 +137,15 @@ class TaskSnapshot {
   final int? sessionDownload;
   final int? sessionUpload;
 
+  /// 内核跨会话保存的累计下载流量，包含重复传输的正文。
+  final int? totalDownload;
+
   Iterable<(String, int)> get transferMetrics sync* {
     if (verifiedBytes case final bytes?) yield ('已校验', bytes);
     if (recoverableBytes case final bytes?) yield ('可恢复', bytes);
     if (sessionDownload case final bytes?) yield ('本次正文 ↓', bytes);
     if (sessionUpload case final bytes?) yield ('本次正文 ↑', bytes);
+    if (totalDownload case final bytes?) yield ('累计正文 ↓', bytes);
   }
 
   /// 实时速率（字节/秒）。-1 表示未提供，0 表示当前没有流量。
@@ -155,14 +189,14 @@ class TaskSnapshot {
     _ => null,
   };
 
-  /// 下载阶段记录到的峰值速率，单位为字节每秒。
+  /// 内核记录的平滑速率峰值，包含下载完成后继续分享的上传速率。
   final int maxDownloadRate;
   final int maxUploadRate;
 
   /// 完成事件时间，单位为 Unix 毫秒，未记录时为 0。
   final int completedAtMs;
 
-  /// 已保存的下载和上传速率样本，单位为字节每秒。
+  /// 内核按时间排序的下载和上传速率样本，单位为字节每秒。
   final List<double> downloadRateHistory;
   final List<double> uploadRateHistory;
   final List<HttpPart> httpParts;
@@ -197,6 +231,7 @@ class TaskSnapshot {
     this.recoverableBytes,
     this.sessionDownload,
     this.sessionUpload,
+    this.totalDownload,
     required this.downloadRate,
     required this.uploadRate,
     this.share,
@@ -219,45 +254,6 @@ class TaskSnapshot {
     required this.isDelete,
     this.modifiedAtMs = 0,
   });
-
-  /// 任务内容未变化时仅更新速率，不修改已交给页面的旧快照。
-  TaskSnapshot withRates(int down, int up, int maxDown, int maxUp) => TaskSnapshot(
-    key: key,
-    savePath: savePath,
-    name: name,
-    magnetLink: magnetLink,
-    isDirectory: isDirectory,
-    extension: extension,
-    status: status,
-    statusHint: statusHint,
-    totalSize: totalSize,
-    totalDone: totalDone,
-    verifiedBytes: verifiedBytes,
-    recoverableBytes: recoverableBytes,
-    sessionDownload: sessionDownload,
-    sessionUpload: sessionUpload,
-    downloadRate: down,
-    uploadRate: up,
-    share: share,
-    sharingStoppedByUser: sharingStoppedByUser,
-    announceAfterComplete: announceAfterComplete,
-    trackerUpdate: trackerUpdate,
-    uploadedBytes: uploadedBytes,
-    connections: connections,
-    priority: priority,
-    maxDownloadRate: maxDown,
-    maxUploadRate: maxUp,
-    completedAtMs: completedAtMs,
-    downloadRateHistory: downloadRateHistory,
-    uploadRateHistory: uploadRateHistory,
-    httpParts: httpParts,
-    createdAtMs: createdAtMs,
-    lastError: lastError,
-    failureKind: failureKind,
-    httpStatus: httpStatus,
-    isDelete: isDelete,
-    modifiedAtMs: DateTime.now().millisecondsSinceEpoch,
-  );
 
   /// 删除增量只携带任务键，不能继续展示或读取详情。
   const TaskSnapshot.deleted(TaskKey key)

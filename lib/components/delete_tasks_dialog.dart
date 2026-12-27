@@ -28,7 +28,7 @@ Future<bool?> confirmTaskDeletion(BuildContext context, int taskCount) {
   );
 }
 
-/// 两端共用清理范围说明，默认保留全部下载文件。
+/// 两端共用删除选项，默认保留全部下载文件。
 class TaskDeletionOptions extends StatefulWidget {
   const TaskDeletionOptions({super.key, required this.onChanged});
 
@@ -44,41 +44,27 @@ class _TaskDeletionOptionsState extends State<TaskDeletionOptions> {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Semantics(
-          checked: deleteFiles,
-          child: CupertinoButton(
-            minimumSize: const Size(44, 44),
-            padding: EdgeInsets.zero,
-            onPressed: () {
-              HapticFeedback.selectionClick();
-              setState(() => deleteFiles = !deleteFiles);
-              widget.onChanged(deleteFiles);
-            },
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 8,
-              children: [
-                ListSelectionIcon(value: deleteFiles, activeColor: colors.action),
-                Flexible(
-                  child: Text('同时删除文件', style: TextStyle(fontSize: 15, color: colors.label)),
-                ),
-              ],
+    return Semantics(
+      checked: deleteFiles,
+      child: CupertinoButton(
+        minimumSize: const Size(44, 44),
+        padding: EdgeInsets.zero,
+        onPressed: () {
+          HapticFeedback.selectionClick();
+          setState(() => deleteFiles = !deleteFiles);
+          widget.onChanged(deleteFiles);
+        },
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: [
+            ListSelectionIcon(value: deleteFiles, activeColor: colors.action),
+            Flexible(
+              child: Text('同时删除文件', style: TextStyle(fontSize: 15, color: colors.label)),
             ),
-          ),
+          ],
         ),
-        if (deleteFiles)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              '将尝试删除任务管理的下载文件，包括已取消勾选的文件和 .parts 文件。被占用的文件可能保留，任务仍会移除。原始种子文件会保留。',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: colors.secondary),
-            ),
-          ),
-      ],
+      ),
     );
   }
 }

@@ -58,7 +58,7 @@ void main() {
 
     test('添加后 Flutter 未收到回执便重启，内核快照恢复原任务，不重复占用路径', () async {
       const link = 'http://127.0.0.1:45550/a.bin';
-      final id = await http.read('v1/tasks/add', {
+      final id = await http.read('tasks/add', {
         'link': link,
         'directory': output,
         'share_ratio': 0,
@@ -125,11 +125,11 @@ void main() {
       final id = item.key.kernelId!;
       expect(item.name, 'a.bin');
       expect(await hasTorrentCopy(), isFalse);
-      expect(await http.read('v1/bt/trackers', taskRef(id), (data) => data as List), hasLength(1));
+      expect(await http.read('bt/trackers', taskRef(id), (data) => data as List), hasLength(1));
       await restart();
       final restored = (await tasks.list()).single;
       expect(restored.status, isNot(TaskStatus.error), reason: restored.failureKind);
-      expect(await http.read('v1/bt/trackers', taskRef(id), (data) => data as List), hasLength(1));
+      expect(await http.read('bt/trackers', taskRef(id), (data) => data as List), hasLength(1));
       expect((await tasks.control('Purge', restored.key)).isSuccess, isTrue);
       expect(await original.exists(), isTrue);
       expect(await File(p.join(output, 'a.bin')).exists(), isFalse);
@@ -140,7 +140,7 @@ void main() {
       expect(cached.key.kernelId, isNot(id));
       expect(cached.name, 'a.bin');
       expect((await tasks.detail(cached.key)).data!.files.single.fullPath, p.join(output, 'a.bin'));
-      expect(await http.read('v1/bt/trackers', taskRef(cached.key.kernelId!), (data) => data as List), isEmpty);
+      expect(await http.read('bt/trackers', taskRef(cached.key.kernelId!), (data) => data as List), isEmpty);
       await restart();
       expect((await tasks.list()).single.status, isNot(TaskStatus.error));
       expect(await hasTorrentCopy(), isFalse);
@@ -217,7 +217,7 @@ void main() {
         final item = (await tasks.list()).single;
         final id = item.key.kernelId!;
         expect((await tasks.control('Pause', item.key)).isSuccess, isTrue);
-        Future<JsonObject> inspect() => http.read('v1/tasks/inspect', taskRef(id), (value) => value as JsonObject);
+        Future<JsonObject> inspect() => http.read('tasks/inspect', taskRef(id), (value) => value as JsonObject);
         final original = await inspect();
         final outputs = (original['display']['outputs'] as List).cast<String>();
         expect(outputs.map(p.basename), ['a', 'b']);
@@ -255,7 +255,7 @@ void main() {
       });
     }
 
-    test('同种子同目录重加不解除暂停，换原件路径则独立占用全角编号', () async {
+    test('相同 InfoHash 在同一目录复用暂停任务，更换下载目录只保留一个实例', () async {
       final original = await seed('one.torrent');
       final other = await seed('other.torrent');
       expect((await tasks.addTorrent(original.path, null, output, null)).isSuccess, isTrue);
@@ -267,10 +267,21 @@ void main() {
       expect(paused.key.kernelId, id.kernelId);
       expect(paused.status, TaskStatus.paused);
       expect((await tasks.addTorrent(other.path, null, output, null)).isSuccess, isTrue);
-      expect((await tasks.list()).map((s) => s.name), ['a.bin', 'a（1）.bin']);
+      final duplicate = (await tasks.list()).single;
+      expect(duplicate.key, id);
+      expect(duplicate.status, TaskStatus.paused);
+      expect(await File(p.join(output, 'a（1）.bin')).exists(), isFalse);
+      final target = await downloadDirectory(p.join(root.path, 'other'));
+      expect((await tasks.addTorrent(other.path, null, target, null)).isSuccess, isTrue);
+      final moved = (await tasks.list()).single;
+      expect(moved.key.kernelId, isNot(id.kernelId));
+      expect(moved.savePath, target);
+      expect(moved.name, 'a.bin');
       await restart();
-      expect((await tasks.list()).where((s) => s.status == TaskStatus.error), isEmpty);
-      expect((await tasks.control('Remove', id)).isSuccess, isTrue);
+      final restored = (await tasks.list()).single;
+      expect(restored.key, moved.key);
+      expect(restored.status, isNot(TaskStatus.error));
+      expect((await tasks.control('Remove', restored.key)).isSuccess, isTrue);
       expect(await File(p.join(output, 'a.bin')).exists(), isTrue);
       expect(await original.exists(), isTrue);
     });
@@ -313,7 +324,7 @@ void main() {
       final rows = await tasks.list();
       expect(rows, hasLength(2));
       final magnet = rows.singleWhere((row) => row.magnetLink == uri);
-      final states = await http.read('v1/bt/trackers', taskRef(magnet.key.kernelId!), (value) => value as List);
+      final states = await http.read('bt/trackers', taskRef(magnet.key.kernelId!), (value) => value as List);
       expect(states, hasLength(1));
       expect(rows.map((row) => row.key.kernelId).toSet(), initial);
       // 重启保留站点，不重放添加请求或生成新的追加回执。

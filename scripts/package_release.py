@@ -93,7 +93,7 @@ def check_apple_engine(engine, archs):
     for arch in archs:
         symbols = subprocess.check_output(
             ['xcrun', 'nm', '-arch', arch, '-gUj', engine], text=True)
-        missing = {'_engine_start', '_engine_stop'} - set(symbols.split())
+        missing = {'_engine_start', '_engine_get_port', '_engine_stop'} - set(symbols.split())
         if missing:
             raise ValueError(f"{engine} ({arch}) 缺少下载引擎导出符号：{sorted(missing)}")
 

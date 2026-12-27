@@ -46,6 +46,24 @@ class DownloadTask extends ChangeNotifier {
   String? failureKind;
   int? httpStatus;
 
+  // 只缓存打开过详情的任务的曲线，不保留文件、分片或旧状态。
+  ({List<double> down, List<double> up})? _lastCurve;
+
+  void rememberCurve(TaskSnapshot detail) {
+    if (isCompleted || detail.status == TaskStatus.completed) return;
+    if (detail.key != key || (detail.downloadRateHistory.isEmpty && detail.uploadRateHistory.isEmpty)) return;
+    _lastCurve = (down: detail.downloadRateHistory, up: detail.uploadRateHistory);
+  }
+
+  ({List<double> down, List<double> up}) speedCurve(TaskSnapshot? detail) {
+    final down = detail?.downloadRateHistory ?? const <double>[];
+    final up = detail?.uploadRateHistory ?? const <double>[];
+    if ((isPaused || detail?.status == TaskStatus.paused) && down.isEmpty && up.isEmpty && _lastCurve != null) {
+      return _lastCurve!;
+    }
+    return (down: down, up: up);
+  }
+
   /// 批量更新抑制标志：为 true 时 setter 跳过 notifyListeners
   bool _suppressNotify = false;
 
@@ -97,6 +115,7 @@ class DownloadTask extends ChangeNotifier {
   set taskStatus(TaskStatus v) {
     if (_taskStatus == v) return;
     _taskStatus = v;
+    if (v == TaskStatus.completed) _lastCurve = null;
     if (!_suppressNotify) notifyListeners();
   }
 
@@ -140,20 +159,6 @@ class DownloadTask extends ChangeNotifier {
     if (!_suppressNotify) notifyListeners();
   }
 
-  /// 本地速率失效只刷新显示，详情页不应把这次通知当成新的 Rust 事件。
-  bool _ratesExpired = false;
-  bool get ratesExpired => _ratesExpired;
-  void expireRates() {
-    if (_downloadRate <= 0 && _uploadRate <= 0) return;
-    _downloadRate = _uploadRate = 0;
-    _ratesExpired = true;
-    try {
-      notifyListeners();
-    } finally {
-      _ratesExpired = false;
-    }
-  }
-
   /// 批量更新（仅在所有字段赋值完成后触发一次 notifyListeners）
   ///
   /// 适用于合并任务摘要等一次更新多个字段的场景，
@@ -173,6 +178,7 @@ class DownloadTask extends ChangeNotifier {
   bool get canResume => taskStatus.canResume;
 
   String? statusDescription(TaskStatus status, TaskSnapshot? detail) => switch (status) {
+    TaskStatus.downloading => detail != null ? detail.statusHint : statusHint,
     TaskStatus.queued || TaskStatus.resolving => detail?.statusHint ?? statusHint,
     _ => null,
   };

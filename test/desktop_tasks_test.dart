@@ -18,11 +18,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show
         AdaptiveGlass,
+        GlassBackdropGroup,
         GlassButton,
         GlassContextMenuAction,
+        GlassMenu,
         GlassMenuItem,
-        GlassPopover,
         GlassProgressIndicator,
+        GlassQuality,
+        GlassTextArea,
         GlassTextField;
 
 void main() {
@@ -95,15 +98,28 @@ void main() {
     }
     await tester.tap(find.text('添加任务'));
     await tester.pumpAndSettle();
-    expect(
-      tester
-          .widgetList<GlassPopover>(find.byType(GlassPopover))
-          .every((menu) => !menu.showArrow && menu.arrowEdge == null),
-      isTrue,
-    );
+    expect(find.widgetWithText(GlassMenuItem, '添加链接'), findsOneWidget);
+    expect(find.widgetWithText(GlassMenuItem, '添加文件'), findsOneWidget);
+    expect(find.byType(GlassMenu), findsNWidgets(2));
     await tester.tapAt(const Offset(20, 380));
     await tester.pumpAndSettle();
     expect(find.text('添加链接'), findsNothing);
+  });
+
+  testWidgets('添加链接打开后菜单自动收起，关闭弹窗后可重新打开菜单', (tester) async {
+    await tester.pumpWidget(const CupertinoApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('添加任务'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(GlassMenuItem, '添加链接'));
+      await tester.pumpAndSettle();
+      expect(find.byType(GlassTextArea), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(GlassTextArea), findsNothing);
+      expect(find.text('添加文件'), findsNothing);
+    }
   });
 
   testWidgets('右键菜单仅展示适用操作，删除仍需确认', (tester) async {
@@ -192,6 +208,27 @@ void main() {
     final row = find.ancestor(of: label, matching: find.byType(Row)).first;
     final dot = find.descendant(of: row, matching: find.byIcon(CupertinoIcons.circle_fill));
     expect(tester.widget<Icon>(dot).color, AppColors(tester.element(label)).success);
+  });
+
+  testWidgets('已完成任务继续分享时汇总上传速度，归零后退出传输计数', (tester) async {
+    const key = TaskKey(clientId: 'test', keyType: kKeyTypeBt, naturalKey: 'seed');
+    final task = DownloadTask(
+      key: key,
+      savePath: '/Downloads',
+      rootName: 'seed',
+      taskStatus: TaskStatus.completed,
+      uploadRate: 2048,
+    );
+    TaskManager.instance.addTask(task);
+    addTearDown(() => TaskManager.instance.removeTask(key));
+    await tester.pumpWidget(const CupertinoApp(home: HomePage()));
+    await tester.pumpAndSettle();
+    expect(find.text('1 个任务正在传输'), findsOneWidget);
+    expect(find.text('2.0 KB/s'), findsOneWidget);
+    task.uploadRate = 0;
+    await tester.pumpAndSettle();
+    expect(find.text('暂无传输任务'), findsOneWidget);
+    expect(find.text('2.0 KB/s'), findsNothing);
   });
 
   testWidgets('任务进度变化时，不重建桌面操作按钮和底部玻璃', (tester) async {
@@ -445,9 +482,17 @@ void main() {
         final paragraph = find.descendant(of: text, matching: find.byType(RichText));
         expect(tester.renderObject<RenderParagraph>(paragraph).didExceedMaxLines, isFalse, reason: label);
       }
+      final search = find.byType(GlassTextField).first;
+      expect(tester.widget<GlassTextField>(search).quality, GlassQuality.premium);
+      final group = GlassBackdropGroup.keyOf(tester.element(search));
+      expect(group, isNotNull);
       for (final label in ['全部暂停', '全部开始', '添加任务']) {
-        expect(find.text(label), findsOneWidget);
+        final button = find.ancestor(of: find.text(label), matching: find.byType(GlassButton));
+        expect(tester.widget<GlassButton>(button).quality, GlassQuality.premium);
+        expect(GlassBackdropGroup.keyOf(tester.element(button)), same(group));
       }
+      expect(GlassBackdropGroup.keyOf(tester.element(find.text('按时间排序'))), same(group));
+      expect(GlassBackdropGroup.keyOf(tester.element(find.text('1 个任务正在传输'))), same(group));
       await tester.tap(find.text('添加任务'));
       await tester.pumpAndSettle();
       expect(find.text('添加链接'), findsOneWidget);

@@ -30,6 +30,7 @@ class DesktopTaskToolbar extends StatelessWidget {
     Widget action(IconData icon, String label, VoidCallback? onTap, {bool primary = false}) {
       final color = primary ? colors.onFilledAction : colors.label;
       return GlassButton.custom(
+        quality: GlassQuality.premium,
         shape: _shape,
         height: _height,
         width: primary ? 112 : 94,
@@ -54,35 +55,33 @@ class DesktopTaskToolbar extends StatelessWidget {
       children: [
         action(CupertinoIcons.pause_fill, '全部暂停', onPause),
         action(CupertinoIcons.play_fill, '全部开始', onResume),
-        GlassPopover(
-          onOpen: () => RenderDiagnostics.mark('menu.add'),
-          popoverWidth: 160,
-          popoverBorderRadius: 10,
-          triggerBuilder: (_, toggle) => action(CupertinoIcons.add, '添加任务', toggle, primary: true),
-          contentBuilder: (_, close) => Padding(
-            padding: const EdgeInsets.all(4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final (icon, title, open) in [
-                  (CupertinoIcons.link, '添加链接', DesktopLinkDialog.show),
-                  if (!kIsWeb) (CupertinoIcons.doc, '添加文件', DesktopFileDialog.show),
-                ])
-                  GlassMenuItem(
-                    title: title,
-                    icon: Icon(icon),
-                    iconSize: 16,
-                    height: 34,
-                    titleStyle: const TextStyle(fontSize: 13),
-                    onTap: () {
-                      close();
-                      RenderDiagnostics.mark(icon == CupertinoIcons.link ? 'dialog.link' : 'dialog.file');
-                      open(context);
-                    },
-                  ),
-              ],
-            ),
-          ),
+        GlassMenu(
+          menuSemanticLabel: '添加任务',
+          menuWidth: 160,
+          menuBorderRadius: 10,
+          itemBorderRadius: 6,
+          autoAdjustToScreen: true,
+          triggerBuilder: (_, toggle) => action(CupertinoIcons.add, '添加任务', () {
+            RenderDiagnostics.mark('menu.add');
+            toggle();
+          }, primary: true),
+          items: [
+            for (final (icon, title, open) in [
+              (CupertinoIcons.link, '添加链接', DesktopLinkDialog.show),
+              if (!kIsWeb) (CupertinoIcons.doc, '添加文件', DesktopFileDialog.show),
+            ])
+              GlassMenuItem(
+                title: title,
+                icon: Icon(icon),
+                iconSize: 16,
+                height: 34,
+                titleStyle: const TextStyle(fontSize: 13),
+                onTap: () {
+                  RenderDiagnostics.mark(icon == CupertinoIcons.link ? 'dialog.link' : 'dialog.file');
+                  open(context);
+                },
+              ),
+          ],
         ),
       ],
     );
@@ -118,6 +117,7 @@ Widget desktopSearchField(
   ValueChanged<String> onSearch,
   String placeholder,
 ) => GlassTextField.search(
+  quality: GlassQuality.premium,
   shape: const LiquidRoundedRectangle(borderRadius: 8),
   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
   prefixIcon: Icon(CupertinoIcons.search, size: 16, color: colors.secondary),

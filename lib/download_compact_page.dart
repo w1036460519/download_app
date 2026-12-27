@@ -150,6 +150,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
         }
       },
       child: GlassScaffold(
+        edgeStyle: GlassScrollEdgeStyle.blur,
         appBar: appBar,
         bottomBarHeight: bottomBarHeight,
         bottomBar: activeBtmBar,
@@ -281,6 +282,11 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     var remaining = 0;
     for (final task in TaskManager.instance.tasks) {
       if (task.taskStatus == TaskStatus.resolving) resolving++;
+      // BT、ED2K 下载完成后仍可上传。只计入传输数量和上传速率，不影响下载剩余时间。
+      if (task.isCompleted && task.canShare && task.uploadRate > 0) {
+        count++;
+        upload += task.uploadRate;
+      }
       if (task.taskStatus != TaskStatus.downloading) continue;
       count++;
       if (widget.desktop && remaining >= 0) {
@@ -494,7 +500,7 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
     );
   }
 
-  GlassMenuItem _buildSortMenuItem(TaskSortMode mode, {VoidCallback? close}) {
+  GlassMenuItem _buildSortMenuItem(TaskSortMode mode) {
     final settings = SettingsManager.instance;
     final selected = mode == _sortMode;
     final ascending = settings.sortAscending;
@@ -509,7 +515,6 @@ class _DownloadCompactPageState extends State<DownloadCompactPage> {
       selected: selected,
       ascending: ascending,
       onChanged: (next) {
-        close?.call();
         setState(() {
           settings.sortMode = mode;
           settings.sortAscending = next;

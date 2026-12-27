@@ -104,7 +104,7 @@ extension _PlayerPanel on _LocalVideoPlayerState {
       children: [
         for (final speed in [
           ..._LocalVideoPlayerState._speeds,
-          if (Platform.isAndroid) ..._LocalVideoPlayerState._androidFasterSpeeds,
+          if (!kIsWeb && Platform.isAndroid) ..._LocalVideoPlayerState._androidFasterSpeeds,
         ])
           Semantics(
             selected: speed == _speed,

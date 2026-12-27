@@ -12,10 +12,20 @@ import 'package:download_app/engine/task_subscription.dart';
 import 'package:download_app/task_status.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// 只计量任务同步期间的管理请求。保留原生宿主的真实客户端、令牌与超时处理。
+/// 只计量任务同步期间的管理请求。保留原生宿主的真实客户端和超时处理。
 class _EventTraffic implements EngineHttp {
   _EventTraffic(this._http);
   final EngineHttp _http;
+  @override
+  String get clientId => _http.clientId;
+  @override
+  int Function()? get resolvePort => _http.resolvePort;
+  @override
+  get notifications => _http.notifications;
+  @override
+  EngineHttp target(String id) => _http.target(id);
+  @override
+  Uri media((Object, int) id, int index) => _http.media(id, index);
   final requests = <String, int>{};
 
   void _count(String path) => requests.update(path, (n) => n + 1, ifAbsent: () => 1);
@@ -34,18 +44,18 @@ class _EventTraffic implements EngineHttp {
 
   @override
   Future<DwResult<void>> command(JsonObject command) {
-    _count('v1/commands');
+    _count('commands');
     return _http.command(command);
   }
 
   @override
   Stream<TaskSignal> taskEvents(Future<void> abort) {
-    _count('v1/tasks/events');
+    _count('ws');
     return _http.taskEvents(abort);
   }
 
   @override
-  String? get token => _http.token;
+  void Function(String)? get onInfo => _http.onInfo;
   @override
   void Function(String)? get onWarning => _http.onWarning;
   @override
@@ -59,7 +69,7 @@ class _EventTraffic implements EngineHttp {
 void main() {
   const enabled = bool.fromEnvironment('RUN_KERNEL_BENCH');
   test(
-    '真实 SSE 订阅 1、100、500 项，空闲时零请求，暂停后只获取目标实例',
+    '真实 WebSocket 订阅 1、100、500 项，空闲时零请求，暂停后只获取目标实例',
     () async {
       expect(Platform.environment['DW_LIB_PATH']?.isNotEmpty, isTrue, reason: '请设置 DW_LIB_PATH');
       const client = 'events-bench';
@@ -76,7 +86,7 @@ void main() {
             'loopback_only': true,
           }),
         );
-        expect(await service.read('v1/session', null, (data) => (data as JsonObject)['online']), isFalse);
+        expect(await service.read('session', null, (data) => (data as JsonObject)['online']), isFalse);
         service.requests.clear();
         return service;
       }
@@ -113,7 +123,7 @@ void main() {
           expect(initial.map((task) => task.status), everyElement(TaskStatus.queued));
           final key = initial.last.key;
           final requests = Map.of(http.requests);
-          expect(requests, {'v1/tasks/events': 1, 'v1/tasks/changes': 1, 'v1/tasks/list': 1});
+          expect(requests, {'ws': 1, 'tasks/changes': 1, 'tasks/list': 1});
           http.requests.clear();
           // 超过旧客户端的两个刷新周期，确认没有自动查询。
           await Future<void>.delayed(const Duration(milliseconds: 1500));
@@ -131,9 +141,9 @@ void main() {
               if (paused) pauseUs.add(clock.elapsedMicroseconds);
             }
           }
-          expect(http.requests['v1/commands'], 6);
-          expect(http.requests['v1/tasks/inspect'], greaterThanOrEqualTo(6));
-          expect(http.requests.keys, everyElement(isIn(['v1/commands', 'v1/tasks/changes', 'v1/tasks/inspect'])));
+          expect(http.requests['commands'], 6);
+          expect(http.requests['tasks/inspect'], isNull);
+          expect(http.requests.keys, everyElement(isIn(['commands', 'tasks/changes'])));
           stdout.writeln(
             jsonEncode({
               'tasks': size,

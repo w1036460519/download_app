@@ -35,7 +35,7 @@ void main() {
         'start_offline': true,
       });
       try {
-        Future<JsonObject> session() => client.read('v1/session', null, (data) => data as JsonObject);
+        Future<JsonObject> session() => client.read('session', null, (data) => data as JsonObject);
         final before = await session();
         final kernel = before['kernel'] as JsonObject;
         expect(kernel['api_version'], kernelApiVersion);

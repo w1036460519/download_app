@@ -5,6 +5,8 @@ import 'package:download_app/download_task.dart';
 import 'package:download_app/engine/models/task_file.dart';
 import 'package:download_app/engine/models/task_snapshot.dart';
 import 'package:download_app/pages/desktop/task_files.dart';
+import 'package:download_app/components/local_video_player.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:download_app/pages/desktop/task_inspector.dart';
 import 'package:download_app/task_status.dart';
 import 'package:fl_chart/fl_chart.dart' show LineBarSpot, LineChart;
@@ -16,6 +18,24 @@ import 'package:download_app/task_manager.dart';
 import 'package:download_app/pages/desktop/desktop_drawer.dart';
 
 void main() {
+  test('只有 Android 和 iOS 允许播放，未下载完成不禁用入口', () {
+    const partial = TaskFile(fileIndex: 1, name: 'demo.mp4', path: 'demo.mp4', totalSize: 100, totalDone: 12);
+    const skipped = TaskFile(fileIndex: 2, name: 'song.mp3', path: 'song.mp3', totalSize: 100, selected: false);
+    final previous = debugDefaultTargetPlatformOverride;
+    try {
+      for (final platform in TargetPlatform.values) {
+        debugDefaultTargetPlatformOverride = platform;
+        expect(
+          LocalVideoPlayer.supportsFile(partial),
+          platform == TargetPlatform.android || platform == TargetPlatform.iOS,
+        );
+        expect(LocalVideoPlayer.supportsFile(skipped), isFalse);
+      }
+    } finally {
+      debugDefaultTargetPlatformOverride = previous;
+    }
+  });
+
   testWidgets('Windows DNS 失败显示可复制的原因，不泄露请求参数', (tester) async {
     const key = TaskKey(clientId: 'test', keyType: kKeyTypeHttp, naturalKey: 'https://example.com/download');
     final task = DownloadTask(key: key, savePath: '/Downloads', rootName: 'download')..taskStatus = TaskStatus.error;
@@ -178,17 +198,12 @@ void main() {
 
   testWidgets('桌面任务文件中的图片不会触发播放器或内置预览', (tester) async {
     const photo = TaskFile(fileIndex: 8, name: 'cover.JPG', path: 'cover.JPG', totalSize: 25);
-    await tester.pumpWidget(
-      CupertinoApp(
-        home: DesktopTaskFiles(files: const [photo], onPlay: (_) => fail('图片不应启动播放器')),
-      ),
-    );
+    await tester.pumpWidget(CupertinoApp(home: const DesktopTaskFiles(files: [photo])));
     expect(find.text(photo.name), findsOneWidget);
     expect(find.ancestor(of: find.text(photo.name), matching: find.byType(CupertinoButton)), findsNothing);
   });
 
   testWidgets('文件树去掉公共根目录，刷新时保留折叠状态和最新文件', (tester) async {
-    TaskFile? played;
     Future<void> show(int done) async {
       await tester.pumpWidget(
         CupertinoApp(
@@ -203,7 +218,6 @@ void main() {
               ),
               const TaskFile(fileIndex: 21, name: 'readme.txt', path: 'root/readme.txt', totalSize: 10),
             ],
-            onPlay: (file) => played = file,
           ),
         ),
       );
@@ -242,9 +256,7 @@ void main() {
     expect(find.text('sample.mp4'), findsNothing);
     await tester.tap(find.text('video'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('sample.mp4'));
-    expect(played?.totalDone, 70);
-    expect(played?.fileIndex, 14);
+    expect(find.ancestor(of: find.text('sample.mp4'), matching: find.byType(CupertinoButton)), findsNothing);
   });
 
   testWidgets('HTTP 详情、速度图与多线程进度纵向滚动，文件独立展示', (tester) async {

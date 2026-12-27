@@ -220,6 +220,27 @@ void main() {
       await peer.ed(0x59, [...hash, 1, 0, 120]);
     }
 
+    test('ED2K 两个文件共用一次登录，暂停首个任务后仍能查源', () async {
+      nodes = DiscoveryNodes.parse({DiscoveryKind.servers: '127.0.0.1:${site.port}'}, loopbackOnly: true);
+      await start();
+      const a = 'BDE52CB31DE33E46245E05FBDBD6FB24';
+      const b = 'D79E1C308AA5BBCDEEA8ED63DF412DA9';
+      final added = await Binding.addTask(url: 'ed2k://|file|first.bin|1|$a|/', savePath: dir.path);
+      expect(added.code, 0, reason: added.message);
+      final server = await accept();
+      await server.readEd(0x01);
+      await server.ed(0x40, [127, 0, 0, 1]);
+      expect(await server.readEd(0x19), [..._hash(a), ..._little(1)]);
+      await server.ed(0x42, [..._hash(a), 0]);
+      final first = (await Binding.listTasks()).single;
+      expect((await Binding.pauseTask(first.key)).code, DwReason.none);
+      final next = await Binding.addTask(url: 'ed2k://|file|second.bin|26|$b|/', savePath: dir.path);
+      expect(next.code, 0, reason: next.message);
+      expect(await server.readEd(0x19), [..._hash(b), ..._little(26)]);
+      await server.ed(0x42, [..._hash(b), 0]);
+      expect(await Binding.listTasks(), hasLength(2));
+    });
+
     test('ED2K 直连，暂停释放连接，重启后恢复下载并响应入站分享', () async {
       nodes = DiscoveryNodes.parse({DiscoveryKind.peers: '127.0.0.1:${site.port}'}, loopbackOnly: true);
       await start();
@@ -348,8 +369,9 @@ void main() {
       final done = await _until((t) => t.status == TaskStatus.completed);
       expect((done.totalDone, done.totalSize), (2, 2));
       final folder = Directory(p.join(dir.path, 'x'));
-      final parts = await folder.list().where((e) => e.path.endsWith('.parts')).single;
-      expect(await File(parts.path).readAsBytes(), [..._int(0), ..._int(4), ...ascii.encode('XYab')]);
+      final parts = Directory(p.join(dir.path, 'application', '.parts', sha1.convert(info).toString()));
+      expect(await File(p.join(parts.path, '0')).readAsBytes(), ascii.encode('XYab'));
+      expect(await folder.list().map((entry) => p.basename(entry.path)).toList(), ['b']);
       expect(await File(p.join(folder.path, 'a')).exists(), false);
       expect(await File(p.join(folder.path, 'b')).readAsString(), 'ab');
       expect((await Binding.getFiles(folder.path)).data!.single.name, 'b');
@@ -358,7 +380,9 @@ void main() {
       await start();
       final detail = (await Binding.getTask(done.key)).data!;
       expect(detail.files.single.fileIndex, 1);
+      expect(detail.files.single.totalDone, 2);
       expect(detail.snapshot.totalDone, 2);
+      expect(detail.snapshot.totalDownload, 4);
       expect((await Binding.deleteTask(done.key, deleteFiles: false)).code, DwReason.none);
       expect(await parts.exists(), false);
       expect(await File(p.join(folder.path, 'b')).readAsString(), 'ab');

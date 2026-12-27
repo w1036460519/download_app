@@ -3,7 +3,6 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../components/bt_task_controls.dart';
 import '../../components/chart/download_speed_chart.dart';
-import '../../components/task_priority_control.dart';
 import '../../components/task_sharing_control.dart';
 import '../../download_task.dart';
 import '../../engine/models/task_snapshot.dart';
@@ -186,10 +185,7 @@ class DesktopTaskInspector extends StatelessWidget {
         if (link != null) field('下载链接', link, copyLabel: '复制下载链接'),
         field('传输协议', protocol),
         if (detail?.connections case final int count) field('连接数', count.toString()),
-        if (detail != null && status != TaskStatus.deleting) ...[
-          TaskPriorityControl(task: task, priority: detail.priority),
-          BtTaskControls(detail: detail, desktop: true),
-        ],
+        if (detail != null && status != TaskStatus.deleting) BtTaskControls(detail: detail, desktop: true),
         if (detail?.trackerUpdate case final summary?) field('Tracker 更新', summary),
         if (detail?.shareLabel case final label?) ...[
           field('分享状态', label),
@@ -201,7 +197,7 @@ class DesktopTaskInspector extends StatelessWidget {
           ),
         ],
         if (isBt) field('已选文件', '$fileCount 项') else if (parts > 0) field('下载线程', '$parts 个'),
-        field('写入峰值', FormatUtil.speed(detail?.maxDownloadRate ?? -1)),
+        field('下载峰值', FormatUtil.speed(detail?.maxDownloadRate ?? -1)),
         field('添加时间', time(task.createTime)),
         if (completed && finished > 0)
           field('完成时间', time(DateTime.fromMillisecondsSinceEpoch(finished)))
@@ -212,6 +208,7 @@ class DesktopTaskInspector extends StatelessWidget {
   }
 
   Widget _chart(AppColors c, TaskSnapshot? detail) {
+    final curve = task.speedCurve(detail);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 10,
@@ -220,8 +217,8 @@ class DesktopTaskInspector extends StatelessWidget {
         DownloadSpeedChart(
           height: 152,
           compactTooltip: true,
-          samples: detail?.downloadRateHistory ?? const [],
-          uploadSamples: task.canShare ? detail?.uploadRateHistory ?? const [] : const [],
+          samples: curve.down,
+          uploadSamples: task.canShare ? curve.up : const [],
           completed: completed,
         ),
       ],
@@ -241,13 +238,13 @@ class DesktopTaskInspector extends StatelessWidget {
                 child: CupertinoLinearActivityIndicator(
                   height: 4,
                   progress: part.fraction,
-                  color: part.downloaded == part.end - part.start ? c.success : c.action,
+                  color: part.completed ? c.success : c.action,
                 ),
               ),
               SizedBox(
                 width: 56,
                 child: Text(
-                  FormatUtil.fileProgress(part.downloaded, part.end - part.start),
+                  part.awaitingSync ? '待同步' : FormatUtil.fileProgress(part.downloaded, part.size),
                   textAlign: TextAlign.right,
                   style: c.itemMetadataStyle,
                 ),

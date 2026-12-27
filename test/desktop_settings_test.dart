@@ -4,7 +4,7 @@ import 'package:download_app/pages/desktop/home_desktop_page.dart';
 import 'package:download_app/engine/download_engine_binding.dart' show DownloadEngineBinding;
 import 'package:download_app/settings_manager.dart';
 import 'package:download_app/settings_page.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassButton, GlassButtonStyle, GlassSwitch;
@@ -199,8 +199,32 @@ void main() {
     expect(find.text('下载位置'), findsOneWidget);
   });
 
+  testWidgets('最小窗口的分享倍率菜单可以滚到末项，点击外部收起', (tester) async {
+    // 弹出层通过 View 计算屏幕边界，只修改布局约束会沿用默认的 800 × 600。
+    tester.view.physicalSize = const Size(680, 480) * tester.view.devicePixelRatio;
+    addTearDown(tester.view.resetPhysicalSize);
+    await show(tester, size: const Size(680, 480));
+    await tester.ensureVisible(find.text('不限'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('不限'));
+    await tester.pumpAndSettle();
+    final last = find.text('10 倍');
+    final before = tester.getCenter(last);
+    final position = tester.getCenter(find.text('3 倍'));
+    await tester.sendEventToBinding(PointerScrollEvent(position: position, scrollDelta: const Offset(0, 300)));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(last).dy, lessThan(before.dy));
+    expect(tester.getBottomLeft(last).dy, lessThanOrEqualTo(480));
+    expect(last.hitTestable(), findsOneWidget);
+    await tester.tapAt(const Offset(20, 390));
+    await tester.pumpAndSettle();
+    expect(find.text('10 倍'), findsNothing);
+  });
+
   testWidgets('共享限速分别展示上下行，提交失败时不显示假成功', (tester) async {
     await show(tester, size: const Size(680, 590));
+    expect(find.text('同时下载数'), findsOneWidget);
+    expect(find.text('20 项'), findsOneWidget);
     expect(find.text('下载限速'), findsOneWidget);
     expect(find.text('上传限速'), findsOneWidget);
     expect(find.text('未读取'), findsNWidgets(2));

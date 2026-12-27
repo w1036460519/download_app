@@ -9,19 +9,21 @@ import 'package:download_app/engine/models/task_file.dart';
 import 'package:download_app/task_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart';
-import 'package:http/testing.dart';
+
+import 'gateway_fixture.dart';
+
 import 'package:path/path.dart' as p;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   EngineHttp client(Object? Function(List<String>) check) {
-    final http = EngineHttp(
+    final http = fixtureEngine(
       Uri.parse('http://127.0.0.1:1234/'),
-      MockClient((request) async {
+      protobufClient((request) async {
         expect(request.method, 'POST');
-        expect(request.url.path, '/v1/tasks/owned');
-        final body = jsonDecode(utf8.decode(request.bodyBytes));
+        expect(request.url.path, '/api/test/tasks/owned');
+        final body = requestParams(request);
         final flags = check(List<String>.from(body['paths']));
         return Response(jsonEncode({'code': 0, 'msg': '', 'data': flags}), 200);
       }),

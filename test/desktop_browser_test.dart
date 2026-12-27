@@ -12,6 +12,7 @@ import 'package:download_app/utils/format_util.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassBackdropGroup;
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -414,6 +415,9 @@ void main() {
     expect(find.text('打开目录'), findsNothing);
     expect(find.byIcon(CupertinoIcons.chevron_down), findsNothing);
     expect(find.text('刷新'), findsOneWidget);
+    final group = GlassBackdropGroup.keyOf(tester.element(find.text('刷新')));
+    expect(group, isNotNull);
+    expect(GlassBackdropGroup.keyOf(tester.element(find.text('取消选择'))), same(group));
     expect(find.text('搜索文件'), findsOneWidget);
     expect(tester.widget<CupertinoCheckbox>(boxes.first).value, isNull);
     await tester.tap(boxes.first);

@@ -90,16 +90,18 @@ void main() {
 
   testWidgets('窄屏展示共享限速和分享策略，代理不提供无效开关', (tester) async {
     await openSettings(tester);
-    expect(find.byType(GlassGroupedSection), findsNWidgets(4));
+    expect(find.byType(GlassGroupedSection), findsNWidgets(5));
     expect(find.text('禁止下载引擎联网'), findsOneWidget);
     expect(find.text('允许使用移动网络'), findsOneWidget);
     expect(find.text('下载位置'), findsNothing);
     expect(find.text('启用代理'), findsNothing);
     expect(find.textContaining('暂不支持代理'), findsOneWidget);
     expect(find.text('分享倍率'), findsOneWidget);
+    expect(find.text('同时下载数'), findsOneWidget);
+    expect(find.text('20 项'), findsOneWidget);
     expect(find.text('下载限速'), findsOneWidget);
     expect(find.text('上传限速'), findsOneWidget);
-    expect(find.byType(GlassPullDownButton), findsNWidgets(3));
+    expect(find.byType(GlassPullDownButton), findsNWidgets(4));
   });
 
   testWidgets('大字号下可切换主题，限速菜单不溢出', (tester) async {

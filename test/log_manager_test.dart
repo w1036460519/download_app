@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:download_app/engine/engine_native.dart';
+import 'package:download_app/engine/kernel_tasks.dart';
 import 'package:download_app/engine/storage_diagnostics.dart';
 import 'package:download_app/log_manager.dart';
 import 'package:flutter/services.dart';
@@ -33,8 +34,10 @@ void main() {
         _LoopbackOverrides(),
       );
       try {
-        final reply = await api.call<void>('v1/bt/preview', {'torrent_path': '${root.path}/hidden.torrent'}, (_) {});
-        expect(reply.isSuccess, isFalse);
+        await expectLater(
+          KernelTasks(api, 'test').preview('${root.path}/hidden.torrent'),
+          throwsA(isA<FileSystemException>()),
+        );
       } finally {
         api.close();
         host.stop();
@@ -44,7 +47,7 @@ void main() {
     }
     final files = Directory('${root.path}/application/logs').listSync().whereType<File>();
     final text = files.map((file) => file.readAsStringSync()).join();
-    expect(text, contains('[ERROR] [引擎存储] 文件或目录不存在 op=torrent_metadata kind=NotFound osCode=2'));
+    expect(text, contains('[ERROR] [宿主存储] 文件或目录不存在 op=torrent_metadata'));
     expect(text, isNot(contains('hidden.torrent')));
     expect(text, isNot(contains(root.path)));
   }, skip: Platform.environment['DW_LIB_PATH'] == null);

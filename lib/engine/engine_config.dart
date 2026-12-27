@@ -153,8 +153,19 @@ class EngineConfig extends ChangeNotifier {
   /// 引擎和日志使用同一应用文档目录下的 application/db 和 application/logs。下载文件另存到任务指定的目录。
   String? _documentsDir;
 
-  /// 下载并发数固定为 20。
-  static const int _maxConcurrentDownloads = 20;
+  /// HTTP、BT 和 ED2K 共用下载名额。
+  static const downloadChoices = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, DownloadEngineBinding.defaultDownloads];
+  int _maxConcurrentDownloads = DownloadEngineBinding.defaultDownloads;
+  int get maxConcurrentDownloads => _maxConcurrentDownloads;
+
+  Future<void> saveMaxConcurrentDownloads(int value) async {
+    if (value == _maxConcurrentDownloads) return;
+    if (!downloadChoices.contains(value) || proxyError != null) throw StateError('下载配置无效');
+    if (await _apply(_proxy, downloads: value) != 0) throw StateError('同时下载数未生效');
+    _maxConcurrentDownloads = value;
+    notifyListeners();
+    if (!await _prefs!.setMaxConcurrentDownloads(value)) throw StateError('无法保存同时下载数');
+  }
 
   /// BT 与 ED2K 共用分享策略，0 表示不限。
   int _seedRatioLimit = 0;
@@ -290,6 +301,10 @@ class EngineConfig extends ChangeNotifier {
     _trackers = List.unmodifiable(
       (prefs.getTrackers() ?? const <String>[]).map((s) => s.trim()).where(isValidTracker).toSet().take(maxTrackers),
     );
+    final downloads = prefs.getMaxConcurrentDownloads();
+    _maxConcurrentDownloads = downloads != null && downloadChoices.contains(downloads)
+        ? downloads
+        : DownloadEngineBinding.defaultDownloads;
     _seedRatioLimit = (prefs.getSeedRatioLimit() ?? 0).clamp(0, 10);
     _seedingEnabled = prefs.getSeedingEnabled() ?? true;
     if (kIsWeb) return;
@@ -322,7 +337,7 @@ class EngineConfig extends ChangeNotifier {
     return code;
   }
 
-  Future<int> _apply(ProxySettings proxy, {List<String>? trackers, int? ratio, bool? sharing}) async {
+  Future<int> _apply(ProxySettings proxy, {List<String>? trackers, int? ratio, bool? sharing, int? downloads}) async {
     final settings = SettingsManager.instance;
     final documents = _documentsDir;
     if (documents == null) {
@@ -334,7 +349,7 @@ class EngineConfig extends ChangeNotifier {
       clientId: settings.clientId,
       nodes: _activeNodes,
       maxRetries: _maxRetries,
-      maxConcurrentDownloads: _maxConcurrentDownloads,
+      maxConcurrentDownloads: downloads ?? _maxConcurrentDownloads,
       trackers: trackers ?? _trackers,
       proxy: proxy.request,
       seedRatioLimit: ratio ?? _seedRatioLimit,

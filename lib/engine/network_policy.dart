@@ -96,11 +96,11 @@ final class NetworkPolicySync {
     if (!readOnly) {
       try {
         if (_changed && intent.online) {
-          await client.read<void>('v1/network-changed', {}, (_) {});
+          await client.read<void>('network-changed', {}, (_) {});
           if (version != _version) return 0;
         }
         _changed = false;
-        await client.read<void>('v1/online', {
+        await client.read<void>('online', {
           'online': intent.online,
           'network_disabled': intent.disabled,
           'mobile_restricted': intent.mobileRestricted,
@@ -113,7 +113,7 @@ final class NetworkPolicySync {
     if (version != _version) return 0;
     JsonObject? session;
     try {
-      session = await client.read('v1/session', null, (data) => data as JsonObject);
+      session = await client.read('session', null, (data) => data as JsonObject);
     } catch (_) {
       // 短时断线不等于策略被拒，也不能当作已禁网。
     }

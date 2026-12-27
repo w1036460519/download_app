@@ -1,10 +1,15 @@
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'generated/engine.pb.dart' as pb;
+import 'protocol_codec.dart';
+
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
 import 'models/dw_result.dart';
 import 'storage_diagnostics.dart';
+import 'transfer_diagnostics.dart';
 
 typedef JsonObject = Map<String, dynamic>;
 
@@ -18,33 +23,62 @@ class EngineRequestError extends StateError {
 
 /// 复用同一个 HTTP 客户端。超时后无法判断写操作是否生效，不能自动重发。
 class EngineHttp {
-  EngineHttp(this._base, this._client, {this.token, this.onWarning, this.onStorageError});
-  final Uri _base;
+  EngineHttp(
+    this._base,
+    this._client, {
+    required this.clientId,
+    this.resolvePort,
+    Stream<List<int>> Function(Uri, Future<void>)? frames,
+    this.onInfo,
+    this.onWarning,
+    this.onStorageError,
+  }) : _frames = frames ?? _connect;
+  final Stream<List<int>> Function(Uri, Future<void>) _frames;
+  Uri _base;
+  final String clientId;
+  final int Function()? resolvePort;
+  final _notifications = StreamController<pb.Event>.broadcast();
+  Stream<pb.Event> get notifications => _notifications.stream;
+  EngineHttp target(String id) => EngineHttp(_base, _client, clientId: id, resolvePort: resolvePort);
+  Uri media((Object, int) id, int index) => _url('files/${id.$1}.${id.$2}.$index/content');
+
+  Uri _url(String path) {
+    final id = clientId;
+
+    final port = resolvePort?.call();
+    if (port != null && port > 0 && port != _base.port) _base = _base.replace(port: port);
+    return _base.resolve('api/${Uri.encodeComponent(id)}/$path');
+  }
+
   final http.Client _client;
-  // 只有本机服务使用临时令牌。Web 由同源代理鉴权。
-  final String? token;
+
+  final void Function(String)? onInfo;
   final void Function(String)? onWarning;
   final void Function(String)? onStorageError;
   final _failures = <String, String>{};
 
   // 路径可能带查询参数。只记录已知操作名，错误原文和请求内容都不写入日志。
   static String _operation(String path) => switch (path.split('?').first) {
-    'v1/session' => '会话状态',
-    'v1/tasks/list' => '任务列表',
-    'v1/tasks/changes' => '任务变更',
-    'v1/tasks/inspect' => '任务详情',
-    'v1/tasks/add' => '添加任务',
-    'v1/tasks/owned' => '核对文件归属',
-    'v1/bt/selection' => '读取文件选择',
-    'v1/bt/selection/update' => '修改文件选择',
-    'v1/bt/preview' => '预览种子',
-    'v1/bt/trackers' => '读取 Tracker',
-    'v1/bt/trackers/update' => '更新 Tracker',
-    'v1/commands' => '提交命令',
-    'v1/online' => '网络策略',
-    'v1/network-changed' => '网络变更',
-    'v1/limits' => '限速配置',
-    'v1/traffic' => '传输统计',
+    'session' => '会话状态',
+    'config/get' => '读取应用配置',
+    'config/set' => '保存应用配置',
+    'config/delete' => '删除应用配置',
+    'tasks/list' => '任务列表',
+    'tasks/changes' => '任务变更',
+    'tasks/inspect' => '任务详情',
+    'tasks/add' => '添加任务',
+    'tasks/owned' => '核对文件归属',
+    'bt/selection' => '读取文件选择',
+    'bt/selection/update' => '修改文件选择',
+    'bt/preview' => '预览种子',
+    'bt/peers' => '读取 Peer',
+    'bt/trackers' => '读取 Tracker',
+    'bt/trackers/update' => '更新 Tracker',
+    'commands' => '提交命令',
+    'online' => '网络策略',
+    'network-changed' => '网络变更',
+    'limits' => '限速配置',
+    'traffic' => '传输统计',
     _ => '未知操作',
   };
 
@@ -56,17 +90,21 @@ class EngineHttp {
     onWarning?.call('[引擎 HTTP] $operation失败，$reason');
   }
 
-  void close() => _client.close();
+  void close() {
+    _client.close();
+    unawaited(_notifications.close());
+  }
 
   Future<DwResult<T>> call<T>(String path, JsonObject? body, T Function(Object?) decode) async {
-    // 禁止自动跳转，避免把本机服务的认证头发给其他地址。
-    final request = http.Request(body == null ? 'GET' : 'POST', _base.resolve(path))..followRedirects = false;
-    if (token != null) request.headers['Authorization'] = 'Bearer $token';
+    // 管理请求只发送到当前引擎，拒绝跨地址跳转。
+    final request = http.Request(body == null ? 'GET' : 'POST', _url(path))..followRedirects = false;
     if (body != null) {
-      request.headers['Content-Type'] = 'application/json; charset=utf-8';
-      request.bodyBytes = utf8.encode(jsonEncode(body));
-      // loopback::MAX_BODY 在读取前拒绝超限请求。不可将明确拒绝误作回执丢失。
-      if (request.bodyBytes.length > 4 * 1024 * 1024) {
+      final params = Map<String, dynamic>.of(body);
+      final torrent = params.remove('_torrent') as List<int>?;
+      if ((torrent?.length ?? 0) > 16 * 1024 * 1024) return const DwResult(code: 3, message: '种子文件超过 16 MiB');
+      request.headers['Content-Type'] = 'application/x-protobuf';
+      request.bodyBytes = pb.Request(params: encodeRecord(params), torrent: torrent).writeToBuffer();
+      if (request.bodyBytes.length - (torrent?.length ?? 0) > 4 * 1024 * 1024) {
         return const DwResult(code: 3, message: '管理请求超过 4 MiB，请减少文件数量或缩短保存路径');
       }
     }
@@ -74,7 +112,7 @@ class EngineHttp {
       final response = await _client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(Duration(seconds: path == 'v1/session' ? 5 : 30));
+          .timeout(Duration(seconds: path == 'session' ? 5 : 30));
       if (response.statusCode != 200) {
         _warn(path, 'HTTP ${response.statusCode}');
         if (response.statusCode == 413) return const DwResult(code: 3, message: '管理请求过大');
@@ -82,8 +120,9 @@ class EngineHttp {
         return DwResult(code: auth ? 4 : 2, message: '下载服务返回 HTTP ${response.statusCode}');
       }
       // HTTP 200 只表示服务端已经响应，业务是否成功还要看 code。
-      final result = jsonDecode(utf8.decode(response.bodyBytes)) as JsonObject;
-      if (token != null && _base.host == '127.0.0.1') {
+      final result = decodeReply(response.bodyBytes);
+      if (resolvePort != null && _base.host == '127.0.0.1') {
+        logTransferEvents(result, onInfo, onWarning);
         logStorageEvents(result['storage_events'], onWarning, onStorageError);
       }
       final code = result['code'] as int;
@@ -122,37 +161,36 @@ class EngineHttp {
   }
 
   /// 写入只发一次，Rust 等待命令执行完毕后返回最终回执。
-  Future<DwResult<void>> command(JsonObject command) => call<void>('v1/commands', {'command': command}, (body) {
-    if (body case {'operation_id': [int _, int _], 'phase': {'Finished': {'Ok': _}}}) return;
+  Future<DwResult<void>> command(JsonObject command) => call<void>('commands', {'command': command}, (body) {
+    if (body case {'operation_id': [int _ || BigInt _, int _], 'phase': {'Finished': {'Ok': _}}}) return;
     throw const FormatException('命令回执未确认');
   });
 
-  /// 与普通管理请求复用同一客户端和令牌。连接建立后没有空闲超时，
-  /// 取消时既要释放正在读取的流，也要中止尚未收到响应头的请求。
-  Stream<TaskSignal> taskEvents(Future<void> abort) async* {
-    final request = http.AbortableRequest('GET', _base.resolve('v1/tasks/events'), abortTrigger: abort)
-      ..followRedirects = false
-      ..headers['Accept'] = 'text/event-stream';
-    if (token != null) request.headers['Authorization'] = 'Bearer $token';
-    final response = await _client.send(request);
-    final type = response.headers['content-type']?.split(';').first.trim().toLowerCase();
-    if (response.statusCode != 200 || type != 'text/event-stream') {
-      await response.stream.listen(null, onError: (Object _) {}).cancel();
-      throw EngineRequestError(response.statusCode, '无法订阅任务变更');
-    }
-    TaskSignal? message;
-    // LineSplitter 负责跨 TCP 分段及 CRLF。SSE 以空行提交，忽略注释和未完成的尾帧。
-    await for (final line in response.stream.transform(utf8.decoder).transform(const LineSplitter())) {
-      if (line.isEmpty) {
-        if (message != null) yield message;
-        message = null;
-      } else if (line.startsWith('data:')) {
-        message = switch (line.substring(5).trim()) {
-          'ready' => TaskSignal.ready,
-          'changed' => TaskSignal.changed,
-          _ => throw const FormatException('未知任务事件'),
-        };
+  static Stream<List<int>> _connect(Uri uri, Future<void> abort) async* {
+    final socket = WebSocketChannel.connect(uri);
+    Future<void>? closing;
+    Future<void> close() => closing ??= socket.sink.close().then<void>((_) {}).catchError((Object _) {});
+    unawaited(abort.then((_) => close()));
+    try {
+      await socket.ready.timeout(const Duration(seconds: 8));
+      await for (final data in socket.stream) {
+        if (data is! List<int>) throw const FormatException('通知帧必须为二进制');
+        yield data;
       }
+    } finally {
+      unawaited(close());
+    }
+  }
+
+  Stream<TaskSignal> taskEvents(Future<void> abort) async* {
+    final uri = _url('ws');
+    final endpoint = uri.replace(scheme: uri.scheme == 'https' ? 'wss' : 'ws');
+    await for (final bytes in _frames(endpoint, abort)) {
+      final event = pb.Event.fromBuffer(bytes);
+      if (!_notifications.isClosed) _notifications.add(event);
+      if (event.clientId != clientId) continue;
+      if (event.kind == pb.Event_Kind.READY) yield TaskSignal.ready;
+      if (event.kind == pb.Event_Kind.CHANGED) yield TaskSignal.changed;
     }
   }
 }

@@ -132,6 +132,7 @@ class _DesktopFileBrowserState extends State<DesktopFileBrowser> {
         ? c.destructive
         : c.label;
     return GlassButton.custom(
+      quality: GlassQuality.premium,
       shape: const LiquidRoundedRectangle(borderRadius: 8),
       height: 32,
       width: width,
@@ -166,42 +167,45 @@ class _DesktopFileBrowserState extends State<DesktopFileBrowser> {
           padding: EdgeInsets.fromLTRB(pad, 16, pad, 10),
           child: Column(
             children: [
-              Row(
-                spacing: 8,
-                children: [
-                  Expanded(
-                    child: selected == 0
-                        ? DesktopFolderPicker(
-                            current: settings.browserPath,
-                            paths: settings.browserPaths,
-                            enabled: !busy,
-                            onPick: () => change(pick: true),
-                            onSelect: (path) => change(path: path),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                  SizedBox(
-                    width: (box.maxWidth * .28).clamp(142.0, 260.0),
-                    child: ValueListenableBuilder(
-                      valueListenable: search,
-                      builder: (_, value, child) => desktopSearchField(c, search, tree.search, '搜索文件'),
+              GlassBackdropGroup.hoisted(
+                backdrop: const SizedBox.shrink(),
+                overlay: Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(
+                      child: selected == 0
+                          ? DesktopFolderPicker(
+                              current: settings.browserPath,
+                              paths: settings.browserPaths,
+                              enabled: !busy,
+                              onPick: () => change(pick: true),
+                              onSelect: (path) => change(path: path),
+                            )
+                          : const SizedBox.shrink(),
                     ),
-                  ),
-                  button(c, CupertinoIcons.refresh, '刷新', 70, () => change()),
-                  if (selected == 0)
-                    button(c, CupertinoIcons.folder_badge_plus, '打开目录', 102, () => change(pick: true), primary: true)
-                  else ...[
-                    button(c, CupertinoIcons.xmark, '取消选择', 94, () => tree.selectAll(false)),
-                    button(
-                      c,
-                      CupertinoIcons.trash,
-                      '删除 $selected 项',
-                      100 + selected.toString().length * 7.0,
-                      () => deleteFiles(tree.selection),
-                      destructive: true,
+                    SizedBox(
+                      width: (box.maxWidth * .28).clamp(142.0, 260.0),
+                      child: ValueListenableBuilder(
+                        valueListenable: search,
+                        builder: (_, value, child) => desktopSearchField(c, search, tree.search, '搜索文件'),
+                      ),
                     ),
+                    button(c, CupertinoIcons.refresh, '刷新', 70, () => change()),
+                    if (selected == 0)
+                      button(c, CupertinoIcons.folder_badge_plus, '打开目录', 102, () => change(pick: true), primary: true)
+                    else ...[
+                      button(c, CupertinoIcons.xmark, '取消选择', 94, () => tree.selectAll(false)),
+                      button(
+                        c,
+                        CupertinoIcons.trash,
+                        '删除 $selected 项',
+                        100 + selected.toString().length * 7.0,
+                        () => deleteFiles(tree.selection),
+                        destructive: true,
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
               const SizedBox(height: 10),
               columns(

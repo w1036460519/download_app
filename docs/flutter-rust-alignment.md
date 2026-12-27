@@ -1,25 +1,35 @@
+## 当前联调入口
+
+Flutter 原生端使用 engine_start、engine_get_port 和 engine_stop，Web 使用同源 /api/host。任务操作采用 /api/{clientId}/ 下的 HTTP Protobuf 请求，WebSocket 仅通知变化。配对入口位于设置的设备互联分组。两端需要同步更新，旧 0.1.2 发布库不适用。部署参数和测试命令见同级 download_engine 仓库的 docs/gateway.md。下文保留历史审查记录。
+
 # Flutter 与 Rust 内核对齐计划
 
 审查日期为 2026-12-22。范围为 `download_app` 的当前工作区（基于 `c2f1fe2`）和同级 `download_engine` 的当前工作区（基于 `92c79c7`），包括尚未提交的改动。文中的 App 和内核路径分别以这两个目录为根。本文记录审查和拟实施方案，不代表修复已发布。
 
-## 当前工作区 · API 5
+## 历史基线 · API 5
 
-`engine_start` 的探测串为 `{"probe":"kernel"}`，预期返回 `65541`。管理接口仍使用 `/v1`。Flutter 传入应用文档根目录，Rust 使用 `application/db/tasks.sqlite3`，日志写入 `application/logs`。旧试用目录不再使用。对于相同数据库路径下经结构确认的旧引擎库，Rust 在事务中清空旧任务并建立新表，不清理下载文件。联调前请备份所需的旧数据。
+`engine_start` 的探测串为 `{"probe":"kernel"}`，预期返回 `65541`。管理接口仍使用 `/v1`。Flutter 传入应用文档根目录，Rust 使用 `application/db/tasks.sqlite3`，日志写入 `application/logs`。当前数据库格式为 v9，可从同一内核的 v7、v8 迁移。更早且符合旧试用版表结构的数据库会清空旧任务再建表，保留下载文件。联调前请备份所需的旧数据。
 
 | 场景 | 当前契约 |
 | --- | --- |
 | 启动 | Rust 负责加载任务、恢复下载和处理磁链的文件映射。Flutter 不保存来源文件、添加删除待办或种子副本，不向 Rust 重放任务。全局分享和限速策略完成配置后才允许联网 |
-| 链接 | Flutter 向 `POST /v1/tasks/add` 提交 `link`、`directory`、`share_ratio` 和默认 `trackers`。Rust 识别协议、规范化地址和分配输出，添加公开磁链时合并默认站点，重复添加会追加新站点。重复地址复用实例，保留原有暂停和失败状态。协议间共用 `Resume` 重试 |
+| 链接 | Flutter 向 `POST /v1/tasks/add` 提交 `link`、`directory`、`share_ratio` 和默认 `trackers`。Rust 识别协议、规范化地址和分配输出。BT 相同 InfoHash 和相同保存目录复用实例，保留暂停和失败状态，允许追加 Tracker。换保存目录会替换实例，保留原用户文件。协议间共用 `Resume` 重试 |
 | 种子 | `POST /v1/bt/preview` 读一次原件。确认页面提交 `imported_torrent` 请求摘要、指纹、目录、名称和选中的原始文件编号。请求摘要区分原件路径、指纹和保存目录。取消后 Flutter 不保留预览。恢复任务、改选和删除均不访问原件 |
 | 初始快照 | 全局分享倍率配置期间先取 `tasks/changes` 游标，再用 `tasks/list` 读取列表。收到事件流的 `ready` 后，首次连接从该游标补齐变更，统一发布初始快照。没有预读数据时直接建立完整快照 |
-| 任务事件 | 所有页面共享一条鉴权的 `GET /v1/tasks/events` SSE 连接。只在收到 `changed` 时用游标调用 `POST /v1/tasks/changes`，若 `reset` 为真则重建完整快照。一次处理期间的多条通知合并为一次补读。空闲和心跳都不会触发查询 |
-| 详情 | 每个变更实例通过 `POST /v1/tasks/inspect` 读取一次。当前详情页可直接使用本次通知里的详情。只有明确返回 `data: null` 或完整快照中不再包含该实例时才移除 |
+| 任务事件 | 共享 WebSocket 唤醒后用游标读取 `tasks/changes`。按 `summaries` 更新列表，按 `removed` 移除。新增或布局变化时向 `tasks/list` 批量传入实例号补取展示字段。游标失效时重读列表 |
+| 详情 | 打开详情时调用 `tasks/inspect`，后续仅当前实例变化时重读同一接口。空闲完成任务从数据库读取文件和历史，查询不会创建调度任务。旧版服务只返回标识时沿用逐项兼容查询 |
 | 断线 | 读取失败或连接中断时保留列表，退避 1 至 30 秒后重新订阅。再次收到 `ready` 时获取完整游标和快照，丢弃旧连接的迟到结果。首帧在 30 秒内仍未就绪时回到启动重试页 |
 | 命令 | `POST /v1/commands` 返回最终结果。客户端不轮询操作号，回执不明或业务失败时不自动重复写入 |
-| 文件 | `display` 给出实际保存目录、名称和类型。BT 详情另含 `outputs`、`lengths`、`file_ids`，保留未选文件的空位置和非连续的原始编号。名称在首次创建时自动分配，不提供手动改名 |
+| 文件 | `display` 给出实际保存目录、名称和类型。BT 详情另含 `outputs`、`lengths`、`file_ids` 和逐文件已校验字节数 `verified_bytes`，保留未选文件的空位置和原始编号。单文件 BT 优先使用文件校验量，缺失时用任务 `verified`。ED2K 使用 `verified`，HTTP 使用 `written`。任务总进度都使用 `written` |
+| HTTP 分片 | `POST /v1/tasks/inspect` 顶层 `pieces` 按文件偏移排列，每项 `[start, end)`、`next` 和 `written` 均为绝对字节位置。按 `(written - start) / (end - start)` 计算实时进度，缺少 `written` 时使用刷盘断点 `next`。只有 `next == end` 才计为完成。移动端和桌面端沿用任务事件刷新，仅两个及以上分片展示多线程进度 |
+| 优先级 | 任务详情提交 `Priority`，界面提供普通、优先、最高三档，分别对应 0、1、2。按通知读取 `view.priority`，重启后沿用 |
+| 速率 | 列表和详情读取 Rust 的 `view.download_rate`、`view.upload_rate` 及 `view.max_download_rate`、`view.max_upload_rate`，单位为字节每秒。内核约每 500 毫秒采样，汇总最近四段的正文流量和实际用时。无新数据时内核通知归零。已完成且仍在分享的任务继续计入上传汇总 |
+| 速率图 | 仅使用详情的 `metrics.speed_history`，从第一个变化点开始绘制。未完成时展示最近 50 个点，完成后展示完整历史，最多 100 个点。HTTP 只绘制下载线。重启后保留历史和峰值，实时速率重新采样 |
+| 应用配置 | `POST /v1/config/get`、`/v1/config/set` 和 `/v1/config/delete` 读写应用独立键空间。读取时用 `found` 区分显式保存的 `null` 与缺失键 |
+| 连接与流量 | 连接或正文变化会触发该任务更新。只有共享通道流量变化时，从增量响应中的 `bt_traffic` 更新设置页，无须额外读取任务。统计按引擎会话累计，正文单列 |
 | BT 文件改选 | 打开移动端或桌面端的“选择文件”时调用 `POST /v1/bt/selection`，读取已选和未选的真实文件。保存时向 `POST /v1/bt/selection/update` 提交实例、原始文件编号和读到的布局版本。Rust 决定保存路径并拒绝旧版本。取消勾选保留已下载文件。成功后的详情跟随任务通知更新 |
-| 任务 Tracker | 用户打开“Tracker”时调用 `POST /v1/bt/trackers` 读取脱敏快照。按编号和 v1、v2 区分站点，展示通告、候选节点和流量统计。地址和完成后通告策略通过 `POST /v1/bt/trackers/update` 分别或同时修改，站点只追加。关闭完成后定期通告不影响分享、DHT 和 PEX |
-| 删除 | `Remove` 保留实际文件和 `.parts`，`Purge` 尝试按登记路径删除两者，包括已取消勾选但仍归任务管理的文件。未删除的文件只记入日志。两种操作都移除实例和恢复数据，保留交换元数据。移动端与桌面文件页通过 `tasks/owned` 检查归属，无法确认时取消文件页的删除操作 |
+| 任务 Tracker | 打开时调用 `POST /v1/bt/trackers`。按编号和 v1、v2 区分，展示通告、候选节点和流量。`interval`、`min_interval`、`retry_interval` 单位为秒，`last_announce_at` 和 `next_at_ms` 为 Unix 毫秒。地址和完成后通告策略通过 `POST /v1/bt/trackers/update` 修改，站点只追加 |
+| 删除 | `Remove` 保留用户文件，`Purge` 尝试按登记路径删除用户文件，包括已取消勾选但仍归任务管理的文件。两者都清理新布局下的 `application/.parts/<infohash>/`、移除实例和恢复数据，保留交换元数据。移动端与桌面文件页通过 `tasks/owned` 检查归属，无法确认时取消文件页的删除操作 |
 
 本机离线基准在 1、100、500 个 HTTP 任务下分别验证首次同步、空闲零请求、暂停与继续通知。复验时在 App 根目录运行以下命令。
 

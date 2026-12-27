@@ -118,6 +118,12 @@ final class LocalStore {
     return value is int ? value : null;
   }
 
+  static const _maxConcurrentDownloads = 'max_concurrent_downloads';
+
+  int? getMaxConcurrentDownloads() => _readInt(_maxConcurrentDownloads);
+
+  Future<bool> setMaxConcurrentDownloads(int value) => _preferences.setInt(_maxConcurrentDownloads, value);
+
   static const _seedRatioLimit = 'seed_ratio_limit';
 
   int? getSeedRatioLimit() => _readInt(_seedRatioLimit);

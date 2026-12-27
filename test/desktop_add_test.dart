@@ -24,8 +24,9 @@ class _Handler extends Fake implements DownloadTaskHandler {
   final List<TaskFile> files;
 
   @override
-  Future<({String fileFingerprint, String name, List<TaskFile> files})?> prepareTorrentFile(String path) async =>
-      (fileFingerprint: 'sample', name: '风光合集', files: files);
+  Future<({List<int>? bytes, String fileFingerprint, String name, List<TaskFile> files})?> prepareTorrentFile(
+    String path,
+  ) async => (bytes: null, fileFingerprint: 'sample', name: '风光合集', files: files);
 }
 
 void main() {

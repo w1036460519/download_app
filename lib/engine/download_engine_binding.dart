@@ -20,7 +20,7 @@ import 'network_policy.dart';
 import 'storage_diagnostics.dart';
 import 'task_subscription.dart';
 
-export 'bt_tasks.dart' show BtSelection, BtTracker, TrackerUpdate;
+export 'bt_tasks.dart' show BtSelection, BtPeer, BtTracker, TrackerUpdate;
 export 'discovery_nodes.dart';
 export 'kernel_tasks.dart' show TaskDetails, TorrentPreview;
 export 'models/dw_result.dart';
@@ -29,12 +29,23 @@ export 'models/task_snapshot.dart';
 export 'network_policy.dart' show NetworkPolicyState;
 
 typedef OperationResult = ({DwReason code, String message});
+typedef AppConfigValue = ({bool found, Object? value});
 
-/// 宿主只用 FFI 启停内核，任务和配置共用一个带认证的 v1 客户端。
+/// 宿主只用 FFI 启停内核，任务和配置共用 HTTP 客户端。
 class DownloadEngineBinding {
+  static const defaultDownloads = 20;
+
   static final _host = EngineHost();
   static String? get runtime => _host.runtime;
   static EngineHttp? _http;
+  static EngineHttp get gateway => _session.http;
+  static Uri? media(TaskKey? key, int index) {
+    final http = _http;
+    final id = key?.kernelId;
+    if (id == null || key == null || http == null) return null;
+    return http.target(key.clientId).media(id, index);
+  }
+
   static KernelTasks? _tasks;
   static final _traffic = ValueNotifier<BtTraffic?>(null);
   static ValueListenable<BtTraffic?> get btTraffic => _traffic;
@@ -98,7 +109,10 @@ class DownloadEngineBinding {
           final client = await _host.start({
             ...options,
             if (!kIsWeb) 'start_offline': true,
-            'max_concurrent_downloads': maxConcurrentDownloads,
+            // HTTP 作业容量只在启动时读取。实际并发数在联网前通过 SetSlots 设置，运行时可调高。
+            'max_concurrent_downloads': maxConcurrentDownloads < defaultDownloads
+                ? defaultDownloads
+                : maxConcurrentDownloads,
           });
           if (generation != _generation) {
             client.close();
@@ -108,11 +122,11 @@ class DownloadEngineBinding {
           _http = client;
           _startup = jsonEncode(options);
           // 完成网络和分享策略配置后才允许传输。
-          if (!kIsWeb) await client.read<void>('v1/online', {'online': false}, (_) {});
+          if (!kIsWeb) await client.read<void>('online', {'online': false}, (_) {});
           if (generation != _generation) return 1;
           _tasks = KernelTasks(
             client,
-            clientId,
+            client.clientId,
             onTraffic: (value) {
               if (identical(_http, client)) _traffic.value = value;
             },
@@ -159,17 +173,14 @@ class DownloadEngineBinding {
   /// 所有页面共用会话订阅。首帧前先建立通知通道，断线后按新游标补齐快照。
   static Future<void> subscribeTasks(
     void Function(TaskSnapshot) onChange,
-    void Function(List<TaskSnapshot>) onReload, {
-    void Function(TaskKey)? onRatesExpired,
-  }) async {
+    void Function(List<TaskSnapshot>) onReload,
+  ) async {
     final session = _session;
     final events = _events ??= TaskSubscription(
       http: session.http,
       synchronize: (reconnect) => _serial(() => session.synchronize(reconnect: reconnect)),
       onChange: onChange,
       onReload: onReload,
-      expireRates: session.expireRates,
-      onRatesExpired: onRatesExpired,
     );
     // 启动故障必须回到可重试的启动页，不能永久停在启动动画。
     try {
@@ -180,6 +191,8 @@ class DownloadEngineBinding {
       rethrow;
     }
   }
+
+  static void resumeTaskEvents() => _events?.resume();
 
   static void _close() {
     _events?.stop();
@@ -220,6 +233,21 @@ class DownloadEngineBinding {
     }
   }
 
+  /// 应用配置跟随内核数据库保存。键不存在和显式写入 JSON null 由 found 区分。
+  static Future<DwResult<AppConfigValue>> getAppConfig(String key) => _run(
+    (t) => t.http.call('config/get', {'key': key}, (data) {
+      if (data case {'found': bool found, 'value': final value}) return (found: found, value: value);
+      throw const FormatException('应用配置格式无效');
+    }),
+  );
+
+  /// 仅保存 JSON 值。并发数、限速等运行策略仍由对应的引擎命令更新。
+  static Future<DwResult<void>> setAppConfig(String key, Object? value) =>
+      _run((t) => t.http.call<void>('config/set', {'key': key, 'value': value}, (_) {}));
+
+  static Future<DwResult<void>> deleteAppConfig(String key) =>
+      _run((t) => t.http.call<void>('config/delete', {'key': key}, (_) {}));
+
   static Future<DwResult<void>> addTask({required String url, required String savePath}) =>
       _run((t) => t.addLink(url.trim(), savePath));
 
@@ -258,6 +286,8 @@ class DownloadEngineBinding {
   static Future<DwResult<void>> selectBtFiles(BtSelection layout, Set<int> selected) =>
       _run((t) => t.selectFiles(layout, selected));
 
+  static Future<DwResult<List<BtPeer>>> btPeers(TaskKey key) => _run((t) => t.peers(key));
+
   static Future<DwResult<List<BtTracker>>> btTrackers(TaskKey key) => _run((t) => t.trackers(key));
 
   static Future<DwResult<TrackerUpdate>> updateBtTrackers(TaskKey key, List<String> urls, bool? announce) =>
@@ -288,7 +318,7 @@ class DownloadEngineBinding {
 
   static Future<DwResult<int>> getLimit({required bool upload}) => _run(
     (t) => t.http.call(
-      'v1/limits',
+      'limits',
       {
         'scope': {'Direction': upload ? 'Upload' : 'Download'},
       },
@@ -308,7 +338,7 @@ class DownloadEngineBinding {
   static Future<DwResult<void>> setLimit({required bool upload, required int bytesPerSecond}) => _run((t) async {
     if (bytesPerSecond < 0) return const DwResult(code: 3, message: '限速不能为负数');
     final scope = {'Direction': upload ? 'Upload' : 'Download'};
-    final current = await t.http.read('v1/limits', {'scope': scope}, (data) => data as JsonObject);
+    final current = await t.http.read('limits', {'scope': scope}, (data) => data as JsonObject);
     return t.http.command({
       'SetLimit': {
         'scope': scope,

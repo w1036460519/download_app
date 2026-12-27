@@ -142,9 +142,14 @@ extension _ViewerControls on _LocalImageViewerState {
   );
 
   Widget _tools() {
+    // 组内默认分隔线贯穿整栏，操作区只保留居中的 18 像素短线。
+    const divider = SizedBox(
+      height: 54,
+      child: GlassDivider.vertical(height: 5, thickness: 1, indent: 18, endIndent: 18, color: _hairline),
+    );
     return FittedBox(
       fit: BoxFit.scaleDown,
-      child: GlassContainer(
+      child: GlassButtonGroup(
         // 悬浮栏使用独立玻璃层，横屏覆盖明亮照片时也保持白色图标的对比度。
         useOwnLayer: true,
         settings: const LiquidGlassSettings(
@@ -154,68 +159,64 @@ extension _ViewerControls on _LocalImageViewerState {
           blur: 8,
           lightIntensity: .35,
         ),
-        shape: LiquidRoundedRectangle(borderRadius: 28),
-        padding: EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_count > 1) ...[
-              _button('上一张', CupertinoIcons.chevron_left, _index > 0 ? () => _go(-1) : null),
-              Container(width: 1, height: 18, color: _hairline, margin: const EdgeInsets.symmetric(horizontal: 2)),
-            ],
-            RepaintBoundary(
-              child: ValueListenableBuilder<double>(
-                valueListenable: _toolbarZoom,
-                builder: (_, zoom, _) {
-                  final ratio = zoom.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
-                  return Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _button('缩小', CupertinoIcons.minus, _ready && zoom > 1 ? () => _stepZoom(-1) : null, size: 18),
-                      Semantics(
-                        label: '适应窗口',
-                        child: CupertinoButton(
-                          minimumSize: const Size(54, 44),
-                          padding: EdgeInsets.zero,
-                          onPressed: _ready ? () => _zoomTo(1) : null,
-                          child: SizedBox(
-                            width: 54,
-                            child: Center(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  '$ratio×',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                    color: _ink,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
-                                  ),
+        borderRadius: 28,
+        showDividers: false,
+        children: [
+          const SizedBox(width: 6),
+          if (_count > 1) ...[_button('上一张', CupertinoIcons.chevron_left, _index > 0 ? () => _go(-1) : null), divider],
+          RepaintBoundary(
+            child: ValueListenableBuilder<double>(
+              valueListenable: _toolbarZoom,
+              builder: (_, zoom, _) {
+                final ratio = zoom.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _button('缩小', CupertinoIcons.minus, _ready && zoom > 1 ? () => _stepZoom(-1) : null, size: 18),
+                    Semantics(
+                      label: '适应窗口',
+                      child: CupertinoButton(
+                        minimumSize: const Size(54, 44),
+                        padding: EdgeInsets.zero,
+                        onPressed: _ready ? () => _zoomTo(1) : null,
+                        child: SizedBox(
+                          width: 54,
+                          child: Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '$ratio×',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: _ink,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                      _button(
-                        '放大',
-                        CupertinoIcons.plus,
-                        _ready && zoom < ImageViewport.maxZoom ? () => _stepZoom(1) : null,
-                        size: 18,
-                      ),
-                    ],
-                  );
-                },
-              ),
+                    ),
+                    _button(
+                      '放大',
+                      CupertinoIcons.plus,
+                      _ready && zoom < ImageViewport.maxZoom ? () => _stepZoom(1) : null,
+                      size: 18,
+                    ),
+                  ],
+                );
+              },
             ),
-            Container(width: 1, height: 18, color: _hairline, margin: const EdgeInsets.symmetric(horizontal: 2)),
-            _button('逆时针旋转 90°', CupertinoIcons.rotate_left, _ready ? _rotate : null, size: 22),
-            if (_count > 1) ...[
-              Container(width: 1, height: 18, color: _hairline, margin: const EdgeInsets.symmetric(horizontal: 2)),
-              _button('下一张', CupertinoIcons.chevron_right, _index + 1 < _count ? () => _go(1) : null),
-            ],
+          ),
+          divider,
+          _button('逆时针旋转 90°', CupertinoIcons.rotate_left, _ready ? _rotate : null, size: 22),
+          if (_count > 1) ...[
+            divider,
+            _button('下一张', CupertinoIcons.chevron_right, _index + 1 < _count ? () => _go(1) : null),
           ],
-        ),
+          const SizedBox(width: 6),
+        ],
       ),
     );
   }

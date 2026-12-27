@@ -8,24 +8,15 @@ import 'models/task_snapshot.dart';
 /// 每个引擎会话只开一条事件流。ready 后补齐快照，changed 仅表示游标后可能有变化。
 /// 请求处理中收到任意次通知都记为一次补读，不丢掉最新进度，也不堆积请求。
 class TaskSubscription {
-  TaskSubscription({
-    required this.http,
-    required this.synchronize,
-    required this.onChange,
-    required this.onReload,
-    this.expireRates,
-    this.onRatesExpired,
-  });
+  TaskSubscription({required this.http, required this.synchronize, required this.onChange, required this.onReload});
   final EngineHttp http;
   final Future<TaskBatch> Function(bool reconnect) synchronize;
   final void Function(TaskSnapshot) onChange;
   final void Function(List<TaskSnapshot>) onReload;
-  final TaskSnapshot? Function(TaskSnapshot last)? expireRates;
-  final void Function(TaskKey key)? onRatesExpired;
-  final _expiry = <TaskKey, Timer>{};
   final _started = Completer<void>();
   final _uptime = Stopwatch();
   Map<TaskKey, TaskSnapshot> _previous = {};
+  List<TaskSnapshot>? _lastPublished;
   TaskBatch? _publishing;
   StreamSubscription<TaskSignal>? _wire;
   Completer<void>? _abort;
@@ -41,7 +32,18 @@ class TaskSubscription {
     return _started.future;
   }
 
+  /// 从后台回来后不依赖旧连接报告断开。新通道 READY 后只补读快照。
+  void resume() {
+    if (_stopped || _generation == 0 || (!_ready && _retry == null)) return;
+    _retry?.cancel();
+    _retry = null;
+    _delay = 1;
+    _disconnect();
+    _connect();
+  }
+
   void _connect() {
+    _retry = null;
     final generation = ++_generation;
     final abort = _abort = Completer<void>();
     _ready = false;
@@ -95,56 +97,33 @@ class TaskSubscription {
     }
   }
 
-  /// 只有当前显示非零速率的任务需要一次性失效通知。不会重读详情或调用任何内核接口。
-  void _trackRate(TaskSnapshot item) {
-    if (expireRates == null) return;
-    final key = item.key;
-    _expiry.remove(key)?.cancel();
-    if (item.downloadRate <= 0 && item.uploadRate <= 0) return;
-    _expiry[key] = Timer(const Duration(seconds: 2), () {
-      _expiry.remove(key);
-      if (_stopped || !identical(_previous[key], item)) return;
-      final expired = expireRates!(item);
-      if (expired == null) return;
-      _previous[key] = expired;
-      onRatesExpired?.call(key);
-    });
-  }
-
-  void _clearRates() {
-    for (final timer in _expiry.values) {
-      timer.cancel();
-    }
-    _expiry.clear();
-  }
-
   void _publish(TaskBatch batch, bool full) {
     // 只有共享通道的计数发生变化，保留任务快照和当前速率样本。
-    if (!full && batch.unchanged) return;
+    // 手动读取也可能提前推进游标，只有本订阅已经发布过相同快照时才可以跳过。
+    if (!full && identical(batch.items, _lastPublished)) return;
     final next = {for (final item in batch.items) item.key: item};
     _publishing = batch;
     try {
       if (full) {
-        _clearRates();
-        batch.items.forEach(_trackRate);
         onReload(batch.items);
       } else {
         for (final key in _previous.keys) {
           if (_stopped) return;
           if (!next.containsKey(key)) {
-            _expiry.remove(key)?.cancel();
             onChange(TaskSnapshot.deleted(key));
           }
         }
         for (final item in batch.items) {
           if (_stopped) return;
           if (!identical(_previous[item.key], item)) {
-            _trackRate(item);
             onChange(item);
           }
         }
       }
-      if (!_stopped) _previous = next;
+      if (!_stopped) {
+        _previous = next;
+        _lastPublished = batch.items;
+      }
     } finally {
       _publishing = null;
     }
@@ -172,10 +151,10 @@ class TaskSubscription {
   void stop() {
     if (_stopped) return;
     _stopped = true;
-    _clearRates();
     _retry?.cancel();
     _disconnect();
     _previous = {};
+    _lastPublished = null;
     if (!_started.isCompleted) _started.complete();
   }
 }

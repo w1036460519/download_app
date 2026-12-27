@@ -1,5 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
+
+import 'package:download_app/engine/generated/engine.pb.dart' as pb;
+
+import 'gateway_fixture.dart';
 
 import 'package:download_app/engine/engine_http.dart';
 import 'package:download_app/engine/kernel_tasks.dart';
@@ -27,7 +30,7 @@ class _Fixture {
       'task': {'protocol': 'Http', 'download': 'Active', 'size': 4, 'written': 0, 'uploaded': 0},
     },
   };
-  int cursor = 0, expired = 0;
+  int cursor = 0;
   BtTraffic? traffic;
   int socketBytes = 0;
   int aborts = 0;
@@ -37,23 +40,11 @@ class _Fixture {
     Uri.parse('http://127.0.0.1:1234/'),
     MockClient.streaming((request, body) async {
       requests.add(request);
-      if (request.url.path == '/v1/tasks/events') {
-        final stream = StreamController<List<int>>();
-        feeds.add(stream);
-        final abort = (request as http.AbortableRequest).abortTrigger!;
-        unawaited(
-          abort.then((_) {
-            aborts++;
-            if (!stream.isClosed) unawaited(stream.close());
-          }),
-        );
-        return http.StreamedResponse(stream.stream, 200, headers: {'content-type': 'text/event-stream; charset=utf-8'});
-      }
-      final input = jsonDecode(await body.bytesToString()) as JsonObject;
+      final input = readParams(await body.toBytes());
       http.StreamedResponse ok(Object? data) =>
-          http.StreamedResponse(Stream.value(utf8.encode(jsonEncode({'code': 0, 'msg': '', 'data': data}))), 200);
+          http.StreamedResponse(Stream.value(replyBytes({'code': 0, 'msg': '', 'data': data})), 200);
       switch (request.url.path) {
-        case '/v1/tasks/changes':
+        case '/api/test/tasks/changes':
           final response = ok({
             'cursor': 'c${++cursor}',
             'bt_traffic': {
@@ -70,16 +61,28 @@ class _Fixture {
           });
           await pending?.future;
           return response;
-        case '/v1/tasks/list':
+        case '/api/test/tasks/list':
           return ok([if (!removed) row]);
-        case '/v1/tasks/inspect':
+        case '/api/test/tasks/inspect':
           if (fail) return http.StreamedResponse(const Stream.empty(), 503);
           return ok(removed ? null : row);
         default:
           throw StateError('unexpected request');
       }
     }),
-    token: 'test',
+    clientId: 'test',
+    frames: (uri, abort) {
+      requests.add(http.Request('GET', uri)..followRedirects = false);
+      final feed = StreamController<List<int>>();
+      feeds.add(feed);
+      unawaited(
+        abort.then((_) {
+          aborts++;
+          if (!feed.isClosed) unawaited(feed.close());
+        }),
+      );
+      return feed.stream;
+    },
     onWarning: warnings.add,
   );
   late final tasks = KernelTasks(httpClient, 'test', onTraffic: (v) => traffic = v);
@@ -95,17 +98,14 @@ class _Fixture {
       if (current != null) details.add(current.data!.snapshot.name);
     },
     onReload: snapshots.add,
-    expireRates: tasks.expireRates,
-    onRatesExpired: (_) => expired++,
   );
-  void push(String data) => feeds.last.add(utf8.encode(data));
-  void notify() => push('data: changed\n\n');
+  void push(pb.Event_Kind kind) => feeds.last.add(pb.Event(clientId: "test", kind: kind).writeToBuffer());
+  void notify() => push(pb.Event_Kind.CHANGED);
   List<String> get trace => requests.map((r) => r.url.pathSegments.last).toList();
   Future<void> start(WidgetTester tester) async {
     final started = subscription.start();
     await tester.pump();
-    push('data: rea');
-    push('dy\r\n\r\n');
+    push(pb.Event_Kind.READY);
     await tester.pump();
     expect(snapshots, isNotEmpty);
     await started;
@@ -118,6 +118,41 @@ class _Fixture {
 }
 
 void main() {
+  testWidgets('恢复前台只替换一次通知通道，旧请求不能覆盖新快照', (tester) async {
+    final f = _Fixture();
+    await f.start(tester);
+    f.pending = Completer<void>();
+    f.notify();
+    await tester.pump();
+    f.subscription.resume();
+    f.subscription.resume();
+    await tester.pump();
+    expect(f.aborts, 1);
+    expect(f.feeds, hasLength(2));
+    f.push(pb.Event_Kind.READY);
+    await tester.pump();
+    f.pending!.complete();
+    await tester.pump();
+    expect(f.resets, [false, false, true]);
+    expect(f.snapshots, hasLength(2));
+    expect(f.updates, isEmpty);
+    f.dispose();
+  });
+
+  testWidgets('恢复前台跳过断线等待，旧定时器不能再建立连接', (tester) async {
+    final f = _Fixture();
+    await f.start(tester);
+    await f.feeds.single.close();
+    await tester.pump();
+    f.subscription.resume();
+    await tester.pump();
+    f.push(pb.Event_Kind.READY);
+    await tester.pump(const Duration(seconds: 2));
+    expect(f.resets, [false, true]);
+    expect(f.feeds, hasLength(2));
+    f.dispose();
+  });
+
   testWidgets('纯通道流量通知只读取增量，不刷新任务或详情', (tester) async {
     final f = _Fixture();
     await f.start(tester);
@@ -125,7 +160,7 @@ void main() {
     f.socketBytes = 123;
     f.notify();
     await tester.pump();
-    expect(f.trace, ['events', 'changes', 'list', 'changes']);
+    expect(f.trace, ['ws', 'changes', 'list', 'changes']);
     expect(f.traffic!.trackerUdp.received, 123);
     expect(f.traffic!.total.received, 123);
     expect(f.traffic!.body.received, 0);
@@ -134,26 +169,43 @@ void main() {
     f.dispose();
   });
 
-  testWidgets('停止传输两秒后本地速率归零，不读取详情，不重复触发', (tester) async {
+  testWidgets('手动读取提前推进游标时下一次通知仍能更新界面', (tester) async {
     final f = _Fixture();
     await f.start(tester);
-    // 与内核采样一致，单调时钟不受模拟计时器或系统时钟调整影响。
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 550)));
+    f.changed = true;
+    f.row['display']['name'] = 'manual';
+    expect((await f.tasks.list()).single.name, 'manual');
+    f.changed = false;
+    f.notify();
+    await tester.pump();
+    expect(f.updates.single.name, 'manual');
+    expect(f.trace.where((p) => p == 'inspect'), hasLength(1));
+    f.dispose();
+  });
+
+  testWidgets('速率由内核归零，不启动本地计时器或轮询，速率事件复用本次详情', (tester) async {
+    final f = _Fixture();
+    await f.start(tester);
     f.changed = true;
     f.row['view']['task']['written'] = 4;
     f.row['view']['priority'] = 2;
+    f.row['view']['download_rate'] = 100;
     f.notify();
     await tester.pump();
-    expect(f.updates.last.downloadRate, greaterThan(0));
+    expect(f.updates.single.downloadRate, 100);
     expect(f.updates.last.priority, 2);
     final requests = f.trace;
-    await tester.pump(const Duration(milliseconds: 1999));
-    expect(f.expired, 0);
-    await tester.pump(const Duration(milliseconds: 1));
-    expect(f.expired, 1);
     await tester.pump(const Duration(minutes: 3));
-    expect(f.expired, 1);
     expect(f.trace, requests);
+    f.changed = false;
+    expect((await f.tasks.list()).single.downloadRate, 100);
+    f.changed = true;
+    f.row['view']['download_rate'] = 0;
+    f.notify();
+    await tester.pump();
+    expect(f.updates.map((snapshot) => snapshot.downloadRate), [100, 0]);
+    expect(f.details, ['sample', 'sample']);
+    expect(f.trace.where((p) => p == 'inspect'), hasLength(2));
     f.changed = false;
     expect((await f.tasks.list()).single.downloadRate, 0);
     f.dispose();
@@ -163,15 +215,14 @@ void main() {
     final f = _Fixture();
     await f.start(tester);
     await f.subscription.start();
-    expect(f.trace, ['events', 'changes', 'list']);
+    expect(f.trace, ['ws', 'changes', 'list']);
     final request = f.requests.first;
     expect(request.method, 'GET');
-    expect(request.headers['Authorization'], 'Bearer test');
-    expect(request.headers['Accept'], 'text/event-stream');
+    expect(request.url.toString(), 'ws://127.0.0.1:1234/api/test/ws');
     expect(request.followRedirects, isFalse);
-    f.push(': heartbeat\n\n');
+    f.push(pb.Event_Kind.UNKNOWN);
     await tester.pump(const Duration(minutes: 5));
-    expect(f.trace, ['events', 'changes', 'list']);
+    expect(f.trace, ['ws', 'changes', 'list']);
     expect(f.snapshots.single.single.name, 'sample');
     f.changed = true;
     f.row['display']['name'] = 'new';
@@ -179,7 +230,7 @@ void main() {
     await tester.pump();
     expect(f.updates.single.name, 'new');
     expect(f.details, ['new']);
-    expect(f.trace, ['events', 'changes', 'list', 'changes', 'inspect']);
+    expect(f.trace, ['ws', 'changes', 'list', 'changes', 'inspect']);
     f.removed = true;
     f.notify();
     await tester.pump();
@@ -195,19 +246,19 @@ void main() {
     final held = f.pending = Completer<void>();
     final started = f.subscription.start();
     await tester.pump();
-    f.push('data: ready\n\n');
+    f.push(pb.Event_Kind.READY);
     await tester.pump();
     f.changed = true;
     for (var i = 0; i < 10; i++) {
       f.notify();
     }
     await tester.pump();
-    expect(f.trace, ['events', 'changes']);
+    expect(f.trace, ['ws', 'changes']);
     f.pending = null;
     held.complete();
     await tester.pump();
     await started;
-    expect(f.trace, ['events', 'changes', 'list', 'changes', 'inspect']);
+    expect(f.trace, ['ws', 'changes', 'list', 'changes', 'inspect']);
     expect(f.resets, [false, false]);
     f.dispose();
     await tester.pump();
@@ -232,11 +283,11 @@ void main() {
       expect(f.feeds, hasLength(2));
       f.changed = f.fail = false;
       f.removed = true;
-      f.push('data: ready\n\n');
+      f.push(pb.Event_Kind.READY);
       await tester.pump();
       expect(f.resets.last, isTrue);
       expect(f.snapshots.last, isEmpty);
-      expect(f.trace.sublist(f.trace.length - 3), ['events', 'changes', 'list']);
+      expect(f.trace.sublist(f.trace.length - 3), ['ws', 'changes', 'list']);
       f.dispose();
       await tester.pump();
       expect(f.aborts, 2);
@@ -248,7 +299,7 @@ void main() {
     f.pending = Completer<void>();
     final started = f.subscription.start();
     await tester.pump();
-    f.push('data: ready\n\n');
+    f.push(pb.Event_Kind.READY);
     await tester.pump();
     f.subscription.stop();
     f.pending!.complete();

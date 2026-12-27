@@ -43,6 +43,51 @@ void main() {
     });
   }
 
+  testWidgets('文件导航栏绑定列表滚动，分类全选和搜索多选互不干扰', (tester) async {
+    tester.view.physicalSize = const Size(375, 812) * tester.view.devicePixelRatio;
+    addTearDown(tester.view.resetPhysicalSize);
+    final files = [
+      for (final name in ['a.jpg', 'b.png', 'a.zip'])
+        TaskFile(fileIndex: -1, name: name, path: name, fullPath: '/Downloads/$name', totalSize: 10),
+    ];
+    await tester.pumpWidget(
+      CupertinoApp(
+        builder: (_, child) => GlassNavigationShell(enableBackButtonHistoryMenu: false, child: child!),
+        home: FileCompactPage(directory: '/Downloads', readFiles: (_) async => DwResult(code: 0, data: files)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final bar = tester.widget<GlassAppBar>(find.byType(GlassAppBar));
+    expect(bar.pinnedActions, isNotNull);
+    expect(bar.scrollController, same(tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller));
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder.hitTestable().first);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('图片 2'));
+    await tap(find.byIcon(CupertinoIcons.ellipsis));
+    await tap(find.text('选择'));
+    await tap(find.text('全选'));
+    expect(find.text('已选 2 项'), findsOneWidget);
+    await tap(find.text('取消全选'));
+    expect(find.text('已选 0 项'), findsOneWidget);
+    await tap(find.byIcon(CupertinoIcons.xmark));
+    await tap(find.byIcon(CupertinoIcons.search));
+    await tester.enterText(find.byType(GlassSearchBar), 'a');
+    await tester.pumpAndSettle();
+    await tester.longPress(find.byKey(const ValueKey('/Downloads/a.jpg')));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 1 项'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.widget<GlassSearchBar>(find.byType(GlassSearchBar)).controller!.text, 'a');
+    expect(find.byType(GlassListTile), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(GlassListTile), findsNWidgets(2));
+  });
+
   testWidgets('切换下载目录时忽略旧的 HTTP 结果，离开页面后忽略在途请求', (tester) async {
     final requests = <String, Completer<DwResult<List<TaskFile>>>>{};
     Future<void> show(String directory) => tester.pumpWidget(
@@ -404,7 +449,7 @@ void main() {
     expect(find.textContaining('尚未下载完成'), findsOneWidget);
     await tester.tap(find.text('好'));
     await tester.pumpAndSettle();
-    await tester.binding.handlePopRoute();
+    await tester.tap(find.byIcon(CupertinoIcons.back).hitTestable());
     await tester.pumpAndSettle();
     expect(reads.last, '/Downloads');
   });

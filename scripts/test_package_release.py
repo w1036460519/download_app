@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from fetch_native_libs import INSTALL_TARGETS, install_file
+from fetch_native_libs import INSTALL_TARGETS, _validate_library
 from package_release import (ANDROID, PROJECT, check_apk, check_apple_engine, check_bundle, package_apple,
                              package_universal, package_windows, windows_version)
 
@@ -25,17 +25,14 @@ class PackageTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
-    def test_native_sync_rejects_incompatible_library_before_copy(self):
+    def test_native_sync_rejects_incompatible_library(self):
         lib = self.root / 'download.dll'
-        destination = self.root / 'native' / lib.name
         for data in (b'', b'init\0destroy\0', b'engine_start\0', b'_engine_stop\0'):
             lib.write_bytes(data)
             with self.assertRaises(ValueError):
-                install_file(lib, destination)
-            self.assertFalse(destination.exists())
-        lib.write_bytes(b'_engine_start\0_engine_stop\0')
-        install_file(lib, destination)
-        self.assertEqual(destination.read_bytes(), lib.read_bytes())
+                _validate_library(lib, lib.name)
+        lib.write_bytes(b'_engine_start\0_engine_get_port\0_engine_stop\0')
+        _validate_library(lib, lib.name)
 
     def test_desktop_sync_uses_native_directory(self):
         for target in ('linux', 'windows'):
@@ -47,11 +44,11 @@ class PackageTests(unittest.TestCase):
     def test_ios_linker_preserves_only_lifecycle_entries(self):
         flags = (PROJECT / 'ios/Flutter/native.xcconfig').read_text().split()
         self.assertEqual({flag for flag in flags if flag.startswith('-Wl,-u,_')},
-                         {'-Wl,-u,_engine_start', '-Wl,-u,_engine_stop'})
+                         {'-Wl,-u,_engine_start', '-Wl,-u,_engine_get_port', '-Wl,-u,_engine_stop'})
 
     @patch('package_release.subprocess.check_output')
     def test_apple_exports_required_on_each_arch(self, nm):
-        nm.return_value = '_engine_start\n_engine_stop\n'
+        nm.return_value = '_engine_start\n_engine_get_port\n_engine_stop\n'
         check_apple_engine('Runner', ['arm64'])
         nm.side_effect = [nm.return_value, '_engine_start\n']
         with self.assertRaisesRegex(ValueError, 'x86_64.*_engine_stop'):

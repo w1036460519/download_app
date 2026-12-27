@@ -271,46 +271,108 @@ class _FileCompactPageState extends State<FileCompactPage> {
         )
         .toList();
     visible.sort(_compareFiles);
+    final appBar = _buildNavigationBar(context, visible);
+    final topInset = safeArea.top + appBar.preferredSize.height + 12;
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final showFolderInfo = widget.directory != null && !_selecting && !keyboardVisible;
+    final showDelete = _selecting && !keyboardVisible;
+    final bottomBar = _selecting || keyboardVisible ? null : widget.bottomBar;
+    final bottomInset =
+        MediaQuery.viewPaddingOf(context).bottom +
+        (showFolderInfo || showDelete ? _selectionBarHeight + 24 : (bottomBar?.preferredSize.height ?? 0) + 8);
+    final list = _buildFileList(_error == null ? visible : const [], topInset: topInset, bottomInset: bottomInset);
+    return PopScope(
+      canPop: !_selecting && !_searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || _deleting) return;
+        if (_selecting) {
+          _exitSelection();
+        } else if (_searching) {
+          _closeSearch();
+        }
+      },
+      child: GlassScaffold(
+        edgeStyle: GlassScrollEdgeStyle.blur,
+        statusBarStyle: GlassStatusBarStyle.auto,
+        backgroundColor: AppColors(context).page,
+        appBar: appBar,
+        bottomBar: bottomBar,
+        resizeToAvoidBottomInset: true,
+        bodyOverlays: [
+          if (showFolderInfo || showDelete)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: safeArea.bottom + 8,
+              child: _buildFolderBar(context, visible.length),
+            ),
+        ],
+        body: list,
+      ),
+    );
+  }
+
+  GlassAppBar _buildNavigationBar(BuildContext context, List<TaskFile> visible) {
     final desktop = SettingsManager.instance.isDesktop;
     final filterHeight = 40.0 + MediaQuery.textScalerOf(context).scale(14);
     final allSelected = visible.isNotEmpty && visible.every((file) => _selectedPaths.contains(file.fullPath));
-    final selectionLabel = allSelected ? '取消全选' : '全选';
-    final appBar = GlassAppBar(
-      surfaceStyle: GlassAppBarSurfaceStyle.fullBlur,
-      automaticSurfaceVisibility: false,
-      leading: widget.directory == null || _searching || _selecting
-          ? null
-          : GlassIconButton(
-              icon: const Icon(CupertinoIcons.back),
-              semanticLabel: '返回',
-              onPressed: () => Navigator.maybePop(context),
-            ),
-      centerTitle: false,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      bottom: PreferredSize(
-        preferredSize: Size.fromHeight(filterHeight),
-        child: SizedBox(
-          height: filterHeight,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FileCategoryFilters(
-                files: _files,
-                category: _category,
-                onCategoryChanged: (value) => setState(() => _category = value),
-              ),
+    const padding = EdgeInsets.symmetric(horizontal: 16);
+    final bottom = PreferredSize(
+      preferredSize: Size.fromHeight(filterHeight),
+      child: SizedBox(
+        height: filterHeight,
+        child: Padding(
+          padding: padding,
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: FileCategoryFilters(
+              files: _files,
+              category: _category,
+              onCategoryChanged: (value) => setState(() => _category = value),
             ),
           ),
         ),
       ),
+    );
+
+    // 搜索框独占整行。搜索结果中进入多选时保留关键词和分类。
+    if (_searching && !_selecting) {
+      return GlassAppBar(
+        scrollController: _scroll,
+        padding: padding,
+        bottom: bottom,
+        actions: [
+          Expanded(
+            child: GlassSearchBar(
+              controller: _searchController,
+              focusNode: _searchFocus,
+              showsCancelButton: true,
+              cancelButtonAlwaysVisible: true,
+              cancelButtonSemanticLabel: '关闭搜索',
+              onCancel: _closeSearch,
+              placeholder: '搜索文件名',
+              placeholderStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.normal),
+              onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+              onSubmitted: (_) => _searchFocus.unfocus(),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return GlassAppBar.pinned(
+      scrollController: _scroll,
+      backButton: widget.directory != null && !_selecting,
+      centerTitle: false,
+      padding: padding,
+      bottom: bottom,
+      title: _headerTitle(),
       actions: [
         if (_selecting) ...[
-          Expanded(child: _headerTitle('已选 ${_selectedPaths.length} 项')),
-          GlassButton.custom(
-            height: 44,
-            shape: const LiquidRoundedRectangle(borderRadius: 22),
-            label: selectionLabel,
+          GlassBarItem.text(
+            id: 'select-all',
+            title: allSelected ? '取消全选' : '全选',
+            background: GlassBarItemBackground.separate,
             enabled: !_deleting && visible.isNotEmpty,
             onTap: () {
               HapticFeedback.selectionClick();
@@ -323,47 +385,29 @@ class _FileCompactPageState extends State<FileCompactPage> {
                 }
               });
             },
-            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text(selectionLabel)),
           ),
-          GlassIconButton(
+          GlassBarItem.icon(
             icon: const Icon(CupertinoIcons.xmark),
-            semanticLabel: '退出选择模式',
-            onPressed: _deleting ? null : _exitSelection,
-          ),
-        ] else if (_searching) ...[
-          Expanded(
-            child: GlassSearchBar(
-              controller: _searchController,
-              focusNode: _searchFocus,
-              showsCancelButton: true,
-              cancelButtonAlwaysVisible: true,
-              cancelButtonSemanticLabel: '关闭搜索',
-              onCancel: _closeSearch,
-              placeholder: '搜索文件名',
-              onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
-              onSubmitted: (_) => _searchFocus.unfocus(),
-            ),
+            label: '退出选择模式',
+            enabled: !_deleting,
+            visibilityPriority: GlassBarItemVisibilityPriority.high,
+            onTap: _exitSelection,
           ),
         ] else ...[
-          Expanded(
-            child: widget.directory == null && widget.showRootTitle
-                ? _headerTitle(widget.title)
-                : const SizedBox.shrink(),
-          ),
-          GlassIconButton(
+          GlassBarItem.icon(
             icon: const Icon(CupertinoIcons.search),
-            semanticLabel: '搜索文件名',
-            onPressed: () {
+            label: '搜索文件名',
+            background: GlassBarItemBackground.separate,
+            onTap: () {
               setState(() => _searching = true);
               _searchFocus.requestFocus();
             },
           ),
-          GlassPullDownButton(
+          GlassBarItem.menu(
             icon: const Icon(CupertinoIcons.ellipsis),
-            semanticLabel: '更多操作',
+            label: '更多操作',
             menuWidth: desktop ? 180 : 250,
-            menuBorderRadius: desktop ? 10 : 32,
-            items: [
+            menuItems: [
               if (!kIsWeb)
                 GlassMenuItem(
                   height: desktop ? 34 : 44,
@@ -403,54 +447,21 @@ class _FileCompactPageState extends State<FileCompactPage> {
         ],
       ],
     );
-    final topInset = safeArea.top + appBar.preferredSize.height + 12;
-    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final showFolderInfo = widget.directory != null && !_selecting && !keyboardVisible;
-    final showDelete = _selecting && !keyboardVisible;
-    final bottomBar = _selecting || keyboardVisible ? null : widget.bottomBar;
-    final bottomInset =
-        MediaQuery.viewPaddingOf(context).bottom +
-        (showFolderInfo || showDelete ? _selectionBarHeight + 24 : (bottomBar?.preferredSize.height ?? 0) + 8);
-    final list = _buildFileList(_error == null ? visible : const [], topInset: topInset, bottomInset: bottomInset);
-    return PopScope(
-      canPop: !_selecting && !_searching,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || _deleting) return;
-        if (_selecting) {
-          _exitSelection();
-        } else if (_searching) {
-          _closeSearch();
-        }
-      },
-      child: GlassScaffold(
-        statusBarStyle: GlassStatusBarStyle.auto,
-        backgroundColor: AppColors(context).page,
-        appBar: appBar,
-        bottomBar: bottomBar,
-        resizeToAvoidBottomInset: true,
-        bodyOverlays: [
-          if (showFolderInfo || showDelete)
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: safeArea.bottom + 8,
-              child: _buildFolderBar(context, visible.length),
-            ),
-        ],
-        body: list,
+  }
+
+  Widget? _headerTitle() {
+    // 子目录名称由底部路径栏展示。
+    if (!_selecting && (widget.directory != null || !widget.showRootTitle)) return null;
+    return Semantics(
+      header: true,
+      child: Text(
+        _selecting ? '已选 ${_selectedPaths.length} 项' : widget.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: _selecting ? 26 : 28, fontWeight: FontWeight.bold),
       ),
     );
   }
-
-  Widget _headerTitle(String title) => Semantics(
-    header: true,
-    child: Text(
-      title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-    ),
-  );
 
   void _closeSearch() {
     if (_searchController.text.isNotEmpty) _searchController.clear();

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -7,10 +9,11 @@ import 'engine_http.dart';
 import 'models/task_file.dart';
 import 'models/task_snapshot.dart';
 
-typedef KernelId = (int, int);
+typedef KernelId = (Object, int);
 
 KernelId kernelId(Object? value) {
   if (value case [int namespace, int sequence]) return (namespace, sequence);
+  if (value case [BigInt namespace, int sequence]) return (namespace, sequence);
   throw const FormatException('无效的内核任务号');
 }
 
@@ -29,8 +32,12 @@ String outputComparisonPath(String value, {p.Context? context}) {
   return value;
 }
 
+// 远端内核返回的绝对路径使用设备自身的路径规则。
+p.Context outputPaths(String root) =>
+    root.startsWith(r'\\') || RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(root) ? p.windows : p.posix;
+
 String relativeOutput(String root, String output, {p.Context? context}) {
-  final paths = context ?? p.context;
+  final paths = context ?? outputPaths(root);
   final base = outputComparisonPath(root, context: paths);
   final path = outputComparisonPath(output, context: paths);
   if (!paths.isAbsolute(base) || !paths.isAbsolute(path) || !paths.isWithin(base, paths.normalize(path))) {
@@ -51,6 +58,7 @@ String safeName(String value) {
 }
 
 Future<String> downloadDirectory(String path) async {
+  if (kIsWeb) return path;
   if (!p.isAbsolute(path)) throw const FormatException('需要绝对下载目录');
   return (await Directory(path).create(recursive: true)).resolveSymbolicLinks();
 }
@@ -96,13 +104,14 @@ TaskFile localFile(
   String? resolvedParent,
   TaskKey? key,
 }) {
+  final name = outputPaths(path).basename(path);
   final record = PlaybackHistory.instance.lookup(path, size);
   return TaskFile(
     fileIndex: index,
     taskId: key?.naturalKey,
     taskKey: key,
-    name: p.basename(path),
-    path: relative ?? p.basename(path),
+    name: name,
+    path: relative ?? name,
     fullPath: path,
     resolvedParent: resolvedParent,
     isDirectory: directory,
@@ -120,6 +129,7 @@ typedef FileOwner = ({TaskKey key, int index, int size, int? done});
 final _partsName = RegExp(r'^\.\d+-\d+(?: \(\d+\))?\.parts$');
 
 Future<List<TaskFile>> readDirectory(String path, Map<String, FileOwner> owners) async {
+  if (kIsWeb) return [];
   if (!p.isAbsolute(path)) throw const FormatException('目录必须为绝对路径');
   final files = <TaskFile>[];
   final root = await Directory(path).resolveSymbolicLinks();

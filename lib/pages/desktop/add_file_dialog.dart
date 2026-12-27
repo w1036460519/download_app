@@ -166,15 +166,17 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
     final locked = busy || parsing;
     final canAdd = !locked && selected.isNotEmpty;
     const shape = LiquidRoundedRectangle(borderRadius: 8);
-    Widget button(String text, VoidCallback? tap, {double width = 66, bool primary = false}) => GlassButton.custom(
-      shape: shape,
-      width: width,
-      height: 30,
-      enabled: tap != null,
-      onTap: tap ?? () {},
-      style: primary ? GlassButtonStyle.prominent : GlassButtonStyle.clear,
-      child: Text(text, style: TextStyle(fontSize: 13, color: primary && tap != null ? c.onFilledAction : c.label)),
-    );
+    Widget button(String text, VoidCallback? tap, {double width = 66, bool primary = false, GlassQuality? quality}) =>
+        GlassButton.custom(
+          quality: quality,
+          shape: shape,
+          width: width,
+          height: 30,
+          enabled: tap != null,
+          onTap: tap ?? () {},
+          style: primary ? GlassButtonStyle.prominent : GlassButtonStyle.clear,
+          child: Text(text, style: TextStyle(fontSize: 13, color: primary && tap != null ? c.onFilledAction : c.label)),
+        );
     Widget? quickSelect(FileCategory? category) {
       final group = category == null ? root.files : root.files.where((f) => FileCategory.of(f) == category).toList();
       if (category != null && group.isEmpty) return null;
@@ -464,13 +466,22 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
                         ],
                       ),
                     ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      spacing: 10,
-                      children: [
-                        button('取消', busy ? null : () => Navigator.pop(context)),
-                        button('添加任务', canAdd ? submit : null, primary: true, width: 104),
-                      ],
+                    GlassBackdropGroup.hoisted(
+                      backdrop: const SizedBox.shrink(),
+                      overlay: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        spacing: 10,
+                        children: [
+                          button('取消', busy ? null : () => Navigator.pop(context), quality: GlassQuality.premium),
+                          button(
+                            '添加任务',
+                            canAdd ? submit : null,
+                            primary: true,
+                            width: 104,
+                            quality: GlassQuality.premium,
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 );

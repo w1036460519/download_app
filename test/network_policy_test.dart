@@ -6,7 +6,8 @@ import 'package:download_app/engine/engine_http.dart';
 import 'package:download_app/engine/network_policy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
+
+import 'gateway_fixture.dart';
 
 http.Response ok([Object? data]) => http.Response(jsonEncode({'code': 0, 'msg': '', 'data': data}), 200);
 
@@ -26,9 +27,9 @@ class Fixture {
   final sync = NetworkPolicySync();
   final requests = <http.Request>[];
   final replies = <FutureOr<http.Response>>[];
-  late final client = EngineHttp(
+  late final client = fixtureEngine(
     Uri.http('127.0.0.1:8080', '/'),
-    MockClient((request) async {
+    protobufClient((request) async {
       requests.add(request);
       return replies.removeAt(0);
     }),
@@ -37,7 +38,7 @@ class Fixture {
   List<String> get calls => requests.map((request) => request.url.path).toList();
   List<JsonObject> get policies => [
     for (final request in requests)
-      if (request.url.path == '/v1/online') jsonDecode(request.body) as JsonObject,
+      if (request.url.path == '/api/test/online') requestParams(request),
   ];
   Future<int> toggle(bool value) => sync.set(networkType: 1, allowMobileData: false, networkDisabled: value);
 
@@ -63,7 +64,7 @@ void main() {
     f.replies.addAll([http.Response('', 503), response.future, ok(), disabled(occupied: 1), ok(), disabled()]);
     final setting = f.toggle(true);
     await tester.pump();
-    expect(f.calls, ['/v1/online', '/v1/session']);
+    expect(f.calls, ['/api/test/online', '/api/test/session']);
     expect(f.sync.state.value, NetworkPolicyState.pending);
     response.complete(session());
     expect(await setting, 1);
@@ -92,7 +93,7 @@ void main() {
     final setting = f.toggle(true);
     await tester.pump();
     await tester.pump(const Duration(seconds: 30));
-    expect(f.calls, ['/v1/online', '/v1/session']);
+    expect(f.calls, ['/api/test/online', '/api/test/session']);
     await tester.pump(const Duration(seconds: 5));
     expect(await setting, 1);
     expect(f.sync.state.value, NetworkPolicyState.unknown);
@@ -103,7 +104,7 @@ void main() {
     await tester.pump(const Duration(seconds: 30));
     expect(f.sync.state.value, NetworkPolicyState.confirmed);
     expect(f.sync.inbound.value?.bt, InboundState.waiting);
-    expect(f.calls, ['/v1/online', '/v1/session', '/v1/online', '/v1/session']);
+    expect(f.calls, ['/api/test/online', '/api/test/session', '/api/test/online', '/api/test/session']);
   });
 
   testWidgets('禁网回执丢失但会话已确认关闭，不会重复下发', (tester) async {
@@ -114,7 +115,7 @@ void main() {
     expect(await f.toggle(true), 0);
     expect(f.sync.state.value, NetworkPolicyState.confirmed);
     await tester.pump(const Duration(minutes: 1));
-    expect(f.calls, ['/v1/online', '/v1/session']);
+    expect(f.calls, ['/api/test/online', '/api/test/session']);
   });
 
   testWidgets('写入成功后查询断线或字段不完整只重试查询，不能先显示已禁网', (tester) async {
@@ -134,7 +135,7 @@ void main() {
     expect(f.sync.state.value, NetworkPolicyState.unknown);
     await tester.pump(const Duration(seconds: 2));
     expect(f.sync.state.value, NetworkPolicyState.confirmed);
-    expect(f.calls, ['/v1/online', '/v1/session', '/v1/session', '/v1/session']);
+    expect(f.calls, ['/api/test/online', '/api/test/session', '/api/test/session', '/api/test/session']);
   });
 
   testWidgets('禁网尚未确认时重新启用，旧查询结果不能覆盖新意图或安排旧重试', (tester) async {
@@ -164,7 +165,7 @@ void main() {
     expect(f.sync.state.value, NetworkPolicyState.unknown);
     await tester.pump(const Duration(seconds: 1));
     expect(f.sync.state.value, NetworkPolicyState.confirmed);
-    expect(f.calls, ['/v1/network-changed', '/v1/session', '/v1/session']);
+    expect(f.calls, ['/api/test/network-changed', '/api/test/session', '/api/test/session']);
   });
 
   testWidgets('停止后取消退避，禁网意图保留给新会话', (tester) async {
@@ -176,7 +177,7 @@ void main() {
     expect(f.sync.state.value, NetworkPolicyState.unknown);
     f.sync.detach();
     await tester.pump(const Duration(minutes: 1));
-    expect(f.calls, ['/v1/online', '/v1/session']);
+    expect(f.calls, ['/api/test/online', '/api/test/session']);
     expect(f.sync.state.value, NetworkPolicyState.idle);
     f.replies.addAll([ok(), disabled()]);
     expect(await f.sync.attach(f.client), 0);
@@ -203,6 +204,6 @@ void main() {
     expect(f.sync.state.value, NetworkPolicyState.confirmed);
     expect(f.policies.last['mobile_restricted'], true);
     expect(await f.toggle(false), 0);
-    expect(f.calls.skip(4), ['/v1/network-changed', '/v1/online', '/v1/session']);
+    expect(f.calls.skip(4), ['/api/test/network-changed', '/api/test/online', '/api/test/session']);
   });
 }

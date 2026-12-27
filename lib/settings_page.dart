@@ -4,6 +4,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'components/bt_traffic_panel.dart';
 import 'components/discovery_settings.dart';
+import 'components/device_settings.dart';
 import 'components/middle_ellipsis_text.dart';
 import 'components/tracker_settings.dart';
 import 'engine/download_engine_binding.dart' show DownloadEngineBinding, NetworkPolicyState;
@@ -95,6 +96,9 @@ class _SettingsBodyState extends State<SettingsBody> {
   void _changeRatio(int ratio) =>
       _update(() => _engine.saveSharing(ratio: ratio < 0 ? _engine.seedRatioLimit : ratio, enabled: ratio >= 0));
 
+  String _downloadCountLabel(int value) => '$value 项';
+  void _changeDownloads(int value) => _update(() => _engine.saveMaxConcurrentDownloads(value));
+
   String _limitTitle(bool upload) => upload ? '上传限速' : '下载限速';
 
   @override
@@ -162,6 +166,14 @@ class _SettingsBodyState extends State<SettingsBody> {
                     footer: _networkMessage,
                     error: _networkError,
                   ),
+                  _section('设备互联', [
+                    _tile(
+                      '配对与远程任务',
+                      badge: (CupertinoIcons.link, CupertinoColors.systemBlue),
+                      trailing: Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors(context).secondary),
+                      onTap: () => DeviceSettings.open(context),
+                    ),
+                  ]),
                   _section('BT 和 ED2K', [
                     _tile(
                       'Tracker',
@@ -190,6 +202,18 @@ class _SettingsBodyState extends State<SettingsBody> {
                     ),
                   ]),
                   _section('共享限速', [
+                    _tile(
+                      '同时下载数',
+                      badge: (CupertinoIcons.arrow_down_circle, CupertinoColors.systemBlue),
+                      wrapControl: true,
+                      trailing: _menu(
+                        '同时下载数',
+                        _engine.maxConcurrentDownloads,
+                        EngineConfig.downloadChoices,
+                        _downloadCountLabel,
+                        _changeDownloads,
+                      ),
+                    ),
                     for (final upload in [false, true])
                       _tile(
                         _limitTitle(upload),
