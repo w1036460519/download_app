@@ -648,7 +648,6 @@ class _DownloadDetailPageState extends State<DownloadDetailPage> {
         _row(context, downloading ? '下载速度' : '峰值下载速度', FormatUtil.speed(downloadRate)),
         if (detail?.connections case final int count) _row(context, '连接数', count.toString()),
         if (detail != null && status != TaskStatus.deleting) BtTaskControls(detail: detail),
-        if (detail?.trackerUpdate case final summary?) _row(context, 'Tracker 更新', summary),
         if (detail?.shareLabel case final label?) ...[
           _row(context, '分享状态', label),
           _row(context, '已上传', FormatUtil.size(detail!.uploadedBytes)),

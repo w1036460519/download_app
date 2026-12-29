@@ -14,12 +14,14 @@ const _stages = {
   'bt_error': '节点或发现服务异常',
   'tracker': 'Tracker 通告结果',
   'dht': 'DHT 查询结果',
-  'peer_attempt': '调度节点连接',
+  'peer_connected': '节点握手完成',
+  'peer_step': '节点下载阶段',
+  'peer_closed': '节点会话结束',
+  'peer_verified': '节点首次交付有效分片',
   'metadata': '磁链元数据已校验',
   'metadata_cache_failed': '元数据缓存写入失败',
   'layout': '文件选择已绑定',
   'piece_timeout': '分片传输停滞',
-  'first_verified': '首个分片校验成功',
   'login': '服务器登录成功',
   'server_wait': '等待连接服务器',
   'server_failure': '服务器连接异常',
@@ -39,7 +41,7 @@ const _stages = {
   'task_failed': '任务退出',
 };
 final _field = RegExp(
-  r'^(?:retries|server_ms|status|offset|end|redirects|ranged|total|resumable|pieces|resumed_bytes|approved|tracker|peers|responses|announced|attempt|metadata|files|bytes|mse|source|inflight|server|generation|low_id|reason|retry_ms|failures|credit|reask_s|timeout_s|retry_s|received|candidates|elapsed_ms|state|kad|direct|rank|callback|piece|inherited_bytes|retry_inherited)=(?:[0-9]{1,20}|[A-Za-z()0-9_]{1,64})$',
+  r'^(?:retries|server_ms|status|offset|end|redirects|ranged|total|resumable|pieces|resumed_bytes|approved|tracker|swarm|event|peers|responses|announced|incoming|mode|utp|metadata|files|bytes|mse|source|inflight|server|generation|low_id|reason|retry_ms|failures|credit|reask_s|timeout_s|retry_s|received|candidates|elapsed_ms|state|kad|direct|rank|callback|piece|inherited_bytes|retry_inherited|conn|depth|interested|choked|download|response_ms|kind|added|dropped|idle_ms|extension)=(?:[0-9]{1,20}|[A-Za-z()0-9_]{1,64})$',
 );
 
 void logTransferEvents(Map<String, dynamic> response, void Function(String)? info, void Function(String)? warning) {

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io' show FileSystemException;
 
-import 'package:flutter/foundation.dart' show kIsWeb, ValueListenable, ValueNotifier;
+import 'package:flutter/foundation.dart' show kIsWeb, ValueListenable;
 
 import '../log_manager.dart';
 import '../task_status.dart';
@@ -12,7 +12,6 @@ import 'engine_web.dart' if (dart.library.io) 'engine_native.dart';
 import 'file_ownership.dart';
 import 'kernel_files.dart' show taskRef;
 import 'kernel_tasks.dart';
-import 'models/bt_traffic.dart';
 import 'models/dw_result.dart';
 import 'models/task_file.dart';
 import 'models/task_snapshot.dart';
@@ -20,7 +19,7 @@ import 'network_policy.dart';
 import 'storage_diagnostics.dart';
 import 'task_subscription.dart';
 
-export 'bt_tasks.dart' show BtSelection, BtPeer, BtTracker, TrackerUpdate;
+export 'bt_tasks.dart' show BtSelection, TrackerUpdate;
 export 'discovery_nodes.dart';
 export 'kernel_tasks.dart' show TaskDetails, TorrentPreview;
 export 'models/dw_result.dart';
@@ -47,8 +46,6 @@ class DownloadEngineBinding {
   }
 
   static KernelTasks? _tasks;
-  static final _traffic = ValueNotifier<BtTraffic?>(null);
-  static ValueListenable<BtTraffic?> get btTraffic => _traffic;
   static final _network = NetworkPolicySync();
   static ValueListenable<InboundStatus?> get inbound => _network.inbound;
   static ValueListenable<NetworkPolicyState> get networkState => _network.state;
@@ -124,13 +121,7 @@ class DownloadEngineBinding {
           // 完成网络和分享策略配置后才允许传输。
           if (!kIsWeb) await client.read<void>('online', {'online': false}, (_) {});
           if (generation != _generation) return 1;
-          _tasks = KernelTasks(
-            client,
-            client.clientId,
-            onTraffic: (value) {
-              if (identical(_http, client)) _traffic.value = value;
-            },
-          );
+          _tasks = KernelTasks(client, client.clientId);
         } else if (_startup != jsonEncode(options)) {
           return 3;
         }
@@ -201,7 +192,6 @@ class DownloadEngineBinding {
     _http = null;
     _ready = false;
     _tasks = null;
-    _traffic.value = null;
     _network.detach();
     _startup = null;
     _host.stop();
@@ -285,10 +275,6 @@ class DownloadEngineBinding {
 
   static Future<DwResult<void>> selectBtFiles(BtSelection layout, Set<int> selected) =>
       _run((t) => t.selectFiles(layout, selected));
-
-  static Future<DwResult<List<BtPeer>>> btPeers(TaskKey key) => _run((t) => t.peers(key));
-
-  static Future<DwResult<List<BtTracker>>> btTrackers(TaskKey key) => _run((t) => t.trackers(key));
 
   static Future<DwResult<TrackerUpdate>> updateBtTrackers(TaskKey key, List<String> urls, bool? announce) =>
       _run((t) => t.updateTrackers(key, urls, announce));

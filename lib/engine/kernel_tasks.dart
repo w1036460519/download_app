@@ -10,7 +10,6 @@ import '../task_status.dart';
 import 'engine_http.dart';
 import 'kernel_files.dart';
 import 'storage_diagnostics.dart';
-import 'models/bt_traffic.dart';
 import 'models/dw_result.dart';
 import 'models/task_file.dart';
 import 'models/task_snapshot.dart';
@@ -26,8 +25,7 @@ List<JsonObject> _rows(Object? value) => (value as List).cast<JsonObject>();
 
 /// Rust 管理任务生命周期和速率采样。这里仅保留已提交的界面快照和同步游标。
 class KernelTasks {
-  KernelTasks(this.http, this.clientId, {this.onTraffic});
-  final void Function(BtTraffic)? onTraffic;
+  KernelTasks(this.http, this.clientId);
   final EngineHttp http;
   final String clientId;
   final _visible = <KernelId, TaskSnapshot>{};
@@ -186,7 +184,6 @@ class KernelTasks {
   Future<Map<KernelId, JsonObject?>?> _refresh({int? policy, bool reconnect = false}) async {
     final cursor = reconnect ? null : _cursor;
     final change = await http.read('tasks/changes', {'cursor': ?cursor}, _object);
-    final traffic = parseBtTraffic(change['bt_traffic']);
     final next = change['cursor'] as String;
     if (next.isEmpty) throw const FormatException('任务游标为空');
     final reset = change['reset'] as bool;
@@ -258,7 +255,6 @@ class KernelTasks {
     _visible.addAll(updates);
     if (full || rows.isNotEmpty) _published = null;
     _cursor = next;
-    if (traffic != null) onTraffic?.call(traffic);
     return full || change['summaries'] != null ? null : rows;
   }
 
@@ -369,14 +365,13 @@ class KernelTasks {
       uploadRate: view['upload_rate'] as int? ?? 0,
       uploadedBytes: (task['uploaded'] as num).toInt(),
       priority: view['priority'] as int? ?? 0,
-      connections: detail ? (row['connections'] as List?)?.length : null,
+      connections: detail ? (row['connection_count'] as int? ?? (row['connections'] as List?)?.length) : null,
       share: switch (share) {
         'Available' || 'Serving' || 'Waiting' when paused => 'Paused',
         _ => share,
       },
       sharingStoppedByUser: task['manual_stop'] == true,
       announceAfterComplete: detail ? row['announce_after_complete'] as bool? : null,
-      trackerUpdate: detail ? TaskSnapshot.trackerUpdateLabel(record?['tracker_update']) : null,
       failureKind: failureKind,
       downloadRateHistory: history('download'),
       uploadRateHistory: kind == kKeyTypeHttp ? const [] : history('upload'),

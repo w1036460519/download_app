@@ -133,7 +133,7 @@ class TaskSnapshot {
   final int? recoverableBytes;
 
   /// 仅详情返回。本次运行正文实际传输量含重试和跨文件额外数据，重启清零。
-  /// 按任务方向读取，与全引擎的 BT 套接字流量分开。
+  /// 本次运行中按任务和方向结算的正文流量。
   final int? sessionDownload;
   final int? sessionUpload;
 
@@ -161,22 +161,6 @@ class TaskSnapshot {
 
   /// 任务完成后是否继续通告。仅 BT 详情提供，来源尚未恢复时为 null。
   final bool? announceAfterComplete;
-
-  /// 当前会话追加站点或修改通告策略的回执。重启仅恢复站点，不重放回执。
-  final String? trackerUpdate;
-
-  static String? trackerUpdateLabel(Object? data) => switch (data) {
-    {
-      'added': int added,
-      'duplicated': int duplicate,
-      'invalid': int invalid,
-      'blocked': int blocked,
-      'exceeded': int exceeded,
-      'total': int total,
-    } =>
-      '新增 $added，重复 $duplicate，无效 $invalid，策略拒绝 $blocked，超限 $exceeded，合计 $total',
-    _ => null,
-  };
 
   String? get shareLabel => switch (share) {
     'Waiting' => '等待分享',
@@ -237,7 +221,6 @@ class TaskSnapshot {
     this.share,
     this.sharingStoppedByUser = false,
     this.announceAfterComplete,
-    this.trackerUpdate,
     this.uploadedBytes = 0,
     this.connections,
     this.priority = 0,

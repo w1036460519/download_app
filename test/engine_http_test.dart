@@ -51,7 +51,17 @@ void main() {
                 {'op': 'http_retry', 'task': 7, 'detail': 'status=429 retry_ms=4000 server_ms=4000', 'warn': true},
               ],
               'bt_events': [
-                {'op': 'tracker', 'task': 8, 'detail': 'tracker=1 state=Empty peers=0 hash=secret'},
+                {
+                  'op': 'tracker',
+                  'task': 8,
+                  'detail': 'tracker=1 swarm=V1 event=Started state=Empty peers=0 hash=secret',
+                },
+                {
+                  'op': 'peer_connected',
+                  'task': 8,
+                  'detail': 'incoming=false mode=Rc4 utp=true metadata=false swarm=V1 peer=secret',
+                },
+                {'op': 'peer_verified', 'task': 8, 'detail': 'piece=12 address=secret'},
                 {'op': 'piece_timeout', 'task': 8, 'detail': 'piece=12 inflight=2 source=127.0.0.1', 'warn': true},
               ],
             }),
@@ -66,12 +76,14 @@ void main() {
       addTearDown(engine.close);
       expect(await engine.read('session', null, (v) => v), 42);
     }
-    expect(infos, hasLength(2));
+    expect(infos, hasLength(4));
     expect(warnings, hasLength(2));
     expect(infos.first, contains('[HTTP]'));
     expect(infos.first, contains('pieces=3 resumed_bytes=64'));
     expect(infos.last, contains('[BT]'));
-    expect(infos.last, contains('tracker=1 state=Empty peers=0'));
+    expect(infos[1], contains('tracker=1 swarm=V1 event=Started state=Empty peers=0'));
+    expect(infos[2], contains('incoming=false mode=Rc4 utp=true metadata=false swarm=V1'));
+    expect(infos.last, contains('op=peer_verified'));
     expect(warnings.first, contains('status=429 retry_ms=4000'));
     expect(warnings.last, contains('piece=12 inflight=2'));
     expect([...infos, ...warnings].join(), isNot(contains('secret')));

@@ -7,7 +7,6 @@ import 'gateway_fixture.dart';
 import 'package:download_app/engine/engine_http.dart';
 import 'package:download_app/engine/kernel_tasks.dart';
 import 'package:download_app/engine/models/task_snapshot.dart';
-import 'package:download_app/engine/models/bt_traffic.dart';
 import 'package:download_app/engine/task_subscription.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -31,8 +30,6 @@ class _Fixture {
     },
   };
   int cursor = 0;
-  BtTraffic? traffic;
-  int socketBytes = 0;
   int aborts = 0;
   bool removed = false, changed = false, fail = false;
   Completer<void>? pending;
@@ -47,13 +44,6 @@ class _Fixture {
         case '/api/test/tasks/changes':
           final response = ok({
             'cursor': 'c${++cursor}',
-            'bt_traffic': {
-              for (final channel in ['tracker_http', 'tracker_udp', 'peer_tcp', 'peer_utp', 'dht', 'total', 'body'])
-                channel: {
-                  'received': ['tracker_udp', 'total'].contains(channel) ? socketBytes : 0,
-                  'sent': 0,
-                },
-            },
             'reset': !input.containsKey('cursor'),
             'task_ids': [
               if (changed) [1, 1],
@@ -85,7 +75,7 @@ class _Fixture {
     },
     onWarning: warnings.add,
   );
-  late final tasks = KernelTasks(httpClient, 'test', onTraffic: (v) => traffic = v);
+  late final tasks = KernelTasks(httpClient, 'test');
   late final TaskSubscription subscription = TaskSubscription(
     http: httpClient,
     synchronize: (reset) {
@@ -153,17 +143,12 @@ void main() {
     f.dispose();
   });
 
-  testWidgets('纯通道流量通知只读取增量，不刷新任务或详情', (tester) async {
+  testWidgets('空变更通知只读取增量，不刷新任务或详情', (tester) async {
     final f = _Fixture();
     await f.start(tester);
-    expect(f.traffic!.total.received, 0);
-    f.socketBytes = 123;
     f.notify();
     await tester.pump();
     expect(f.trace, ['ws', 'changes', 'list', 'changes']);
-    expect(f.traffic!.trackerUdp.received, 123);
-    expect(f.traffic!.total.received, 123);
-    expect(f.traffic!.body.received, 0);
     expect(f.updates, isEmpty);
     expect(f.snapshots, hasLength(1));
     f.dispose();

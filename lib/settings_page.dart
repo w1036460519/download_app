@@ -2,7 +2,6 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
-import 'components/bt_traffic_panel.dart';
 import 'components/discovery_settings.dart';
 import 'components/device_settings.dart';
 import 'components/middle_ellipsis_text.dart';
@@ -231,10 +230,6 @@ class _SettingsBodyState extends State<SettingsBody> {
                         ),
                       ),
                   ], footer: 'HTTP、BT 和 ED2K 共享带宽。当前内核暂不支持代理。'),
-                  if (!kIsWeb && DownloadEngineBinding.btTraffic.value != null)
-                    _section('本次 BT 网络流量', [
-                      const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: BtTrafficPanel()),
-                    ]),
                   const SizedBox(height: 24),
                 ],
               ),

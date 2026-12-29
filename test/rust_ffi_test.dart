@@ -403,7 +403,6 @@ void main() {
 
     test('任务优先级经通知刷新并跨重启保留，离线启动的 BT 流量为零', () async {
       await boot(online: false);
-      expect(Binding.btTraffic.value!.total, (received: 0, sent: 0));
       await add('$base/priority');
       final item = (await waitFor(TaskStatus.queued)).single;
       expect(item.priority, 0);
@@ -412,7 +411,6 @@ void main() {
       expect((await Binding.setPriority(item.key, 2)).isSuccess, isTrue);
       expect((await event.timeout(const Duration(seconds: 5))).single.key, item.key);
       Binding.destroy();
-      expect(Binding.btTraffic.value, isNull);
       await boot(online: false);
       expect(visible[item.key]!.priority, 2);
       expect(calls, 0);

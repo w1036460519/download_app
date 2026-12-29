@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:download_app/engine/bt_tasks.dart';
+import 'package:download_app/engine/models/task_snapshot.dart' show TaskKey;
 import 'package:download_app/engine/engine_http.dart';
 import 'package:download_app/engine/engine_native.dart';
 import 'package:download_app/engine/kernel_files.dart';
@@ -115,6 +116,12 @@ void main() {
       ]);
     }
 
+    Future<void> checkTracker(TaskKey key, String url, {required bool present}) async {
+      final result = await tasks.updateTrackers(key, [url], null);
+      expect(result.isSuccess, isTrue, reason: result.message);
+      expect(result.data!.summary, contains(present ? '重复 1' : '新增 1'));
+    }
+
     test('预览后移走原件，导入、恢复和删除后离线重加磁链均不需要归档，不继承 Tracker', () async {
       final file = await seed('first.torrent');
       final preview = await tasks.preview(file.path);
@@ -125,11 +132,11 @@ void main() {
       final id = item.key.kernelId!;
       expect(item.name, 'a.bin');
       expect(await hasTorrentCopy(), isFalse);
-      expect(await http.read('bt/trackers', taskRef(id), (data) => data as List), hasLength(1));
+      await checkTracker(item.key, 'http://127.0.0.1:45550/announce?token=source', present: true);
       await restart();
       final restored = (await tasks.list()).single;
       expect(restored.status, isNot(TaskStatus.error), reason: restored.failureKind);
-      expect(await http.read('bt/trackers', taskRef(id), (data) => data as List), hasLength(1));
+      await checkTracker(item.key, 'http://127.0.0.1:45550/announce?token=source', present: true);
       expect((await tasks.control('Purge', restored.key)).isSuccess, isTrue);
       expect(await original.exists(), isTrue);
       expect(await File(p.join(output, 'a.bin')).exists(), isFalse);
@@ -140,7 +147,7 @@ void main() {
       expect(cached.key.kernelId, isNot(id));
       expect(cached.name, 'a.bin');
       expect((await tasks.detail(cached.key)).data!.files.single.fullPath, p.join(output, 'a.bin'));
-      expect(await http.read('bt/trackers', taskRef(cached.key.kernelId!), (data) => data as List), isEmpty);
+      await checkTracker(cached.key, 'http://127.0.0.1:45550/announce?token=source', present: false);
       await restart();
       expect((await tasks.list()).single.status, isNot(TaskStatus.error));
       expect(await hasTorrentCopy(), isFalse);
@@ -160,12 +167,13 @@ void main() {
       final detail = (await tasks.detail(key)).data!.snapshot;
       expect(detail.announceAfterComplete, isFalse);
       expect(detail.status, TaskStatus.paused);
-      final rows = (await tasks.trackers(key)).data!;
-      expect(rows.single.state, 'unchecked');
-      expect(rows.single.requests, 0);
+      await checkTracker(key, url, present: true);
+      expect(detail.connections, 0);
       expect((await tasks.updateTrackers(key, ['http://127.0.0.1:45550/b'], null)).data!.announce, isFalse);
       expect((await tasks.updateTrackers(key, [], true)).data!.announce, isTrue);
-      expect((await tasks.trackers(key)).data, hasLength(2));
+      final confirm = await tasks.updateTrackers(key, [url, 'http://127.0.0.1:45550/b'], null);
+      expect(confirm.data!.summary, contains('新增 0，重复 2'));
+      expect(confirm.data!.summary, contains('合计 2'));
     });
 
     test('显式填充文件不参与改选，未选文件在自动重名的根目录中恢复', () async {
@@ -315,21 +323,14 @@ void main() {
         expect(ids, hasLength(2));
         initial ??= ids;
         expect(ids, initial);
-        if (!restartFirst) {
-          final detail = await tasks.detail(current.singleWhere((row) => row.magnetLink == uri).key);
-          expect(detail.data!.snapshot.trackerUpdate, contains('合计 1'));
-        }
+        await checkTracker(current.singleWhere((row) => row.magnetLink == uri).key, urls.single, present: true);
       }
       await restart();
       final rows = await tasks.list();
       expect(rows, hasLength(2));
       final magnet = rows.singleWhere((row) => row.magnetLink == uri);
-      final states = await http.read('bt/trackers', taskRef(magnet.key.kernelId!), (value) => value as List);
-      expect(states, hasLength(1));
+      await checkTracker(magnet.key, urls.single, present: true);
       expect(rows.map((row) => row.key.kernelId).toSet(), initial);
-      // 重启保留站点，不重放添加请求或生成新的追加回执。
-      final detail = await tasks.detail(magnet.key);
-      expect(detail.data!.snapshot.trackerUpdate, isNull);
     });
   }, skip: Platform.environment['DW_LIB_PATH'] == null);
 }

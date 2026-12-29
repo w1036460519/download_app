@@ -186,7 +186,6 @@ class DesktopTaskInspector extends StatelessWidget {
         field('传输协议', protocol),
         if (detail?.connections case final int count) field('连接数', count.toString()),
         if (detail != null && status != TaskStatus.deleting) BtTaskControls(detail: detail, desktop: true),
-        if (detail?.trackerUpdate case final summary?) field('Tracker 更新', summary),
         if (detail?.shareLabel case final label?) ...[
           field('分享状态', label),
           field('已上传', FormatUtil.size(detail!.uploadedBytes)),

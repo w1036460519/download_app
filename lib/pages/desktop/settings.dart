@@ -186,7 +186,6 @@ extension _DesktopSettings on _SettingsBodyState {
                         ),
                     ]),
                     Text('HTTP、BT 和 ED2K 共享带宽。当前内核暂不支持代理。', style: c.itemMetadataStyle),
-                    if (DownloadEngineBinding.btTraffic.value != null) group('本次 BT 网络流量', [const BtTrafficPanel()]),
                   ],
                 ],
               ),

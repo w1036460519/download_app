@@ -10,78 +10,20 @@ import 'models/task_snapshot.dart';
 typedef BtSelection = ({TaskKey task, KernelId revision, List<TaskFile> files});
 typedef TrackerUpdate = ({bool announce, String summary, bool rejected});
 
-class BtPeer {
-  BtPeer.fromJson(JsonObject row)
-    : endpoint = row['endpoint'] as String,
-      version = row['swarm'] as String,
-      state = row['state'] as String,
-      successes = row['successes'] as int,
-      failures = row['failures'] as int,
-      transportFailures = row['transport_failures'] as int,
-      validationFailures = row['validation_failures'] as int,
-      lastAttempt = row['last_attempt_at_ms'] as int?,
-      retryAt = row['next_at_ms'] as int?,
-      sources = (row['sources'] as Map).entries
-          .where((e) => e.value == true)
-          .map(
-            (e) => switch (e.key) {
-              'explicit' => '磁链指定',
-              'tracker' => 'Tracker',
-              'dht' => 'DHT',
-              'pex' => 'PEX',
-              _ => '其他',
-            },
-          )
-          .join(' / ');
-
-  final String endpoint, version, state, sources;
-  final int successes, failures, transportFailures, validationFailures;
-  final int? lastAttempt, retryAt;
-}
-
-/// 同一站点可以同时出现在 v1、v2 里。本机可提供脱敏站点地址，旧版和远程接口回退到编号。
-class BtTracker {
-  BtTracker.fromJson(JsonObject row)
-    : endpoint = row['endpoint'] as String?,
-      index = row['index'] as int,
-      version = row['swarm'] as String,
-      state = row['state'] as String,
-      inFlight = row['in_flight'] as bool,
-      elapsedMs = row['elapsed_ms'] as int?,
-      intervalSeconds = row['interval'] as int?,
-      minIntervalSeconds = row['min_interval'] as int?,
-      retryIntervalSeconds = row['retry_interval'] as int?,
-      lastAnnounceAtMs = row['last_announce_at'] as int?,
-      nextAtMs = row['next_at_ms'] as int?,
-      seeders = row['seeders'] as int?,
-      leechers = row['leechers'] as int?,
-      requests = row['requests'] as int,
-      successes = row['successes'] as int,
-      failures = row['failures'] as int,
-      timeouts = row['timeouts'] as int,
-      consecutiveFailures = row['consecutive_failures'] as int,
-      peers = row['peers'] as int,
-      receivedPeers = row['peers_received'] as int,
-      acceptedPeers = row['peers_accepted'] as int,
-      received = row['traffic']['received'] as int,
-      sent = row['traffic']['sent'] as int;
-
-  final String? endpoint;
-  final int index;
-  final String version, state;
-  final bool inFlight;
-  final int? elapsedMs;
-  // 站点返回的是秒，实际通告时间由内核调度，统一使用 Unix 毫秒。
-  final int? intervalSeconds, minIntervalSeconds, retryIntervalSeconds;
-  final int? lastAnnounceAtMs, nextAtMs;
-  // 站点未报告人数时为 null，0 代表确实没有对应的节点。
-  final int? seeders, leechers;
-  final int requests, successes, failures, timeouts, consecutiveFailures;
-  final int peers, receivedPeers, acceptedPeers;
-  final int received, sent;
-}
-
 extension BtTasks on KernelTasks {
+  static String? _trackerUpdateLabel(Object? data) => switch (data) {
+    {
+      'added': int added,
+      'duplicated': int duplicate,
+      'invalid': int invalid,
+      'blocked': int blocked,
+      'exceeded': int exceeded,
+      'total': int total,
+    } =>
+      '新增 $added，重复 $duplicate，无效 $invalid，策略拒绝 $blocked，超限 $exceeded，合计 $total',
+    _ => null,
+  };
+
   KernelId _id(TaskKey key) {
     final id = key.kernelId;
     if (id == null || key.clientId != clientId || key.keyType != kKeyTypeBt) {
@@ -123,18 +65,6 @@ extension BtTasks on KernelTasks {
     );
   }
 
-  Future<DwResult<List<BtPeer>>> peers(TaskKey key) => http.call(
-    'bt/peers',
-    taskRef(_id(key)),
-    (data) => (data as List).cast<JsonObject>().map(BtPeer.fromJson).toList(growable: false),
-  );
-
-  Future<DwResult<List<BtTracker>>> trackers(TaskKey key) => http.call(
-    'bt/trackers',
-    taskRef(_id(key)),
-    (data) => (data as List).cast<JsonObject>().map(BtTracker.fromJson).toList(growable: false),
-  );
-
   /// 地址按行交给内核校验、去重和追加。未改动的开关必须省略，避免覆盖并发设置。
   Future<DwResult<TrackerUpdate>> updateTrackers(TaskKey key, List<String> urls, bool? announce) async {
     if (urls.isEmpty && announce == null) return const DwResult(code: 3, message: '没有需要保存的更改');
@@ -143,7 +73,7 @@ extension BtTasks on KernelTasks {
       {...taskRef(_id(key)), if (urls.isNotEmpty) 'urls': urls, 'announce_after_complete': ?announce},
       (data) {
         final row = data as JsonObject;
-        final summary = TaskSnapshot.trackerUpdateLabel(row);
+        final summary = _trackerUpdateLabel(row);
         if (summary == null) throw const FormatException('Tracker 更新未确认');
         return (
           announce: row['announce_after_complete'] as bool,

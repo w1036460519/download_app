@@ -71,8 +71,6 @@ class EngineHttp {
     'bt/selection' => '读取文件选择',
     'bt/selection/update' => '修改文件选择',
     'bt/preview' => '预览种子',
-    'bt/peers' => '读取 Peer',
-    'bt/trackers' => '读取 Tracker',
     'bt/trackers/update' => '更新 Tracker',
     'commands' => '提交命令',
     'online' => '网络策略',
